@@ -1,4 +1,4 @@
-# Texas Flood Forecast
+# FlowWatch
 
 Hyperlocal, real-time flash flood prediction for Texas, starting with Dallas County.
 Gives emergency managers 6 hours of advance warning with confidence-scored severity
