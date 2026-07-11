@@ -6,9 +6,6 @@ predictions (NONE / LOW / MODERATE / HIGH / CRITICAL) at the individual gauge-st
 
 Built by Aadi Soni.
 
-See [CLAUDE.md](CLAUDE.md) for full technical documentation: architecture, data
-pipeline, model design, API spec, and current project status.
-
 ## Quick start
 
 Requires the external data drive ("NONAME") mounted at `/Volumes/NO NAME/FlashfloodSpread/`
@@ -33,8 +30,6 @@ cd web && npm install ajv@^8 --legacy-peer-deps && npm start
 ```
 scripts/    data pipeline, model training, API server (numbered 10-17, run in order)
 web/        React + Leaflet dashboard
-tools/      one-off setup/utility scripts (.command files, legacy shell scripts)
-logs/       pipeline run logs (not tracked in git)
 data/       -> external drive (symlink, not tracked)
 models/     -> external drive (symlink, not tracked)
 ```
