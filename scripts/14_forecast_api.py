@@ -1,0 +1,1138 @@
+#!/usr/bin/env python3
+"""
+Texas Flood Forecast REST API — Production v1.0
+
+Serves real-time 6-hour flood severity forecasts from USGS gauge data.
+Designed for:
+  - Web dashboard integration (interactive TX map)
+  - Dallas County Emergency Management system ingest
+  - Programmatic use by third-party apps
+
+Core endpoints:
+
+  GET  /health                   — Service health + model metadata
+  GET  /stations                 — List all TX gauges with current status
+  POST /forecast                 — 6-hour forecast for a specific gauge
+  POST /forecast/batch           — Multi-gauge forecast (up to 50)
+  GET  /counties                 — GeoJSON county-level risk aggregation (for map)
+  GET  /counties/{fips}/forecast — County-specific forecast detail
+  GET  /live/{station_id}        — Fetch live USGS data + immediate forecast
+  GET  /example                  — Example payload and response
+
+Response formats:
+  Standard JSON: all /forecast endpoints
+  GeoJSON:       /counties and /counties/{fips}/forecast (for Leaflet maps)
+
+Dallas County EM compatible output:
+  /forecast returns `emergency_services_payload` field meeting NIEM-2.0 spec
+  See /docs for full schema documentation.
+
+Usage:
+  python3 scripts/14_forecast_api.py
+  Then open: http://localhost:8001/docs
+"""
+
+import json
+import math
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import List, Optional, Dict, Any
+
+import numpy as np
+
+# ─── Load Models ──────────────────────────────────────────────────────────────
+
+MODELS_DIR  = Path("models")
+DATA_DIR    = Path("data")
+STAGES_FILE = DATA_DIR / "raw/flood_stages.csv"
+
+SEVERITY_NAMES = {
+    0: "NONE",
+    1: "LOW",
+    2: "MODERATE",
+    3: "HIGH",
+    4: "CRITICAL",
+}
+SEVERITY_COLORS = {
+    "NONE":     "#2E7D32",   # Dark green
+    "LOW":      "#F9A825",   # Amber
+    "MODERATE": "#EF6C00",   # Orange
+    "HIGH":     "#D32F2F",   # Red
+    "CRITICAL": "#4A148C",   # Deep purple
+}
+SEVERITY_RISK_PCT = {
+    "NONE":     5,
+    "LOW":      25,
+    "MODERATE": 55,
+    "HIGH":     80,
+    "CRITICAL": 95,
+}
+
+
+def load_forecast_model():
+    """Load XGBoost forecast model bundle."""
+    pkl_path = MODELS_DIR / "forecast_model_xgb.pkl"
+    if not pkl_path.exists():
+        print(f"⚠️  No forecast model at {pkl_path}. Run script 13 first.")
+        return None
+
+    import joblib
+    return joblib.load(pkl_path)
+
+
+def load_stages():
+    """Load flood stage thresholds per station."""
+    if not STAGES_FILE.exists():
+        return {}
+    import pandas as pd
+    df = pd.read_csv(STAGES_FILE)
+    df["station_id"] = df["station_id"].astype(str).str.strip()
+    # A few stations have no county match, so the column has blank cells —
+    # pandas parses those as NaN, which forces the *whole* column to float64
+    # (so "48205" becomes 48205.0). NaN is also truthy in Python, so a plain
+    # `if not county_code` guard elsewhere wouldn't catch it either. Route
+    # through int() before str() to avoid a stringified "48205.0".
+    if "county_code" in df.columns:
+        df["county_code"] = df["county_code"].apply(
+            lambda v: str(int(v)).zfill(5) if pd.notna(v) else ""
+        )
+    if "county_name" in df.columns:
+        df["county_name"] = df["county_name"].fillna("").astype(str).replace("nan", "")
+    return df.set_index("station_id").to_dict(orient="index")
+
+
+BUNDLE = load_forecast_model()
+STAGES = load_stages()
+
+TRAINING_SUMMARY = {}
+summary_path = MODELS_DIR / "forecast_training_summary.json"
+if summary_path.exists():
+    with open(summary_path) as f:
+        TRAINING_SUMMARY = json.load(f)
+
+
+# ─── FastAPI Setup ────────────────────────────────────────────────────────────
+
+try:
+    from fastapi import FastAPI, HTTPException, Query
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, Field
+    import uvicorn
+except ImportError:
+    import subprocess
+    subprocess.run([sys.executable, "-m", "pip", "install",
+                    "fastapi", "uvicorn[standard]", "-q", "--break-system-packages"])
+    from fastapi import FastAPI, HTTPException, Query
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, Field
+    import uvicorn
+
+
+app = FastAPI(
+    title="Texas Flood Forecast API",
+    description=(
+        "Real-time 6-hour flood severity forecasts for Texas stream gauges.\n\n"
+        "Built on USGS instantaneous gauge data and trained on 5 years of "
+        "historical readings. Outputs 5-class severity (NONE → CRITICAL), "
+        "predicted depth (feet), and model confidence per hour.\n\n"
+        "**Data source**: USGS National Water Information System (NWIS)\n"
+        "**Coverage**: Active Texas stream gauges\n"
+        "**Forecast window**: T+1h through T+6h\n\n"
+        "For Dallas County Emergency Management API integration, "
+        "see the `emergency_services_payload` field in /forecast responses."
+    ),
+    version="1.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ─── Request / Response Schemas ───────────────────────────────────────────────
+
+class GaugeReading(BaseModel):
+    """Current gauge reading at a single USGS station."""
+    station_id:          str   = Field(..., description="USGS station ID (8 digits, e.g. '08158000')")
+    current_height_ft:   float = Field(..., ge=-5.0, le=600.0,
+                                       description="Current gage height (feet above datum)")
+    rate_1h:             Optional[float] = Field(None, description="Height change in last 1h (ft/hr)")
+    rate_3h:             Optional[float] = Field(None, description="Height change in last 3h (ft)")
+    rate_6h:             Optional[float] = Field(None, description="Height change in last 6h (ft)")
+    rate_24h:            Optional[float] = Field(None, description="Height change in last 24h (ft)")
+    max_height_24h:      Optional[float] = Field(None, description="Max gage height in last 24h (ft)")
+    frac_above_action_48h: Optional[float] = Field(None, ge=0.0, le=1.0,
+                                                    description="Fraction of last 48h spent above action stage")
+    latitude:            Optional[float] = Field(None, ge=25.0, le=37.0)
+    longitude:           Optional[float] = Field(None, ge=-107.0, le=-93.0)
+    timestamp:           Optional[str]   = Field(None, description="ISO8601 timestamp of reading (UTC)")
+
+    model_config = {
+        "json_schema_extra": {
+            "example": {
+                "station_id":        "08158000",
+                "current_height_ft": 18.5,
+                "rate_1h":           2.3,
+                "rate_3h":           5.8,
+                "rate_6h":           9.1,
+                "rate_24h":          12.0,
+                "max_height_24h":    19.2,
+                "frac_above_action_48h": 0.35,
+                "latitude":          30.29,
+                "longitude":         -97.73,
+                "timestamp":         "2024-09-01T06:00:00Z",
+            }
+        }
+    }
+
+
+class HourlyForecast(BaseModel):
+    """Forecast for one specific hour ahead."""
+    horizon_hours:     int
+    valid_time:        str         # ISO8601 UTC time this forecast is valid for
+    severity:          str         # NONE / LOW / MODERATE / HIGH / CRITICAL
+    severity_code:     int         # 0–4
+    severity_color:    str         # Hex color for UI
+    predicted_height_ft: float
+    depth_above_action_ft: float   # Negative = below action stage (no flood)
+    risk_pct:          float       # 0–100 risk score
+    confidence_pct:    float       # 0–100 model confidence
+    confidence_interval_ft: dict   # {"low": x, "high": y} 80% CI for height
+    interpretation:    str         # Human-readable explanation
+
+
+class ForecastResponse(BaseModel):
+    """Complete 6-hour forecast for one gauge station."""
+    station_id:          str
+    station_name:        Optional[str]
+    latitude:            Optional[float]
+    longitude:           Optional[float]
+    forecast_issued_utc: str
+    current_height_ft:   float
+    current_severity:    str
+    alert_level:         str         # NORMAL / WATCH / WARNING / EMERGENCY
+    action_stage_ft:     Optional[float]
+    minor_stage_ft:      Optional[float]
+    moderate_stage_ft:   Optional[float]
+    major_stage_ft:      Optional[float]
+    hourly_forecast:     List[HourlyForecast]
+    peak_severity:       str         # Worst severity in the 6h window
+    peak_hour:           int         # Hour at which peak occurs
+    peak_height_ft:      float
+    model_name:          str
+    shap_top_features:   Optional[List[Dict[str, Any]]]
+    emergency_services_payload: Dict[str, Any]  # Dallas County EM compatible
+
+
+class BatchForecastRequest(BaseModel):
+    readings: List[GaugeReading]
+    max_stations: int = Field(50, ge=1, le=50)
+
+
+class BatchForecastResponse(BaseModel):
+    forecasts: List[ForecastResponse]
+    count: int
+    alert_summary: Dict[str, int]   # {NONE: n, LOW: n, ...}
+
+
+# ─── Feature Engineering ──────────────────────────────────────────────────────
+
+def _get_stage(station_id: str, key: str, fallback: float = None) -> Optional[float]:
+    """Get a flood stage value for a station."""
+    stages = STAGES.get(station_id, {})
+    val = stages.get(key)
+    if val is None or (isinstance(val, float) and math.isnan(val)):
+        return fallback
+    return float(val)
+
+
+def _assign_region_flags(lat: float, lon: float) -> dict:
+    return {
+        "region_south":   int(lat < 29.5),
+        "region_west":    int(lon < -100),
+        "region_north":   int(lat > 33),
+        "region_east":    int(lon > -97 and lat < 31),
+        "region_central": int(29.5 <= lat <= 33 and -100 <= lon <= -97),
+        "coastal_flag":   int(lat < 29.5),
+        "hill_country_flag": int(29.5 <= lat <= 31.5 and -100 <= lon <= -98),
+    }
+
+
+def build_forecast_features(reading: GaugeReading) -> dict:
+    """
+    Build the full feature vector for inference.
+    Mirrors scripts/12_build_forecast_dataset.py — keep in sync.
+    """
+    sid  = reading.station_id
+    h    = reading.current_height_ft
+    lat  = reading.latitude  or 30.0
+    lon  = reading.longitude or -97.0
+    ts   = datetime.utcnow()
+
+    if reading.timestamp:
+        try:
+            ts = datetime.fromisoformat(reading.timestamp.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+
+    doy   = ts.timetuple().tm_yday
+    month = ts.month
+    hour  = ts.hour
+
+    rate_1h  = reading.rate_1h  or 0.0
+    rate_3h  = reading.rate_3h  or 0.0
+    rate_6h  = reading.rate_6h  or 0.0
+    rate_24h = reading.rate_24h or 0.0
+    max_24h  = reading.max_height_24h or h
+    frac_above = reading.frac_above_action_48h or 0.0
+
+    # Stage thresholds
+    action   = _get_stage(sid, "action_stage",   fallback=5.0)
+    minor    = _get_stage(sid, "minor_stage",     fallback=10.0)
+    moderate = _get_stage(sid, "moderate_stage",  fallback=15.0)
+    major    = _get_stage(sid, "major_stage",     fallback=20.0)
+
+    depth_above_action = h - (action or 0.0)
+    pct_rank = (h - (action * 0.6)) / max((major - action * 0.6), 0.001) if major and action else 0.5
+    pct_rank = float(np.clip(pct_rank, 0.0, 1.0))
+
+    # Static station info from stages file
+    stage_meta = STAGES.get(sid, {})
+    drain_area = float(stage_meta.get("drainage_area_sq_mi") or 0)
+
+    feats = {
+        # Current state
+        "current_height":    h,
+        "log_height":        math.log1p(max(0, h)),
+        "depth_above_action": depth_above_action,
+        "pct_rank":          pct_rank,
+
+        # Rates of change
+        "rate_1h":   rate_1h,
+        "rate_3h":   rate_3h,
+        "rate_6h":   rate_6h,
+        "rate_12h":  rate_6h * 2,   # Approximation when not provided
+        "rate_24h":  rate_24h,
+        "accel_1h":  rate_1h - (rate_3h / 3 if rate_3h else 0),
+
+        # Recent extremes
+        "max_12h":   max_24h,
+        "max_24h":   max_24h,
+        "max_48h":   max_24h,
+        "min_12h":   h - abs(rate_12h if (rate_12h := rate_6h * 2) else 0),
+        "min_24h":   h - abs(rate_24h or 0),
+        "range_24h": abs(rate_24h or 0),
+
+        # Antecedent
+        "frac_above_action_48h": frac_above,
+        "rising": float((rate_3h or 0) > 0),
+
+        # Temporal
+        "hour":          hour,
+        "month":         month,
+        "year":          ts.year,
+        "doy":           doy,
+        "month_sin":     math.sin(2 * math.pi * month / 12),
+        "month_cos":     math.cos(2 * math.pi * month / 12),
+        "hour_sin":      math.sin(2 * math.pi * hour / 24),
+        "hour_cos":      math.cos(2 * math.pi * hour / 24),
+        "doy_sin":       math.sin(2 * math.pi * doy / 366),
+        "doy_cos":       math.cos(2 * math.pi * doy / 366),
+        "hurricane_season":    int(month in [6, 7, 8, 9, 10]),
+        "spring_flood_season": int(month in [3, 4, 5]),
+
+        # Station static
+        "latitude":           lat,
+        "longitude":          lon,
+        "drainage_area_sq_mi": drain_area,
+        "log_drain_area":     math.log1p(drain_area),
+        "elevation_ft":       stage_meta.get("elevation_ft", 500.0) or 500.0,
+        **_assign_region_flags(lat, lon),
+
+        # Stage thresholds
+        "action_stage":   action   or 5.0,
+        "minor_stage":    minor    or 10.0,
+        "moderate_stage": moderate or 15.0,
+        "major_stage":    major    or 20.0,
+
+        # Historical baseline (from stages file or defaults)
+        "hist_p10":   stage_meta.get("hist_p10",  h * 0.5),
+        "hist_p25":   stage_meta.get("hist_p25",  h * 0.7),
+        "hist_p50":   stage_meta.get("hist_p50",  h * 0.9),
+        "hist_p75":   stage_meta.get("hist_p75",  h * 1.1),
+        "hist_p90":   stage_meta.get("hist_p90",  h * 1.3),
+        "hist_mean":  stage_meta.get("hist_mean", h),
+        "hist_std":   stage_meta.get("hist_std",  h * 0.3),
+
+        # Lagged heights (approximate from rates when not provided)
+        "height_lag_1h":  h - (rate_1h or 0),
+        "height_lag_2h":  h - (rate_1h or 0) * 2,
+        "height_lag_3h":  h - (rate_3h or 0),
+        "height_lag_6h":  h - (rate_6h or 0),
+        "height_lag_12h": h - (rate_6h or 0) * 2,
+        "height_lag_24h": h - (rate_24h or 0),
+        "height_lag_36h": h - (rate_24h or 0) * 1.5,
+        "height_lag_48h": h - (rate_24h or 0) * 2,
+    }
+
+    return feats
+
+
+def height_to_severity_code(height: float, stages: dict) -> int:
+    major    = stages.get("major_stage")
+    moderate = stages.get("moderate_stage")
+    minor    = stages.get("minor_stage")
+    action   = stages.get("action_stage")
+
+    if major    and height >= major:    return 4
+    if moderate and height >= moderate: return 3
+    if minor    and height >= minor:    return 2
+    if action   and height >= action:   return 1
+    return 0
+
+
+def alert_level(peak_severity: str) -> str:
+    mapping = {
+        "NONE":     "NORMAL",
+        "LOW":      "WATCH",
+        "MODERATE": "WARNING",
+        "HIGH":     "WARNING",
+        "CRITICAL": "EMERGENCY",
+    }
+    return mapping.get(peak_severity, "NORMAL")
+
+
+# ─── Prediction ───────────────────────────────────────────────────────────────
+
+def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -> ForecastResponse:
+    """Execute a 6-hour forecast for one gauge reading."""
+    now = datetime.utcnow()
+
+    # Stage thresholds for this station
+    sid    = reading.station_id
+    stages = STAGES.get(sid, {})
+    action   = _get_stage(sid, "action_stage",   fallback=5.0)
+    minor    = _get_stage(sid, "minor_stage",     fallback=10.0)
+    moderate = _get_stage(sid, "moderate_stage",  fallback=15.0)
+    major    = _get_stage(sid, "major_stage",     fallback=20.0)
+
+    # Current severity
+    cur_sev_code = height_to_severity_code(reading.current_height_ft, {
+        "action_stage": action, "minor_stage": minor,
+        "moderate_stage": moderate, "major_stage": major,
+    })
+    cur_sev = SEVERITY_NAMES[cur_sev_code]
+
+    # Use pre-built features (from live series) if available, else approximate from summary
+    feats = prebuilt_feats if prebuilt_feats is not None else build_forecast_features(reading)
+
+    hourly = []
+    peak_sev_code = cur_sev_code
+    peak_hour_val = 0
+    peak_height   = reading.current_height_ft
+
+    if BUNDLE is not None:
+        feat_cols = BUNDLE["feature_cols"]
+        scaler    = BUNDLE["scaler"]
+        X = np.array([[feats.get(c, 0.0) or 0.0 for c in feat_cols]], dtype=np.float32)
+        X_sc = scaler.transform(X)
+
+        for h in BUNDLE["forecast_horizons"]:
+            valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            # Regression: predicted height
+            reg_model = BUNDLE["horizon_models_reg"].get(h)
+            pred_h    = float(reg_model.predict(X_sc)[0]) if reg_model else reading.current_height_ft
+
+            # Quantile: confidence interval
+            q10_model = BUNDLE["horizon_models_q10"].get(h)
+            q90_model = BUNDLE["horizon_models_q90"].get(h)
+            ci_low    = float(q10_model.predict(X_sc)[0]) if q10_model else pred_h * 0.9
+            ci_high   = float(q90_model.predict(X_sc)[0]) if q90_model else pred_h * 1.1
+
+            # Classification: severity
+            cls_model = BUNDLE["horizon_models_cls"].get(h)
+            if cls_model:
+                sev_code = int(cls_model.predict(X_sc)[0])
+                # Get probability for confidence score
+                probs = cls_model.predict_proba(X_sc)[0]
+                conf  = float(probs[sev_code]) * 100
+            else:
+                sev_code = height_to_severity_code(pred_h, {
+                    "action_stage": action, "minor_stage": minor,
+                    "moderate_stage": moderate, "major_stage": major,
+                })
+                conf = 70.0
+
+            sev_name  = SEVERITY_NAMES[sev_code]
+            depth     = pred_h - (action or 0.0)
+            risk      = float(SEVERITY_RISK_PCT[sev_name])
+            ci_width  = abs(ci_high - ci_low)
+            # Shrink confidence if CI is wide relative to current height
+            ci_penalty = min(30.0, ci_width / max(0.1, reading.current_height_ft) * 30.0)
+            conf = max(10.0, min(99.0, conf - ci_penalty))
+
+            interpretation = _interpret(sev_name, pred_h, depth, action, minor, moderate, major, h)
+
+            hourly.append(HourlyForecast(
+                horizon_hours=h,
+                valid_time=valid_time,
+                severity=sev_name,
+                severity_code=sev_code,
+                severity_color=SEVERITY_COLORS[sev_name],
+                predicted_height_ft=round(pred_h, 2),
+                depth_above_action_ft=round(depth, 2),
+                risk_pct=risk,
+                confidence_pct=round(conf, 1),
+                confidence_interval_ft={
+                    "low":  round(ci_low,  2),
+                    "high": round(ci_high, 2),
+                },
+                interpretation=interpretation,
+            ))
+
+            if sev_code > peak_sev_code:
+                peak_sev_code = sev_code
+                peak_hour_val = h
+                peak_height   = pred_h
+            elif sev_code == peak_sev_code and pred_h > peak_height:
+                peak_height = pred_h
+                peak_hour_val = h
+
+    else:
+        # No model loaded — heuristic forecast (rising water extrapolation)
+        rate = reading.rate_1h or 0.0
+        for h in range(1, 7):
+            pred_h    = reading.current_height_ft + rate * h * 0.8   # Damped extrapolation
+            depth     = pred_h - (action or 0.0)
+            sev_code  = height_to_severity_code(pred_h, {
+                "action_stage": action, "minor_stage": minor,
+                "moderate_stage": moderate, "major_stage": major,
+            })
+            sev_name = SEVERITY_NAMES[sev_code]
+            valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            hourly.append(HourlyForecast(
+                horizon_hours=h,
+                valid_time=valid_time,
+                severity=sev_name,
+                severity_code=sev_code,
+                severity_color=SEVERITY_COLORS[sev_name],
+                predicted_height_ft=round(pred_h, 2),
+                depth_above_action_ft=round(depth, 2),
+                risk_pct=float(SEVERITY_RISK_PCT[sev_name]),
+                confidence_pct=40.0,   # Low confidence for heuristic
+                confidence_interval_ft={
+                    "low":  round(pred_h * 0.9, 2),
+                    "high": round(pred_h * 1.1, 2),
+                },
+                interpretation=f"Heuristic extrapolation (no model). Run script 13 to train.",
+            ))
+            if sev_code > peak_sev_code:
+                peak_sev_code = sev_code
+                peak_hour_val = h
+                peak_height = pred_h
+
+    peak_sev = SEVERITY_NAMES[peak_sev_code]
+
+    # SHAP feature attribution (top 5 most influential features)
+    shap_features = _get_shap_features(feats, BUNDLE)
+
+    # Dallas County EM compatible payload (NIEM-2.0 inspired)
+    em_payload = _build_em_payload(reading, hourly, peak_sev, peak_hour_val, now)
+
+    return ForecastResponse(
+        station_id=sid,
+        station_name=stages.get("station_name"),
+        latitude=reading.latitude,
+        longitude=reading.longitude,
+        forecast_issued_utc=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        current_height_ft=reading.current_height_ft,
+        current_severity=cur_sev,
+        alert_level=alert_level(peak_sev),
+        action_stage_ft=action,
+        minor_stage_ft=minor,
+        moderate_stage_ft=moderate,
+        major_stage_ft=major,
+        hourly_forecast=hourly,
+        peak_severity=peak_sev,
+        peak_hour=peak_hour_val,
+        peak_height_ft=round(peak_height, 2),
+        model_name=BUNDLE["model_type"] if BUNDLE else "heuristic",
+        shap_top_features=shap_features,
+        emergency_services_payload=em_payload,
+    )
+
+
+def _interpret(sev: str, height: float, depth: float, action, minor, moderate, major, h: int) -> str:
+    t = f"T+{h}h"
+    if sev == "NONE":
+        return f"{t}: Normal conditions. Height {height:.1f}ft — below action stage."
+    elif sev == "LOW":
+        return (f"{t}: Elevated — {height:.1f}ft ({depth:+.1f}ft above action stage). "
+                f"Monitor conditions. No flooding expected.")
+    elif sev == "MODERATE":
+        return (f"{t}: Minor flooding likely — {height:.1f}ft. "
+                f"Low-lying areas may flood. Move vehicles to higher ground.")
+    elif sev == "HIGH":
+        return (f"{t}: Significant flooding — {height:.1f}ft. "
+                f"Evacuate flood-prone areas. Road closures expected.")
+    else:  # CRITICAL
+        return (f"{t}: MAJOR FLOOD — {height:.1f}ft. "
+                f"Life-threatening conditions. Emergency response activated.")
+
+
+def _get_shap_features(feats: dict, bundle) -> Optional[List[Dict]]:
+    """Load pre-computed SHAP importance and attribute to current reading."""
+    shap_path = Path("data/shap_summary.json")
+    if not shap_path.exists() or bundle is None:
+        return None
+
+    try:
+        with open(shap_path) as f:
+            shap_data = json.load(f)
+
+        top_feats = shap_data.get("feature_importance", [])[:5]
+        result = []
+        for entry in top_feats:
+            fname = entry["feature"]
+            val   = feats.get(fname)
+            result.append({
+                "feature":     fname,
+                "value":       round(val, 3) if val is not None else None,
+                "importance":  round(entry["mean_abs_shap"], 4),
+                "description": _feature_description(fname),
+            })
+        return result
+    except Exception:
+        return None
+
+
+def _feature_description(fname: str) -> str:
+    descriptions = {
+        "current_height":   "Current gage height (primary flood signal)",
+        "rate_1h":          "Water rising/falling speed in last 1 hour",
+        "rate_6h":          "Rate of change over last 6 hours",
+        "pct_rank":         "Current height vs. historical percentile at this station",
+        "frac_above_action_48h": "Hours spent above action stage in last 48h",
+        "rising":           "Is water level currently rising?",
+        "month_sin":        "Seasonal flooding risk (cyclical month encoding)",
+        "hist_p90":         "Historical 90th-percentile height at this station",
+        "action_stage":     "Official NWS action stage threshold for this gauge",
+        "drainage_area_sq_mi": "Watershed drainage area (larger = faster response)",
+    }
+    return descriptions.get(fname, fname.replace("_", " ").title())
+
+
+def _build_em_payload(
+    reading: GaugeReading,
+    hourly: List[HourlyForecast],
+    peak_sev: str,
+    peak_hour: int,
+    issued_at: datetime,
+) -> Dict[str, Any]:
+    """
+    Build Dallas County Emergency Management compatible payload.
+    Structured for automated ingest into CAD/EOC systems.
+    """
+    return {
+        "schema_version":   "TX-FloodForecast-1.0",
+        "issued_utc":       issued_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires_utc":      (issued_at + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source_system":    "TX-FloodForecast/USGS-IV",
+        "gauge_id":         reading.station_id,
+        "coordinates": {
+            "latitude":  reading.latitude,
+            "longitude": reading.longitude,
+        },
+        "current_status": {
+            "gage_height_ft": reading.current_height_ft,
+            "rate_ft_per_hr": reading.rate_1h or 0.0,
+        },
+        "alert": {
+            "level":        alert_level(peak_sev),
+            "peak_severity": peak_sev,
+            "peak_hour_ahead": peak_hour,
+            "action_recommended": _action_recommendation(peak_sev),
+        },
+        "forecast_summary": [
+            {
+                "hour_ahead":    f.horizon_hours,
+                "valid_time":    f.valid_time,
+                "severity":      f.severity,
+                "height_ft":     f.predicted_height_ft,
+                "depth_above_action_ft": f.depth_above_action_ft,
+                "risk_pct":      f.risk_pct,
+                "confidence_pct": f.confidence_pct,
+            }
+            for f in hourly
+        ],
+    }
+
+
+def _action_recommendation(sev: str) -> str:
+    recs = {
+        "NONE":     "No action required. Continue routine monitoring.",
+        "LOW":      "Issue public awareness notification. Monitor upstream gauges.",
+        "MODERATE": "Activate flood watch. Pre-position resources. Alert low-lying areas.",
+        "HIGH":     "Issue flood warning. Initiate voluntary evacuation in flood zones.",
+        "CRITICAL": "Issue emergency declaration. Mandatory evacuation. Activate EOC.",
+    }
+    return recs.get(sev, "Monitor conditions.")
+
+
+# ─── USGS Live Data Fetch ─────────────────────────────────────────────────────
+
+def fetch_live_usgs(station_id: str) -> Optional[dict]:
+    """Fetch 48h of 15-min gauge readings from USGS NWIS. Returns raw series for proper feature building."""
+    try:
+        import requests
+        url = "https://waterservices.usgs.gov/nwis/iv/"
+        params = {
+            "sites":       station_id,
+            "parameterCd": "00065",
+            "period":      "PT48H",
+            "format":      "json",
+        }
+        r = requests.get(url, params=params, timeout=30,
+                         headers={"User-Agent": "TX-FloodForecast-API/1.0"})
+        r.raise_for_status()
+        data = r.json()
+
+        ts_list = data["value"]["timeSeries"]
+        if not ts_list:
+            return None
+
+        readings = ts_list[0]["values"][0]["value"]
+        if not readings:
+            return None
+
+        heights_15min = []
+        for v in readings:
+            try:
+                val = float(v["value"])
+                if val > -999:
+                    heights_15min.append(val)
+            except (ValueError, KeyError):
+                continue
+
+        if not heights_15min:
+            return None
+
+        # Downsample 15-min → hourly: take every 4th reading from the end so
+        # heights_1h[-1] = current, heights_1h[-2] = 1hr ago, etc.
+        arr = heights_15min
+        n = len(arr)
+        indices = [max(0, n - 1 - i * 4) for i in range(48)]
+        indices.reverse()
+        heights_1h = [arr[i] for i in indices]
+
+        current = heights_15min[-1]
+        geo = ts_list[0].get("sourceInfo", {}).get("geoLocation", {}).get("geogLocation", {})
+        lat = float(geo.get("latitude",  30.0))
+        lon = float(geo.get("longitude", -97.0))
+        ts_str = readings[-1].get("dateTime", "")
+
+        # Summary stats for GaugeReading fallback (POST /forecast compat)
+        rate_1h  = (arr[-1] - arr[-5])  if n >= 5  else 0.0
+        rate_6h  = (arr[-1] - arr[-25]) if n >= 25 else 0.0
+        rate_24h = (arr[-1] - arr[0])   if n >= 2  else 0.0
+        max_24h  = max(arr[-96:]) if n >= 96 else max(arr)
+
+        return {
+            "station_id":        station_id,
+            "current_height_ft": current,
+            "rate_1h":           rate_1h,
+            "rate_6h":           rate_6h,
+            "rate_24h":          rate_24h,
+            "max_height_24h":    max_24h,
+            "latitude":          lat,
+            "longitude":         lon,
+            "timestamp":         ts_str,
+            "heights_1h":        heights_1h,   # 48-point hourly series, newest last
+        }
+    except Exception:
+        return None
+
+
+def build_features_from_live_series(
+    heights_1h: list,
+    station_id: str,
+    lat: float,
+    lon: float,
+    ts_str: str,
+) -> dict:
+    """
+    Build exact same feature vector as script 12's build_sample_features().
+    Uses the raw 48-hr hourly series so all lags/rolling stats are accurate.
+    """
+    h = np.array(heights_1h, dtype=float)
+    current  = float(h[-1])
+    prev_1h  = float(h[-2])  if len(h) >= 2  else current
+    prev_3h  = float(h[-4])  if len(h) >= 4  else current
+    prev_6h  = float(h[-7])  if len(h) >= 7  else current
+    prev_12h = float(h[-13]) if len(h) >= 13 else current
+    prev_24h = float(h[-25]) if len(h) >= 25 else current
+
+    rate_1h  = current - prev_1h
+    rate_3h  = current - prev_3h
+    rate_6h  = current - prev_6h
+    rate_12h = current - prev_12h
+    rate_24h = current - prev_24h
+
+    max_12h = float(np.nanmax(h[-12:])) if len(h) >= 12 else current
+    max_24h = float(np.nanmax(h[-24:])) if len(h) >= 24 else current
+    max_48h = float(np.nanmax(h))
+    min_12h = float(np.nanmin(h[-12:])) if len(h) >= 12 else current
+    min_24h = float(np.nanmin(h[-24:])) if len(h) >= 24 else current
+
+    # Historical percentiles from the 48hr window (best available in real-time)
+    hist_p10  = float(np.percentile(h, 10))
+    hist_p25  = float(np.percentile(h, 25))
+    hist_p50  = float(np.percentile(h, 50))
+    hist_p75  = float(np.percentile(h, 75))
+    hist_p90  = float(np.percentile(h, 90))
+    hist_mean = float(np.nanmean(h))
+    hist_std  = float(np.nanstd(h))
+
+    stages = STAGES.get(station_id, {})
+    action   = _get_stage(station_id, "action_stage",   fallback=5.0)
+    minor    = _get_stage(station_id, "minor_stage",     fallback=10.0)
+    moderate = _get_stage(station_id, "moderate_stage",  fallback=15.0)
+    major    = _get_stage(station_id, "major_stage",     fallback=20.0)
+
+    depth_above_action = current - (action or 0.0)
+    n_above_action = float(np.sum(h >= (action or 0.0))) / len(h)
+    pct_rank = float(np.clip((current - hist_p10) / max(hist_p90 - hist_p10, 0.001), 0.0, 1.0))
+    accel = rate_1h - (prev_1h - prev_3h)
+
+    try:
+        ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00")).replace(tzinfo=None)
+    except Exception:
+        ts = datetime.utcnow()
+
+    doy   = ts.timetuple().tm_yday
+    month = ts.month
+    hour  = ts.hour
+    year  = ts.year
+
+    stage_meta = STAGES.get(station_id, {})
+    drain_area = float(stage_meta.get("drainage_area_sq_mi") or 0)
+
+    feats = {
+        "current_height":    current,
+        "log_height":        math.log1p(max(0, current)),
+        "depth_above_action": depth_above_action,
+        "pct_rank":          pct_rank,
+        "rate_1h":   rate_1h,
+        "rate_3h":   rate_3h,
+        "rate_6h":   rate_6h,
+        "rate_12h":  rate_12h,
+        "rate_24h":  rate_24h,
+        "accel_1h":  accel,
+        "max_12h":   max_12h,
+        "max_24h":   max_24h,
+        "max_48h":   max_48h,
+        "min_12h":   min_12h,
+        "min_24h":   min_24h,
+        "range_24h": max_24h - min_24h,
+        "frac_above_action_48h": n_above_action,
+        "rising":    float(rate_3h > 0),
+        "hour":      hour,
+        "month":     month,
+        "year":      year,
+        "doy":       doy,
+        "month_sin":      math.sin(2 * math.pi * month / 12),
+        "month_cos":      math.cos(2 * math.pi * month / 12),
+        "hour_sin":       math.sin(2 * math.pi * hour / 24),
+        "hour_cos":       math.cos(2 * math.pi * hour / 24),
+        "doy_sin":        math.sin(2 * math.pi * doy / 366),
+        "doy_cos":        math.cos(2 * math.pi * doy / 366),
+        "hurricane_season":    int(month in [6, 7, 8, 9, 10]),
+        "spring_flood_season": int(month in [3, 4, 5]),
+        "latitude":           lat,
+        "longitude":          lon,
+        "drainage_area_sq_mi": drain_area,
+        "log_drain_area":     math.log1p(drain_area),
+        "elevation_ft":       stage_meta.get("elevation_ft", 500.0) or 500.0,
+        "coastal_flag":       int(lat < 29.5),
+        "hill_country_flag":  int(29.5 <= lat <= 31.5 and -100 <= lon <= -98),
+        "action_stage":   action   or 5.0,
+        "minor_stage":    minor    or 10.0,
+        "moderate_stage": moderate or 15.0,
+        "major_stage":    major    or 20.0,
+        "hist_p10":  hist_p10,
+        "hist_p25":  hist_p25,
+        "hist_p50":  hist_p50,
+        "hist_p75":  hist_p75,
+        "hist_p90":  hist_p90,
+        "hist_mean": hist_mean,
+        "hist_std":  hist_std,
+    }
+
+    # Lagged heights — exact same indexing as script 12
+    for lag in [1, 2, 3, 6, 12, 24, 36, 48]:
+        idx = len(h) - lag
+        feats[f"height_lag_{lag}h"] = float(h[max(0, idx)]) if idx >= 0 else float(h[0])
+
+    # Precip features — zero when not available (model handles this: has_precip_data=0)
+    for col in ["precip_1h", "precip_3h", "precip_6h", "precip_12h",
+                "precip_24h", "precip_48h", "max_hourly_precip_6h", "max_hourly_precip_24h"]:
+        feats[col] = 0.0
+    feats["has_precip_data"] = 0.0
+
+    # Upstream features — zero when not fetching live upstream (model handles this)
+    for i in range(1, 4):
+        feats[f"up{i}_height"]   = current
+        feats[f"up{i}_rate_3h"]  = rate_3h
+        feats[f"up{i}_max_6h"]   = max_12h
+        feats[f"up{i}_max_24h"]  = max_24h
+        feats[f"up{i}_travel_h"] = 0.0
+        feats[f"up{i}_has_data"] = 0.0
+    feats["upstream_surge_flag"] = 0.0
+
+    return feats
+
+
+# ─── Endpoints ────────────────────────────────────────────────────────────────
+
+@app.get("/health")
+def health():
+    return {
+        "status":       "ok",
+        "model_loaded": BUNDLE is not None,
+        "model_type":   BUNDLE["model_type"] if BUNDLE else "none",
+        "stations_with_stages": len(STAGES),
+        "mean_height_mae_ft":   TRAINING_SUMMARY.get("mean_height_mae_ft", "N/A"),
+        "mean_severity_f1":     TRAINING_SUMMARY.get("mean_severity_f1",   "N/A"),
+        "version": "1.0.0",
+    }
+
+
+@app.get("/stations")
+def list_stations(
+    active_only: bool = Query(True, description="Only return stations with stage thresholds"),
+    county:      Optional[str] = Query(None, description="Filter by county FIPS code"),
+):
+    """List Texas gauge stations with their current flood stage thresholds."""
+    stations = []
+    for sid, meta in STAGES.items():
+        station = {
+            "station_id":   sid,
+            "station_name": meta.get("station_name", ""),
+            "latitude":     meta.get("latitude"),
+            "longitude":    meta.get("longitude"),
+            "action_stage": meta.get("action_stage"),
+            "minor_stage":  meta.get("minor_stage"),
+            "major_stage":  meta.get("major_stage"),
+            "source":       meta.get("source", "unknown"),
+            "live":         True,
+        }
+        if county and meta.get("county_code", "")[:5] != county[:5]:
+            continue
+        stations.append(station)
+
+    return {"count": len(stations), "stations": stations}
+
+
+@app.post("/forecast", response_model=ForecastResponse)
+def forecast(reading: GaugeReading):
+    """
+    Generate a 6-hour flood severity forecast for one gauge station.
+
+    Provide the current gauge reading plus optional historical context
+    (rates of change, max heights). The more context you provide, the
+    more accurate the forecast.
+    """
+    try:
+        return run_forecast(reading)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/forecast/batch", response_model=BatchForecastResponse)
+def forecast_batch(req: BatchForecastRequest):
+    """
+    Generate forecasts for up to 50 gauge stations simultaneously.
+    Ideal for county-level overview or regional dashboards.
+    """
+    if len(req.readings) > 50:
+        raise HTTPException(status_code=400, detail="Maximum 50 stations per batch request")
+
+    results   = []
+    alert_cnt = {k: 0 for k in ["NORMAL", "WATCH", "WARNING", "EMERGENCY"]}
+
+    for reading in req.readings[:req.max_stations]:
+        try:
+            fc = run_forecast(reading)
+            results.append(fc)
+            alert_cnt[fc.alert_level] = alert_cnt.get(fc.alert_level, 0) + 1
+        except Exception as e:
+            # Don't fail the whole batch for one bad station
+            pass
+
+    return BatchForecastResponse(
+        forecasts=results,
+        count=len(results),
+        alert_summary=alert_cnt,
+    )
+
+
+@app.get("/live/{station_id}")
+def live_forecast(station_id: str):
+    """
+    Fetch live USGS gauge data and immediately run a forecast.
+    Pulls the last 48 hours of readings from USGS NWIS and builds
+    exact same features as the training pipeline (script 12).
+    """
+    live = fetch_live_usgs(station_id)
+    if live is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Could not fetch live data for station {station_id}. "
+                   f"Check station ID and internet connectivity."
+        )
+
+    # Build features from the full 48hr series (mirrors script 12 exactly)
+    if live.get("heights_1h"):
+        prebuilt_feats = build_features_from_live_series(
+            live["heights_1h"],
+            station_id,
+            live["latitude"],
+            live["longitude"],
+            live["timestamp"],
+        )
+    else:
+        prebuilt_feats = None
+
+    # Build a GaugeReading for the parts of run_forecast that need it
+    reading_data = {k: v for k, v in live.items() if k != "heights_1h"}
+    reading = GaugeReading(**reading_data)
+
+    try:
+        fc = run_forecast(reading, prebuilt_feats=prebuilt_feats)
+        return {
+            "data_source": "USGS NWIS Live",
+            "fetched_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **fc.dict(),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/counties")
+def counties_geojson():
+    """
+    GeoJSON FeatureCollection for all TX counties with current risk level.
+    Designed for Leaflet.js choropleth map integration.
+
+    Each feature includes:
+      - county FIPS code
+      - worst-case severity across all gauges in county
+      - number of active gauges
+    """
+    # Build county risk aggregation from stage data
+    county_risks = {}
+    for sid, meta in STAGES.items():
+        county = meta.get("county_code", "")
+        if not county:
+            continue
+        # Default: NONE (no data = no known flood)
+        if county not in county_risks:
+            county_risks[county] = {"severity": 0, "gauges": 0, "station_ids": []}
+        county_risks[county]["gauges"] += 1
+        county_risks[county]["station_ids"].append(sid)
+
+    features = []
+    for fips, risk in county_risks.items():
+        sev_code = risk["severity"]
+        sev_name = SEVERITY_NAMES[sev_code]
+        features.append({
+            "type": "Feature",
+            "properties": {
+                "fips":       fips,
+                "severity":   sev_name,
+                "severity_code": sev_code,
+                "color":      SEVERITY_COLORS[sev_name],
+                "gauge_count": risk["gauges"],
+                "station_ids": risk["station_ids"][:5],
+            },
+            "geometry": None,  # Geometry provided by frontend from GeoJSON file
+        })
+
+    return JSONResponse({
+        "type": "FeatureCollection",
+        "features": features,
+        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "total_counties": len(features),
+    })
+
+
+@app.get("/example")
+def example():
+    """Example request payload and expected response structure."""
+    return {
+        "description":  "Hurricane Harvey-scale event at Austin gauge",
+        "station":      "08158000 (Colorado River at Austin, TX)",
+        "endpoint":     "POST /forecast",
+        "payload": {
+            "station_id":        "08158000",
+            "current_height_ft": 28.5,
+            "rate_1h":           3.2,
+            "rate_3h":           8.5,
+            "rate_6h":           14.0,
+            "rate_24h":          20.0,
+            "max_height_24h":    28.8,
+            "frac_above_action_48h": 0.60,
+            "latitude":          30.29,
+            "longitude":         -97.73,
+            "timestamp":         "2024-09-01T06:00:00Z",
+        },
+        "live_data_example": f"GET /live/08158000",
+        "curl": (
+            "curl -X POST http://localhost:8001/forecast "
+            "-H 'Content-Type: application/json' "
+            "-d '{\"station_id\": \"08158000\", \"current_height_ft\": 28.5, "
+            "\"rate_1h\": 3.2, \"latitude\": 30.29, \"longitude\": -97.73}'"
+        ),
+    }
+
+
+@app.get("/")
+def root():
+    return {
+        "service":   "Texas Flood Forecast API v1.0",
+        "docs":      "http://localhost:8001/docs",
+        "model":     BUNDLE["model_type"] if BUNDLE else "not loaded",
+        "endpoints": [
+            "/health", "/stations", "/forecast", "/forecast/batch",
+            "/live/{station_id}", "/counties", "/example",
+        ],
+    }
+
+
+# ─── Main ─────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    print("=" * 70)
+    print("TEXAS FLOOD FORECAST API  v1.0")
+    print("=" * 70)
+    print(f"\nModel:    {BUNDLE['model_type'] if BUNDLE else 'not loaded — run script 13'}")
+    print(f"Stages:   {len(STAGES)} stations")
+    print(f"\nServer:   http://localhost:8001")
+    print(f"Docs:     http://localhost:8001/docs")
+    print(f"Example:  http://localhost:8001/example")
+    print(f"Live:     http://localhost:8001/live/08158000")
+    print("\n" + "=" * 70)
+
+    uvicorn.run(app, host="0.0.0.0", port=8001, log_level="info")

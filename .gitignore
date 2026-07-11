@@ -1,0 +1,32 @@
+# Data & models — live on external drive (NONAME), never commit
+# (no trailing slash: data/models are symlinks here, not directories,
+#  and a trailing-slash pattern only matches real directories)
+data
+models
+
+# Logs
+logs/*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Node / React
+web/node_modules/
+web/build/
+web/.env
+
+# macOS
+.DS_Store
+.Rhistory
+
+# Editor / tooling
+.vscode/
+.claude/settings.local.json
+
+# Local task/scratch artifacts
+*.output
