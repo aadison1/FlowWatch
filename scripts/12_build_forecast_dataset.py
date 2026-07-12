@@ -518,11 +518,17 @@ def run():
             n_resume += 1
             continue
 
-        stages = stages_lookup.get(sid, {}) or {
+        # stages_lookup / meta_lookup are keyed by the unpadded station_id from
+        # flood_stages.csv / _station_index.csv (pandas int-inferred those columns
+        # and dropped the leading zero), while `sid` here is the zero-padded IV
+        # parquet stem (e.g. "07227420") — normalize before lookup or every
+        # station silently falls back to the generic default stage thresholds.
+        lookup_id = sid.lstrip("0") or sid
+        stages = stages_lookup.get(lookup_id, {}) or {
             "action_stage": 5.0, "minor_stage": 10.0,
             "moderate_stage": 15.0, "major_stage": 20.0,
         }
-        meta   = meta_lookup.get(sid, {})
+        meta   = meta_lookup.get(lookup_id, {})
         meta["station_id"] = sid
 
         try:
