@@ -44,9 +44,11 @@ import numpy as np
 
 # ─── Load Models ──────────────────────────────────────────────────────────────
 
-MODELS_DIR  = Path("models")
-DATA_DIR    = Path("data")
-STAGES_FILE = DATA_DIR / "raw/flood_stages.csv"
+MODELS_DIR      = Path("models")
+DATA_DIR        = Path("data")
+STAGES_FILE     = DATA_DIR / "raw/flood_stages.csv"
+ASOS_MAP_FILE   = DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv"
+UPSTREAM_FILE   = DATA_DIR / "raw/nhd/upstream_pairs.json"
 
 SEVERITY_NAMES = {
     0: "NONE",
@@ -110,6 +112,32 @@ def load_stages():
 
 BUNDLE = load_forecast_model()
 STAGES = load_stages()
+
+
+def load_asos_map() -> Dict[str, str]:
+    """station_id (unpadded, matching STAGES/meta convention) -> nearest ASOS ICAO."""
+    if not ASOS_MAP_FILE.exists():
+        return {}
+    import pandas as pd
+    df = pd.read_csv(ASOS_MAP_FILE, dtype={"station_id": str, "icao": str})
+    df["station_id"] = df["station_id"].str.strip()
+    return dict(zip(df["station_id"], df["icao"]))
+
+
+def load_upstream_pairs() -> Dict[str, list]:
+    """
+    station_id -> list of upstream gauges. Built by script 16 from
+    _station_index.csv, so keys are unpadded (e.g. "7227420") — same
+    convention as flood_stages.csv before script 14's zero-padding fix, so
+    callers here must normalize the zero-padded station_id first.
+    """
+    if not UPSTREAM_FILE.exists():
+        return {}
+    return json.loads(UPSTREAM_FILE.read_text())
+
+
+ASOS_MAP       = load_asos_map()
+UPSTREAM_PAIRS = load_upstream_pairs()
 
 
 def load_shap_explainer():
@@ -410,6 +438,10 @@ def build_forecast_features(reading: GaugeReading) -> dict:
         "height_lag_36h": h - (rate_24h or 0) * 1.5,
         "height_lag_48h": h - (rate_24h or 0) * 2,
     }
+
+    feats.update(_live_precip_and_upstream_features(
+        sid, h, rate_3h, max_24h, max_24h, action,
+    ))
 
     return feats
 
@@ -764,27 +796,10 @@ def _action_recommendation(sev: str) -> str:
 
 # ─── USGS Live Data Fetch ─────────────────────────────────────────────────────
 
-def fetch_live_usgs(station_id: str) -> Optional[dict]:
-    """Fetch 48h of 15-min gauge readings from USGS NWIS. Returns raw series for proper feature building."""
+def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
+    """Turn one USGS NWIS IV timeSeries entry into our internal reading dict."""
     try:
-        import requests
-        url = "https://waterservices.usgs.gov/nwis/iv/"
-        params = {
-            "sites":       station_id,
-            "parameterCd": "00065",
-            "period":      "PT48H",
-            "format":      "json",
-        }
-        r = requests.get(url, params=params, timeout=30,
-                         headers={"User-Agent": "TX-FloodForecast-API/1.0"})
-        r.raise_for_status()
-        data = r.json()
-
-        ts_list = data["value"]["timeSeries"]
-        if not ts_list:
-            return None
-
-        readings = ts_list[0]["values"][0]["value"]
+        readings = ts["values"][0]["value"]
         if not readings:
             return None
 
@@ -796,7 +811,6 @@ def fetch_live_usgs(station_id: str) -> Optional[dict]:
                     heights_15min.append(val)
             except (ValueError, KeyError):
                 continue
-
         if not heights_15min:
             return None
 
@@ -809,19 +823,17 @@ def fetch_live_usgs(station_id: str) -> Optional[dict]:
         heights_1h = [arr[i] for i in indices]
 
         current = heights_15min[-1]
-        geo = ts_list[0].get("sourceInfo", {}).get("geoLocation", {}).get("geogLocation", {})
+        geo = ts.get("sourceInfo", {}).get("geoLocation", {}).get("geogLocation", {})
         lat = float(geo.get("latitude",  30.0))
         lon = float(geo.get("longitude", -97.0))
         ts_str = readings[-1].get("dateTime", "")
 
-        # Summary stats for GaugeReading fallback (POST /forecast compat)
         rate_1h  = (arr[-1] - arr[-5])  if n >= 5  else 0.0
         rate_6h  = (arr[-1] - arr[-25]) if n >= 25 else 0.0
         rate_24h = (arr[-1] - arr[0])   if n >= 2  else 0.0
         max_24h  = max(arr[-96:]) if n >= 96 else max(arr)
 
         return {
-            "station_id":        station_id,
             "current_height_ft": current,
             "rate_1h":           rate_1h,
             "rate_6h":           rate_6h,
@@ -834,6 +846,234 @@ def fetch_live_usgs(station_id: str) -> Optional[dict]:
         }
     except Exception:
         return None
+
+
+def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
+    """
+    Fetch 48h of 15-min gauge readings for MANY stations in as few USGS
+    requests as possible — USGS's `sites` param accepts a comma-separated
+    list, so N stations costs one request per ~90 sites instead of N
+    requests. Used for upstream-gauge context on a single forecast and for
+    the /counties bulk endpoints, where doing this one station at a time
+    would be both slow and liable to get rate-limited.
+    """
+    import requests
+    results: Dict[str, dict] = {}
+    if not station_ids:
+        return results
+
+    url = "https://waterservices.usgs.gov/nwis/iv/"
+    CHUNK = 90
+    unique_ids = list(dict.fromkeys(station_ids))  # de-dupe, preserve order
+
+    for i in range(0, len(unique_ids), CHUNK):
+        chunk = unique_ids[i:i + CHUNK]
+        try:
+            r = requests.get(url, params={
+                "sites":       ",".join(chunk),
+                "parameterCd": "00065",
+                "period":      "PT48H",
+                "format":      "json",
+            }, timeout=60, headers={"User-Agent": "TX-FloodForecast-API/1.0"})
+            r.raise_for_status()
+            data = r.json()
+            for ts in data.get("value", {}).get("timeSeries", []):
+                try:
+                    site_id = ts["sourceInfo"]["siteCode"][0]["value"]
+                except (KeyError, IndexError):
+                    continue
+                parsed = _parse_usgs_timeseries(ts)
+                if parsed is not None:
+                    results[site_id] = parsed
+        except Exception:
+            continue  # this chunk failed; still return whatever other chunks succeeded
+
+    return results
+
+
+def fetch_live_usgs(station_id: str) -> Optional[dict]:
+    """Fetch 48h of 15-min gauge readings for a single station from USGS NWIS."""
+    batch = fetch_live_usgs_batch([station_id])
+    result = batch.get(station_id)
+    if result is None:
+        return None
+    return {"station_id": station_id, **result}
+
+
+# ─── Live Precipitation (ASOS via Iowa Environmental Mesonet) ────────────────
+
+_PRECIP_CACHE: Dict[str, tuple] = {}   # icao -> (fetched_at, hourly_precip_in list)
+_PRECIP_CACHE_TTL_S = 900              # 15 min — IEM rate-limits aggressively,
+                                        # and ASOS itself only reports ~hourly,
+                                        # so refetching more often adds nothing.
+
+
+def fetch_live_precip(icao: str) -> Optional[dict]:
+    """
+    Fetch the last 48h of hourly precipitation (inches) for one ASOS station
+    and roll it up into the same precip_* features script 12 computes from
+    the historical archive. Cached per-ICAO (see _PRECIP_CACHE_TTL_S) since
+    many USGS gauges share the same nearest ASOS station and IEM's live
+    endpoint starts returning "Too many requests" within seconds of rapid
+    repeated calls.
+    """
+    now = time.time()
+    cached = _PRECIP_CACHE.get(icao)
+    if cached is not None and (now - cached[0]) < _PRECIP_CACHE_TTL_S:
+        hourly = cached[1]
+    else:
+        hourly = _fetch_live_precip_uncached(icao)
+        if hourly is None:
+            return None
+        _PRECIP_CACHE[icao] = (now, hourly)
+
+    arr = np.array(hourly, dtype=float)
+    n = len(arr)
+
+    def _sum_last(hrs):
+        return float(np.nansum(arr[-hrs:])) if n > 0 else 0.0
+
+    def _max_hourly_last(hrs):
+        return float(np.nanmax(arr[-hrs:])) if n > 0 else 0.0
+
+    return {
+        "precip_1h":  _sum_last(1),
+        "precip_3h":  _sum_last(3),
+        "precip_6h":  _sum_last(6),
+        "precip_12h": _sum_last(12),
+        "precip_24h": _sum_last(24),
+        "precip_48h": _sum_last(48),
+        "max_hourly_precip_6h":  _max_hourly_last(6),
+        "max_hourly_precip_24h": _max_hourly_last(24),
+        "has_precip_data": 1.0,
+    }
+
+
+def _fetch_live_precip_uncached(icao: str) -> Optional[list]:
+    """Hit IEM's ASOS endpoint for the last 48h, return an hourly precip-inches
+    list (oldest first, zero-filled for any missing hour) or None on failure."""
+    try:
+        import requests
+        end = datetime.utcnow()
+        start = end - timedelta(hours=48)
+        r = requests.get(
+            "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py",
+            params={
+                "station": icao, "data": "p01i",
+                "year1": start.year, "month1": start.month, "day1": start.day,
+                "year2": end.year, "month2": end.month, "day2": end.day,
+                "tz": "UTC", "format": "comma", "latlon": "no",
+                "direct": "no", "report_type": "1",
+            },
+            timeout=20,
+        )
+        r.raise_for_status()
+        lines = [l for l in r.text.strip().splitlines() if not l.startswith("#")]
+        if len(lines) < 2:
+            return None
+
+        # lines look like: "AUS,2026-07-13 20:45,0.02" (or "M" for missing/none)
+        # ASOS reports p01i every ~5min; script 12's historical pipeline does
+        # `.resample("1h").sum()` over all sub-hourly reports in each clock
+        # hour, so live has to sum here too — not just keep the latest
+        # reading — or these features won't mean what the model was trained
+        # to expect (verified against data/raw/precipitation/asos/*.parquet,
+        # which shows hourly maxes up to 18in from exactly this summing).
+        hourly = {}
+        for line in lines[1:]:
+            parts = line.split(",")
+            if len(parts) < 3:
+                continue
+            ts_str, val_str = parts[1], parts[2]
+            try:
+                ts = datetime.strptime(ts_str.strip(), "%Y-%m-%d %H:%M")
+            except ValueError:
+                continue
+            val = 0.0 if val_str.strip() in ("M", "T", "") else float(val_str)
+            hour_bucket = ts.replace(minute=0, second=0)
+            hourly[hour_bucket] = hourly.get(hour_bucket, 0.0) + val
+
+        if not hourly:
+            return None
+
+        # Build a contiguous 48-point hourly series ending at the current hour,
+        # zero-filling any hour with no report (dry hours just aren't logged).
+        end_hour = end.replace(minute=0, second=0, microsecond=0)
+        return [hourly.get(end_hour - timedelta(hours=i), 0.0) for i in range(47, -1, -1)]
+    except Exception:
+        return None
+
+
+def _live_precip_and_upstream_features(
+    station_id: str,
+    current: float,
+    rate_3h: float,
+    max_12h: float,
+    max_24h: float,
+    action_stage: float,
+) -> dict:
+    """
+    Real live values for the ~1/3 of the model's feature space (precip +
+    upstream-gauge features) that build_features_from_live_series/
+    build_forecast_features previously hardcoded to zero. Falls back to
+    the same zero-filled defaults (with the *_has_data flags off) for
+    anything that can't be fetched — station not in the ASOS/upstream
+    maps, live fetch failure, etc. — rather than raising, since a partial
+    forecast is much more useful than none.
+    """
+    lookup_id = station_id.lstrip("0") or station_id
+    feats: Dict[str, float] = {}
+
+    # Precipitation
+    icao = ASOS_MAP.get(lookup_id)
+    precip = fetch_live_precip(icao) if icao else None
+    if precip is not None:
+        feats.update(precip)
+    else:
+        for col in ["precip_1h", "precip_3h", "precip_6h", "precip_12h",
+                    "precip_24h", "precip_48h", "max_hourly_precip_6h", "max_hourly_precip_24h"]:
+            feats[col] = 0.0
+        feats["has_precip_data"] = 0.0
+
+    # Upstream gauges (mirrors script 12's add_upstream_features)
+    upstream_pairs = (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]
+    upstream_ids = [str(uw["upstream_id"]).zfill(8) for uw in upstream_pairs]
+    upstream_live = fetch_live_usgs_batch(upstream_ids) if upstream_ids else {}
+
+    surge_flag = 0.0
+    for i in range(1, 4):
+        prefix = f"up{i}"
+        if i <= len(upstream_pairs):
+            uw = upstream_pairs[i - 1]
+            up_id = str(uw["upstream_id"]).zfill(8)
+            up_live = upstream_live.get(up_id)
+            travel = uw.get("travel_time_h", 6)
+            up_action = uw.get("action_stage", action_stage)
+        else:
+            up_live, travel, up_action = None, 0.0, action_stage
+
+        if up_live and up_live.get("heights_1h"):
+            up_h = np.array(up_live["heights_1h"], dtype=float)
+            up_curr  = float(np.nanmean(up_h[-3:]))
+            up_prev3 = float(np.nanmean(up_h[-6:-3])) if len(up_h) >= 6 else up_curr
+            feats[f"{prefix}_height"]   = up_curr
+            feats[f"{prefix}_rate_3h"]  = up_curr - up_prev3
+            feats[f"{prefix}_max_6h"]   = float(np.nanmax(up_h[-6:]))
+            feats[f"{prefix}_max_24h"]  = float(np.nanmax(up_h[-24:])) if len(up_h) >= 24 else float(np.nanmax(up_h))
+            feats[f"{prefix}_travel_h"] = float(travel)
+            feats[f"{prefix}_has_data"] = 1.0
+            if up_action is not None and up_curr >= up_action:
+                surge_flag = 1.0
+        else:
+            feats[f"{prefix}_height"]   = current
+            feats[f"{prefix}_rate_3h"]  = rate_3h
+            feats[f"{prefix}_max_6h"]   = max_12h
+            feats[f"{prefix}_max_24h"]  = max_24h
+            feats[f"{prefix}_travel_h"] = 0.0
+            feats[f"{prefix}_has_data"] = 0.0
+
+    feats["upstream_surge_flag"] = surge_flag
+    return feats
 
 
 def build_features_from_live_series(
@@ -956,21 +1196,9 @@ def build_features_from_live_series(
         idx = len(h) - lag
         feats[f"height_lag_{lag}h"] = float(h[max(0, idx)]) if idx >= 0 else float(h[0])
 
-    # Precip features — zero when not available (model handles this: has_precip_data=0)
-    for col in ["precip_1h", "precip_3h", "precip_6h", "precip_12h",
-                "precip_24h", "precip_48h", "max_hourly_precip_6h", "max_hourly_precip_24h"]:
-        feats[col] = 0.0
-    feats["has_precip_data"] = 0.0
-
-    # Upstream features — zero when not fetching live upstream (model handles this)
-    for i in range(1, 4):
-        feats[f"up{i}_height"]   = current
-        feats[f"up{i}_rate_3h"]  = rate_3h
-        feats[f"up{i}_max_6h"]   = max_12h
-        feats[f"up{i}_max_24h"]  = max_24h
-        feats[f"up{i}_travel_h"] = 0.0
-        feats[f"up{i}_has_data"] = 0.0
-    feats["upstream_surge_flag"] = 0.0
+    feats.update(_live_precip_and_upstream_features(
+        station_id, current, rate_3h, max_12h, max_24h, action,
+    ))
 
     return feats
 
