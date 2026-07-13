@@ -57,6 +57,7 @@ SEVERITY_NAMES = {
     3: "HIGH",
     4: "CRITICAL",
 }
+SEVERITY_NAMES_REVERSE = {v: k for k, v in SEVERITY_NAMES.items()}
 SEVERITY_COLORS = {
     "NONE":     "#2E7D32",   # Dark green
     "LOW":      "#F9A825",   # Amber
@@ -1482,6 +1483,59 @@ def live_forecast(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, int]:
+    """
+    Current (not forecast) severity for many stations at once — just live
+    height vs. real stage thresholds, no model inference. Running the full
+    6-hour model per station for an 800-station bulk endpoint would be too
+    slow for one synchronous request; this stays lightweight enough for
+    /counties to cover all of Texas on every call.
+    """
+    live_batch = fetch_live_usgs_batch(station_ids)
+    result = {}
+    for sid in station_ids:
+        live = live_batch.get(sid)
+        if live is None:
+            continue
+        stages = STAGES.get(sid, {})
+        result[sid] = height_to_severity_code(live["current_height_ft"], stages)
+    return result
+
+
+def _run_forecast_for_stations(
+    station_ids: List[str],
+    model_choice: str = "xgboost",
+) -> List[ForecastResponse]:
+    """
+    Full 6-hour model forecast for a (typically small, single-county) set
+    of stations, batch-fetching their live USGS data in as few requests as
+    possible. Skips stations with no current live data rather than erroring
+    the whole set.
+    """
+    live_batch = fetch_live_usgs_batch(station_ids)
+    forecasts = []
+    for sid in station_ids:
+        live = live_batch.get(sid)
+        if live is None or not live.get("heights_1h"):
+            continue
+        try:
+            feats = build_features_from_live_series(
+                live["heights_1h"], sid, live["latitude"], live["longitude"], live["timestamp"],
+            )
+            reading = GaugeReading(
+                station_id=sid,
+                current_height_ft=live["current_height_ft"],
+                rate_1h=live["rate_1h"], rate_6h=live["rate_6h"], rate_24h=live["rate_24h"],
+                max_height_24h=live["max_height_24h"],
+                latitude=live["latitude"], longitude=live["longitude"],
+                timestamp=live["timestamp"],
+            )
+            forecasts.append(run_forecast(reading, prebuilt_feats=feats, model_choice=model_choice))
+        except Exception:
+            continue
+    return forecasts
+
+
 @app.get("/counties")
 def counties_geojson():
     """
@@ -1490,24 +1544,24 @@ def counties_geojson():
 
     Each feature includes:
       - county FIPS code
-      - worst-case severity across all gauges in county
+      - worst-case *current* severity across all gauges in county (live,
+        not forecast — see /counties/{fips}/forecast for full 6h detail)
       - number of active gauges
     """
-    # Build county risk aggregation from stage data
-    county_risks = {}
+    county_stations: Dict[str, list] = {}
     for sid, meta in STAGES.items():
         county = meta.get("county_code", "")
         if not county:
             continue
-        # Default: NONE (no data = no known flood)
-        if county not in county_risks:
-            county_risks[county] = {"severity": 0, "gauges": 0, "station_ids": []}
-        county_risks[county]["gauges"] += 1
-        county_risks[county]["station_ids"].append(sid)
+        county_stations.setdefault(county, []).append(sid)
+
+    all_station_ids = [sid for ids in county_stations.values() for sid in ids]
+    severities = _fetch_current_severity_bulk(all_station_ids)
 
     features = []
-    for fips, risk in county_risks.items():
-        sev_code = risk["severity"]
+    for fips, station_ids in county_stations.items():
+        sev_codes = [severities[sid] for sid in station_ids if sid in severities]
+        sev_code = max(sev_codes) if sev_codes else 0
         sev_name = SEVERITY_NAMES[sev_code]
         features.append({
             "type": "Feature",
@@ -1516,8 +1570,9 @@ def counties_geojson():
                 "severity":   sev_name,
                 "severity_code": sev_code,
                 "color":      SEVERITY_COLORS[sev_name],
-                "gauge_count": risk["gauges"],
-                "station_ids": risk["station_ids"][:5],
+                "gauge_count": len(station_ids),
+                "gauges_reporting": len(sev_codes),
+                "station_ids": station_ids[:5],
             },
             "geometry": None,  # Geometry provided by frontend from GeoJSON file
         })
@@ -1528,6 +1583,62 @@ def counties_geojson():
         "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "total_counties": len(features),
     })
+
+
+@app.get("/counties/{fips}/forecast")
+def county_forecast(
+    fips: str,
+    model: str = Query("xgboost", pattern="^(xgboost|lstm|ensemble)$"),
+):
+    """
+    Full 6-hour forecast detail for every gauge station in one county,
+    identified by 5-digit FIPS code (e.g. Dallas County = 48113).
+    """
+    station_ids = [sid for sid, meta in STAGES.items() if meta.get("county_code") == fips]
+    if not station_ids:
+        raise HTTPException(status_code=404, detail=f"No stations found for county FIPS {fips}")
+
+    forecasts = _run_forecast_for_stations(station_ids, model_choice=model)
+    county_name = STAGES.get(station_ids[0], {}).get("county_name", "")
+    peak_sev_code = max((SEVERITY_NAMES_REVERSE[fc.peak_severity] for fc in forecasts), default=0)
+
+    return {
+        "fips": fips,
+        "county_name": county_name,
+        "gauge_count": len(station_ids),
+        "gauges_reporting": len(forecasts),
+        "peak_severity": SEVERITY_NAMES[peak_sev_code],
+        "alert_level": alert_level(SEVERITY_NAMES[peak_sev_code]),
+        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "stations": [fc.dict() for fc in forecasts],
+    }
+
+
+DALLAS_COUNTY_FIPS = "48113"
+
+
+@app.get("/alerts/dallas")
+def dallas_alerts(
+    model: str = Query("xgboost", pattern="^(xgboost|lstm|ensemble)$"),
+):
+    """
+    All Dallas County gauge stations currently at WARNING or above (i.e.
+    peak forecast severity is MODERATE, HIGH, or CRITICAL somewhere in the
+    next 6 hours) — the first-customer pitch target from day one.
+    """
+    station_ids = [sid for sid, meta in STAGES.items()
+                   if meta.get("county_code") == DALLAS_COUNTY_FIPS]
+    forecasts = _run_forecast_for_stations(station_ids, model_choice=model)
+    alerts = [fc for fc in forecasts if fc.alert_level in ("WARNING", "EMERGENCY")]
+
+    return {
+        "county_name": "Dallas County",
+        "fips": DALLAS_COUNTY_FIPS,
+        "gauges_checked": len(forecasts),
+        "alert_count": len(alerts),
+        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "alerts": [fc.dict() for fc in alerts],
+    }
 
 
 @app.get("/example")

@@ -325,6 +325,39 @@ def compute_quantile_stages(station_id: str) -> Optional[dict]:
     q88  = float(np.percentile(heights, 88))
     q95  = float(np.percentile(heights, 95))
 
+    # A handful of stations have a heavily discretized/plateaued reading
+    # history (e.g. a sensor parked at one value for most of its record)
+    # where q60 through q95 collapse to (near) the same number. That makes
+    # "major_stage" == the station's everyday reading, so height >= major
+    # is true essentially always — a live gauge sitting at its completely
+    # normal level gets misreported as CRITICAL.
+    #
+    # Cutoff is intentionally tight (0.05ft ~ half an inch): a broad sample
+    # of quantile-sourced stations showed a continuous spread distribution
+    # from 0 up past a foot, and only the near-zero end (~8/800 stations)
+    # is genuinely degenerate rather than just a legitimately low-variance
+    # small creek — a loose cutoff (e.g. 0.5ft) swept ~70 fine stations'
+    # real thresholds into this fallback along with the actually-broken ones.
+    #
+    # The universal (5/10/15/20ft) default doesn't help here either: a
+    # station like 07332605 sits at a genuine ~22.6ft baseline its entire
+    # recorded history (max ever seen: 23.8ft) — a fixed absolute default
+    # would misclassify its everyday, completely normal level as CRITICAL
+    # just as badly as the degenerate quantile did, since the "default" was
+    # only ever calibrated for small streams starting near 0ft. Anchor to
+    # this station's own observed baseline/spread instead, so thresholds
+    # scale to whatever elevation or datum this particular gauge uses.
+    if (q95 - q60) < 0.05:
+        baseline = float(heights.median())
+        spread   = max(float(heights.std()), 0.1)
+        return {
+            "action_stage":   round(baseline + spread * 3,  2),
+            "minor_stage":    round(baseline + spread * 6,  2),
+            "moderate_stage": round(baseline + spread * 10, 2),
+            "major_stage":    round(baseline + spread * 15, 2),
+            "source":         "default_degenerate_quantile",
+        }
+
     # Map to NWS-compatible stage names
     # action ~ 60th pct, minor ~ 75th, moderate ~ 88th, major ~ 95th
     return {
