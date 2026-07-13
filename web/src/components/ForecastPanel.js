@@ -310,7 +310,11 @@ function RiskBar({ value, color }) {
 }
 
 function SHAPPanel({ features }) {
-  const max = features[0]?.importance || 1;
+  // SHAP values are signed relative to the *predicted* class, not to flood
+  // risk in general (e.g. a positive value for a NONE prediction means "this
+  // supports no flooding," not "this raises risk") — bar color follows
+  // supports_prediction, magnitude follows |shap_value|.
+  const max = Math.max(...features.map(f => Math.abs(f.shap_value || 0)), 1e-6);
   return (
     <div style={{
       background: '#1a1f2e',
@@ -319,10 +323,10 @@ function SHAPPanel({ features }) {
       padding: '10px 12px',
     }}>
       <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 8 }}>
-        Features driving this prediction:
+        Features driving this prediction (SHAP):
       </div>
-      {features.map((f, i) => (
-        <div key={f.feature} style={{ marginBottom: 8 }}>
+      {features.map((f) => (
+        <div key={f.feature} style={{ marginBottom: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
             <span style={{ fontSize: 11, color: '#e0e6f0' }}>
               {f.description || f.feature}
@@ -333,11 +337,14 @@ function SHAPPanel({ features }) {
           </div>
           <div style={{ height: 4, background: '#374151', borderRadius: 2 }}>
             <div style={{
-              width: `${(f.importance / max) * 100}%`,
+              width: `${(Math.abs(f.shap_value || 0) / max) * 100}%`,
               height: '100%',
-              background: `hsl(${210 + i * 20}, 70%, 55%)`,
+              background: f.supports_prediction ? '#2E7D32' : '#D32F2F',
               borderRadius: 2,
             }} />
+          </div>
+          <div style={{ fontSize: 10, color: f.supports_prediction ? '#66bb6a' : '#ef5350', marginTop: 2 }}>
+            {f.interpretation}
           </div>
         </div>
       ))}

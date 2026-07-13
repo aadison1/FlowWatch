@@ -111,6 +111,27 @@ def load_stages():
 BUNDLE = load_forecast_model()
 STAGES = load_stages()
 
+
+def load_shap_explainer():
+    """
+    Build a SHAP TreeExplainer once at startup for the T+1h severity
+    classifier — the model that drives the immediate alert level.
+    Building the explainer (~0.5s) is a one-time cost; explaining a
+    single live reading afterward takes ~15ms, so it's cheap enough to
+    run on every /live and /forecast request rather than pre-computing
+    a static, request-independent importance table.
+    """
+    if BUNDLE is None:
+        return None
+    cls_model = BUNDLE.get("horizon_models_cls", {}).get(1)
+    if cls_model is None:
+        return None
+    import shap
+    return shap.TreeExplainer(cls_model)
+
+
+SHAP_EXPLAINER = load_shap_explainer()
+
 TRAINING_SUMMARY = {}
 summary_path = MODELS_DIR / "forecast_training_summary.json"
 if summary_path.exists():
@@ -445,6 +466,9 @@ def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -
     peak_sev_code = cur_sev_code
     peak_hour_val = 0
     peak_height   = reading.current_height_ft
+    t1_sev_code   = None   # captured for SHAP explanation below
+    t1_sev_name   = None
+    X_sc          = None
 
     if BUNDLE is not None:
         feat_cols = BUNDLE["feature_cols"]
@@ -480,6 +504,10 @@ def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -
                 conf = 70.0
 
             sev_name  = SEVERITY_NAMES[sev_code]
+
+            if h == 1:
+                t1_sev_code = sev_code
+                t1_sev_name = sev_name
             depth     = pred_h - (action or 0.0)
             risk      = float(SEVERITY_RISK_PCT[sev_name])
             ci_width  = abs(ci_high - ci_low)
@@ -550,8 +578,12 @@ def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -
 
     peak_sev = SEVERITY_NAMES[peak_sev_code]
 
-    # SHAP feature attribution (top 5 most influential features)
-    shap_features = _get_shap_features(feats, BUNDLE)
+    # SHAP feature attribution for the T+1h severity call (top 5 by |SHAP value|)
+    shap_features = (
+        _get_shap_features(X_sc, feats, t1_sev_code, t1_sev_name)
+        if X_sc is not None and t1_sev_code is not None
+        else None
+    )
 
     # Dallas County EM compatible payload (NIEM-2.0 inspired)
     em_payload = _build_em_payload(reading, hourly, peak_sev, peak_hour_val, now)
@@ -597,25 +629,49 @@ def _interpret(sev: str, height: float, depth: float, action, minor, moderate, m
                 f"Life-threatening conditions. Emergency response activated.")
 
 
-def _get_shap_features(feats: dict, bundle) -> Optional[List[Dict]]:
-    """Load pre-computed SHAP importance and attribute to current reading."""
-    shap_path = Path("data/shap_summary.json")
-    if not shap_path.exists() or bundle is None:
+def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: str) -> Optional[List[Dict]]:
+    """
+    Explain *this specific* T+1h severity prediction with real SHAP values,
+    rather than a static global feature-importance table — an emergency
+    manager needs to know why this gauge is flagged right now, not which
+    features matter on average across all of Texas.
+
+    Returns the top 5 features by |SHAP value| for the predicted class.
+    Note the SHAP sign is relative to the *predicted* class, not to flood
+    risk in general — e.g. when the prediction is NONE, a positive value
+    means the feature supports "no flooding", not that it raises risk. The
+    "supports_prediction" field spells that out explicitly so it isn't
+    misread by whoever's reading it during an actual event.
+    """
+    if SHAP_EXPLAINER is None:
         return None
 
     try:
-        with open(shap_path) as f:
-            shap_data = json.load(f)
+        explanation = SHAP_EXPLAINER(X_sc)
+        # shape (1, n_features, n_classes) for this multi-class classifier
+        row = explanation.values[0, :, sev_code]
+        feat_cols = BUNDLE["feature_cols"]
 
-        top_feats = shap_data.get("feature_importance", [])[:5]
+        ranked = sorted(
+            zip(feat_cols, row),
+            key=lambda pair: abs(pair[1]),
+            reverse=True,
+        )[:5]
+
         result = []
-        for entry in top_feats:
-            fname = entry["feature"]
-            val   = feats.get(fname)
+        for fname, shap_val in ranked:
+            val = feats.get(fname)
+            supports = bool(shap_val > 0)
             result.append({
-                "feature":     fname,
-                "value":       round(val, 3) if val is not None else None,
-                "importance":  round(entry["mean_abs_shap"], 4),
+                "feature":            fname,
+                "value":              round(val, 3) if val is not None else None,
+                "shap_value":         round(float(shap_val), 4),
+                "supports_prediction": supports,
+                "interpretation": (
+                    f"Supports the {sev_name} classification"
+                    if supports else
+                    f"Argues against the {sev_name} classification"
+                ),
                 "description": _feature_description(fname),
             })
         return result
@@ -635,6 +691,16 @@ def _feature_description(fname: str) -> str:
         "hist_p90":         "Historical 90th-percentile height at this station",
         "action_stage":     "Official NWS action stage threshold for this gauge",
         "drainage_area_sq_mi": "Watershed drainage area (larger = faster response)",
+        "depth_above_action": "Current height minus the action-stage threshold, in feet",
+        "accel_1h":         "Change in rate of rise over the last hour (is the rise speeding up?)",
+        "major_stage":      "Official NWS major flood stage threshold for this gauge",
+        "moderate_stage":   "Official NWS moderate flood stage threshold for this gauge",
+        "minor_stage":      "Official NWS minor flood stage threshold for this gauge",
+        "hist_std":         "Typical variability of this station's historical readings",
+        "hist_mean":        "Average historical gage height at this station",
+        "max_24h":          "Highest gage height recorded in the last 24 hours",
+        "rate_3h":          "Rate of change over the last 3 hours",
+        "rate_24h":         "Rate of change over the last 24 hours",
     }
     return descriptions.get(fname, fname.replace("_", " ").title())
 
