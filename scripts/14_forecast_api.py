@@ -346,6 +346,14 @@ class ForecastResponse(BaseModel):
     peak_height_ft:      float
     model_name:          str
     shap_top_features:   Optional[List[Dict[str, Any]]]
+    threshold_source:    str   # nws / nws_spatial / quantile / default / default_degenerate_quantile
+    threshold_confidence: str  # "official" (real NWS AHPS stage) or "estimated" (no official
+                                # threshold exists for this gauge; derived from its own reading
+                                # history). Estimated thresholds are calibrated to roughly a 5%
+                                # historical exceedance rate by construction, so an "estimated"
+                                # WARNING/EMERGENCY is much more likely to be routine variation
+                                # than an "official" one — surfaced explicitly so this isn't
+                                # mistaken for an NWS-grade alert during an actual event.
     emergency_services_payload: Dict[str, Any]  # Dallas County EM compatible
 
 
@@ -755,6 +763,9 @@ def run_forecast(
     # Dallas County EM compatible payload (NIEM-2.0 inspired)
     em_payload = _build_em_payload(reading, hourly, peak_sev, peak_hour_val, now)
 
+    threshold_source = stages.get("source", "default")
+    threshold_confidence = "official" if threshold_source in ("nws", "nws_spatial") else "estimated"
+
     return ForecastResponse(
         station_id=sid,
         station_name=stages.get("station_name"),
@@ -774,6 +785,8 @@ def run_forecast(
         peak_height_ft=round(peak_height, 2),
         model_name=_describe_model_used(BUNDLE, model_choice, lstm_preds),
         shap_top_features=shap_features,
+        threshold_source=threshold_source,
+        threshold_confidence=threshold_confidence,
         emergency_services_payload=em_payload,
     )
 
@@ -1483,13 +1496,19 @@ def live_forecast(
         raise HTTPException(status_code=500, detail=str(e))
 
 
-def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, int]:
+def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
     """
     Current (not forecast) severity for many stations at once — just live
     height vs. real stage thresholds, no model inference. Running the full
     6-hour model per station for an 800-station bulk endpoint would be too
     slow for one synchronous request; this stays lightweight enough for
     /counties to cover all of Texas on every call.
+
+    Returns {station_id: {"severity_code": int, "is_official": bool}} —
+    is_official distinguishes a real NWS-designated threshold from a
+    quantile/default estimate, since the latter is calibrated to roughly
+    a 5% historical exceedance rate by construction and will flag WARNING/
+    EMERGENCY under routine conditions far more often than an official one.
     """
     live_batch = fetch_live_usgs_batch(station_ids)
     result = {}
@@ -1498,7 +1517,10 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, int]:
         if live is None:
             continue
         stages = STAGES.get(sid, {})
-        result[sid] = height_to_severity_code(live["current_height_ft"], stages)
+        result[sid] = {
+            "severity_code": height_to_severity_code(live["current_height_ft"], stages),
+            "is_official": stages.get("source") in ("nws", "nws_spatial"),
+        }
     return result
 
 
@@ -1542,11 +1564,15 @@ def counties_geojson():
     GeoJSON FeatureCollection for all TX counties with current risk level.
     Designed for Leaflet.js choropleth map integration.
 
-    Each feature includes:
-      - county FIPS code
-      - worst-case *current* severity across all gauges in county (live,
-        not forecast — see /counties/{fips}/forecast for full 6h detail)
-      - number of active gauges
+    Each feature includes both an overall worst-case severity across every
+    gauge in the county AND an "official-only" worst-case computed from just
+    the NWS-designated-threshold gauges. Quantile/default-estimated
+    thresholds are calibrated to roughly a 5% historical exceedance rate by
+    construction, so a county with many small, official-threshold-less
+    creeks will often show elevated *overall* severity under totally
+    routine conditions — official_severity is the more trustworthy signal
+    where it's available (see /alerts/dallas for the same distinction
+    applied to a full forecast, not just current height).
     """
     county_stations: Dict[str, list] = {}
     for sid, meta in STAGES.items():
@@ -1560,8 +1586,10 @@ def counties_geojson():
 
     features = []
     for fips, station_ids in county_stations.items():
-        sev_codes = [severities[sid] for sid in station_ids if sid in severities]
-        sev_code = max(sev_codes) if sev_codes else 0
+        reports = [severities[sid] for sid in station_ids if sid in severities]
+        sev_code = max((r["severity_code"] for r in reports), default=0)
+        official_reports = [r for r in reports if r["is_official"]]
+        official_sev_code = max((r["severity_code"] for r in official_reports), default=0)
         sev_name = SEVERITY_NAMES[sev_code]
         features.append({
             "type": "Feature",
@@ -1570,8 +1598,11 @@ def counties_geojson():
                 "severity":   sev_name,
                 "severity_code": sev_code,
                 "color":      SEVERITY_COLORS[sev_name],
+                "official_severity": SEVERITY_NAMES[official_sev_code],
+                "official_severity_code": official_sev_code,
+                "official_gauge_count": len(official_reports),
                 "gauge_count": len(station_ids),
-                "gauges_reporting": len(sev_codes),
+                "gauges_reporting": len(reports),
                 "station_ids": station_ids[:5],
             },
             "geometry": None,  # Geometry provided by frontend from GeoJSON file
@@ -1625,19 +1656,32 @@ def dallas_alerts(
     All Dallas County gauge stations currently at WARNING or above (i.e.
     peak forecast severity is MODERATE, HIGH, or CRITICAL somewhere in the
     next 6 hours) — the first-customer pitch target from day one.
+
+    Alerts are split by threshold_confidence. "official" alerts are backed
+    by a real NWS-designated flood stage; "estimated" ones come from a
+    quantile fallback (no official threshold exists for that gauge) that's
+    calibrated to roughly a 5% historical-exceedance rate by construction —
+    i.e. an "estimated" WARNING is expected to fire under routine conditions
+    far more often than an "official" one, and shouldn't be read as
+    equivalent severity of evidence.
     """
     station_ids = [sid for sid, meta in STAGES.items()
                    if meta.get("county_code") == DALLAS_COUNTY_FIPS]
     forecasts = _run_forecast_for_stations(station_ids, model_choice=model)
     alerts = [fc for fc in forecasts if fc.alert_level in ("WARNING", "EMERGENCY")]
+    official_alerts = [fc for fc in alerts if fc.threshold_confidence == "official"]
+    estimated_alerts = [fc for fc in alerts if fc.threshold_confidence == "estimated"]
 
     return {
         "county_name": "Dallas County",
         "fips": DALLAS_COUNTY_FIPS,
         "gauges_checked": len(forecasts),
         "alert_count": len(alerts),
+        "official_alert_count": len(official_alerts),
+        "estimated_alert_count": len(estimated_alerts),
         "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "alerts": [fc.dict() for fc in alerts],
+        "official_alerts": [fc.dict() for fc in official_alerts],
+        "estimated_alerts": [fc.dict() for fc in estimated_alerts],
     }
 
 
