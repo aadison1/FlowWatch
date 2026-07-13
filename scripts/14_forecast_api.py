@@ -88,7 +88,12 @@ def load_stages():
         return {}
     import pandas as pd
     df = pd.read_csv(STAGES_FILE)
-    df["station_id"] = df["station_id"].astype(str).str.strip()
+    # station_id was read without dtype=str, so pandas int-inferred the column
+    # and dropped the leading zero (e.g. "08057000" -> "8057000"). Real USGS
+    # site numbers — and the live NWIS API this service queries — need the
+    # full zero-padded form, so restore it here rather than propagate the
+    # bare digits to every downstream lookup and to the /stations response.
+    df["station_id"] = df["station_id"].astype(str).str.strip().str.zfill(8)
     # A few stations have no county match, so the column has blank cells —
     # pandas parses those as NaN, which forces the *whole* column to float64
     # (so "48205" becomes 48205.0). NaN is also truthy in Python, so a plain
@@ -919,6 +924,15 @@ def health():
     }
 
 
+def _nan_to_none(val):
+    """A handful of stations have missing lat/lon/stage values that pandas
+    stores as float NaN — Python's json encoder can't serialize that, so an
+    unfiltered /stations call 500s the instant it hits one."""
+    if isinstance(val, float) and math.isnan(val):
+        return None
+    return val
+
+
 @app.get("/stations")
 def list_stations(
     active_only: bool = Query(True, description="Only return stations with stage thresholds"),
@@ -930,11 +944,11 @@ def list_stations(
         station = {
             "station_id":   sid,
             "station_name": meta.get("station_name", ""),
-            "latitude":     meta.get("latitude"),
-            "longitude":    meta.get("longitude"),
-            "action_stage": meta.get("action_stage"),
-            "minor_stage":  meta.get("minor_stage"),
-            "major_stage":  meta.get("major_stage"),
+            "latitude":     _nan_to_none(meta.get("latitude")),
+            "longitude":    _nan_to_none(meta.get("longitude")),
+            "action_stage": _nan_to_none(meta.get("action_stage")),
+            "minor_stage":  _nan_to_none(meta.get("minor_stage")),
+            "major_stage":  _nan_to_none(meta.get("major_stage")),
             "source":       meta.get("source", "unknown"),
             "live":         True,
         }
