@@ -102,6 +102,11 @@ def load_dataset(sample_fraction: float = 0.10):
             chunk = pd.read_parquet(f)
             if sample_fraction < 1.0:
                 chunk = chunk.sample(frac=sample_fraction, random_state=42)
+            # Downcast to float32 now rather than at training time — the
+            # concatenated 7.8M-row frame stays resident for the whole run,
+            # and everything downstream gets cast to float32 anyway.
+            float_cols = chunk.select_dtypes(include="float64").columns
+            chunk[float_cols] = chunk[float_cols].astype("float32")
             chunks.append(chunk)
         except Exception as e:
             print(f"  ⚠  skipping {f.name}: {e}")
@@ -209,7 +214,10 @@ def train_xgboost(
         "reg_lambda":        1.5,
         "random_state":      42,
         "tree_method":       "hist",
-        "n_jobs":            -1,
+        # Capped rather than -1 (all cores): this machine has 8GB RAM and
+        # crashed twice from OOM when training competed with other apps for
+        # memory. Fewer parallel histogram-building threads = lower peak RAM.
+        "n_jobs":            4,
     }
 
     base_params_cls = {**base_params_reg, "n_estimators": 500}
@@ -530,10 +538,12 @@ def train_lstm(
     gc.collect()
 
     # Build dataset and loaders (batches only move to `device` when used)
+    # Batch sizes trimmed (was 512/1024) for headroom on this 8GB machine,
+    # which has OOM-crashed twice training alongside other running apps.
     train_dataset = TensorDataset(Xtr_t, ytr_ht, ytr_st)
-    train_loader  = DataLoader(train_dataset, batch_size=512, shuffle=False)
+    train_loader  = DataLoader(train_dataset, batch_size=256, shuffle=False)
     test_dataset  = TensorDataset(Xte_t, yte_ht, yte_st)
-    test_loader   = DataLoader(test_dataset, batch_size=1024, shuffle=False)
+    test_loader   = DataLoader(test_dataset, batch_size=512, shuffle=False)
 
     # Build model
     model = build_lstm_model(n_features=n_features_total).to(device)
