@@ -84,6 +84,65 @@ def load_forecast_model():
     return joblib.load(pkl_path)
 
 
+def load_lstm_model():
+    """
+    Load the trained LSTM bundle (script 13's hybrid-ensemble model) and
+    reconstruct the module to load its state_dict into. Non-fatal if
+    missing or if the checkpoint's shape doesn't match the current
+    architecture — the API runs fine on XGBoost alone (which validates
+    stronger anyway: F1 0.87 vs LSTM's ~0.58-0.60).
+    """
+    pt_path = MODELS_DIR / "forecast_model_lstm.pt"
+    if not pt_path.exists():
+        return None
+    try:
+        import torch
+        ckpt = torch.load(pt_path, map_location="cpu", weights_only=False)
+
+        class FloodLSTM(torch.nn.Module):
+            """Must match scripts/13_train_forecast_model.py's build_lstm_model exactly."""
+            def __init__(self, n_features, n_horizons=6, n_classes=5, hidden_size=64, n_layers=2, dropout=0.25):
+                super().__init__()
+                self.n_horizons, self.n_classes = n_horizons, n_classes
+                self.lstm = torch.nn.LSTM(
+                    input_size=n_features, hidden_size=hidden_size, num_layers=n_layers,
+                    batch_first=True, dropout=dropout if n_layers > 1 else 0, bidirectional=True,
+                )
+                self.norm = torch.nn.LayerNorm(hidden_size * 2)
+                self.drop = torch.nn.Dropout(dropout)
+                self.reg_head = torch.nn.Sequential(
+                    torch.nn.Linear(hidden_size * 2, 128), torch.nn.ReLU(),
+                    torch.nn.Dropout(dropout), torch.nn.Linear(128, n_horizons),
+                )
+                self.cls_head = torch.nn.Sequential(
+                    torch.nn.Linear(hidden_size * 2, 128), torch.nn.ReLU(),
+                    torch.nn.Dropout(dropout), torch.nn.Linear(128, n_horizons * n_classes),
+                )
+
+            def forward(self, x):
+                lstm_out, _ = self.lstm(x)
+                context = self.drop(self.norm(lstm_out[:, -1, :]))
+                height_pred = self.reg_head(context)
+                severity_logits = self.cls_head(context).view(-1, self.n_horizons, self.n_classes)
+                return height_pred, severity_logits
+
+        model = FloodLSTM(n_features=ckpt["n_features"])
+        model.load_state_dict(ckpt["model_state"])
+        model.eval()
+
+        return {
+            "model":        model,
+            "scaler_mean":  np.array(ckpt["scaler_mean"], dtype=np.float32),
+            "scaler_scale": np.array(ckpt["scaler_scale"], dtype=np.float32),
+            "seq_cols":     ckpt["seq_cols"],
+            "static_cols":  ckpt["static_cols"],
+            "forecast_horizons": ckpt["forecast_horizons"],
+        }
+    except Exception as e:
+        print(f"⚠️  Could not load LSTM model ({e}) — continuing with XGBoost only.")
+        return None
+
+
 def load_stages():
     """Load flood stage thresholds per station."""
     if not STAGES_FILE.exists():
@@ -110,7 +169,8 @@ def load_stages():
     return df.set_index("station_id").to_dict(orient="index")
 
 
-BUNDLE = load_forecast_model()
+BUNDLE      = load_forecast_model()
+LSTM_BUNDLE = load_lstm_model()
 STAGES = load_stages()
 
 
@@ -470,9 +530,57 @@ def alert_level(peak_severity: str) -> str:
     return mapping.get(peak_severity, "NORMAL")
 
 
+def predict_lstm(feats: dict) -> Optional[Dict[int, Dict[str, float]]]:
+    """
+    Run the LSTM bundle for one reading. Returns {horizon: {height, sev_code}}
+    or None if the LSTM isn't loaded. Mirrors scripts/13_train_forecast_model.py's
+    prepare_sequences exactly: seq_cols + static_cols (in that order) hstacked
+    into one flat vector, standardized with the LSTM's own saved scaler (a
+    different fit than the XGBoost bundle's), then fed in as a length-1
+    "sequence" — despite the name, this LSTM sees one timestep of the full
+    concatenated feature vector, not a genuine 48-step time series.
+    """
+    if LSTM_BUNDLE is None:
+        return None
+    try:
+        import torch
+        seq_cols    = LSTM_BUNDLE["seq_cols"]
+        static_cols = LSTM_BUNDLE["static_cols"]
+        x = np.array([[feats.get(c, 0.0) or 0.0 for c in seq_cols + static_cols]], dtype=np.float32)
+        x = (x - LSTM_BUNDLE["scaler_mean"]) / LSTM_BUNDLE["scaler_scale"]
+        x_t = torch.FloatTensor(x).unsqueeze(1)  # (batch=1, seq_len=1, features)
+
+        with torch.no_grad():
+            height_pred, severity_logits = LSTM_BUNDLE["model"](x_t)
+
+        heights   = height_pred.numpy()[0]                       # (n_horizons,)
+        sev_codes = severity_logits.argmax(dim=-1).numpy()[0]     # (n_horizons,)
+
+        return {
+            h: {"height": float(heights[i]), "sev_code": int(sev_codes[i])}
+            for i, h in enumerate(LSTM_BUNDLE["forecast_horizons"])
+        }
+    except Exception:
+        return None
+
+
 # ─── Prediction ───────────────────────────────────────────────────────────────
 
-def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -> ForecastResponse:
+def _describe_model_used(bundle, model_choice: str, lstm_preds) -> str:
+    if bundle is None:
+        return "heuristic"
+    if model_choice not in ("lstm", "ensemble"):
+        return bundle["model_type"]
+    if lstm_preds is None:
+        return f"{bundle['model_type']} (LSTM unavailable, requested {model_choice})"
+    return "LSTM" if model_choice == "lstm" else f"{bundle['model_type']} + LSTM ensemble"
+
+
+def run_forecast(
+    reading: GaugeReading,
+    prebuilt_feats: Optional[dict] = None,
+    model_choice: str = "xgboost",
+) -> ForecastResponse:
     """Execute a 6-hour forecast for one gauge reading."""
     now = datetime.utcnow()
 
@@ -501,6 +609,13 @@ def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -
     t1_sev_code   = None   # captured for SHAP explanation below
     t1_sev_name   = None
     X_sc          = None
+
+    # LSTM predictions, only computed when actually requested (adds a torch
+    # forward pass per call — cheap, but no reason to pay it for the default
+    # xgboost-only path). XGBoost validates far stronger (F1 0.87 vs ~0.58-0.60),
+    # so "ensemble" mostly defers to it rather than averaging 50/50.
+    XGB_ENSEMBLE_WEIGHT = 0.85
+    lstm_preds = predict_lstm(feats) if model_choice in ("lstm", "ensemble") else None
 
     if BUNDLE is not None:
         feat_cols = BUNDLE["feature_cols"]
@@ -534,6 +649,25 @@ def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -
                     "moderate_stage": moderate, "major_stage": major,
                 })
                 conf = 70.0
+
+            # Swap in / blend with the LSTM per model_choice. Severity is
+            # always re-derived from whichever height wins here, rather than
+            # blending discrete class predictions, so height and severity
+            # never disagree with each other in the response.
+            lstm_h = lstm_preds.get(h, {}).get("height") if lstm_preds else None
+            if lstm_h is not None:
+                if model_choice == "lstm":
+                    pred_h = lstm_h
+                    conf = max(10.0, conf - 20.0)  # LSTM classifier is materially weaker; reflect that
+                elif model_choice == "ensemble":
+                    pred_h = XGB_ENSEMBLE_WEIGHT * pred_h + (1 - XGB_ENSEMBLE_WEIGHT) * lstm_h
+                sev_code = height_to_severity_code(pred_h, {
+                    "action_stage": action, "minor_stage": minor,
+                    "moderate_stage": moderate, "major_stage": major,
+                })
+            elif model_choice in ("lstm", "ensemble"):
+                # LSTM unavailable — fall back to xgboost silently rather than error
+                pass
 
             sev_name  = SEVERITY_NAMES[sev_code]
 
@@ -637,7 +771,7 @@ def run_forecast(reading: GaugeReading, prebuilt_feats: Optional[dict] = None) -
         peak_severity=peak_sev,
         peak_hour=peak_hour_val,
         peak_height_ft=round(peak_height, 2),
-        model_name=BUNDLE["model_type"] if BUNDLE else "heuristic",
+        model_name=_describe_model_used(BUNDLE, model_choice, lstm_preds),
         shap_top_features=shap_features,
         emergency_services_payload=em_payload,
     )
@@ -1254,7 +1388,12 @@ def list_stations(
 
 
 @app.post("/forecast", response_model=ForecastResponse)
-def forecast(reading: GaugeReading):
+def forecast(
+    reading: GaugeReading,
+    model: str = Query("xgboost", pattern="^(xgboost|lstm|ensemble)$",
+                        description="Which trained model to use: xgboost (default, strongest — F1 0.87), "
+                                     "lstm, or ensemble (weighted blend, mostly XGBoost)"),
+):
     """
     Generate a 6-hour flood severity forecast for one gauge station.
 
@@ -1263,7 +1402,7 @@ def forecast(reading: GaugeReading):
     more accurate the forecast.
     """
     try:
-        return run_forecast(reading)
+        return run_forecast(reading, model_choice=model)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1297,7 +1436,12 @@ def forecast_batch(req: BatchForecastRequest):
 
 
 @app.get("/live/{station_id}")
-def live_forecast(station_id: str):
+def live_forecast(
+    station_id: str,
+    model: str = Query("xgboost", pattern="^(xgboost|lstm|ensemble)$",
+                        description="Which trained model to use: xgboost (default, strongest — F1 0.87), "
+                                     "lstm, or ensemble (weighted blend, mostly XGBoost)"),
+):
     """
     Fetch live USGS gauge data and immediately run a forecast.
     Pulls the last 48 hours of readings from USGS NWIS and builds
@@ -1328,7 +1472,7 @@ def live_forecast(station_id: str):
     reading = GaugeReading(**reading_data)
 
     try:
-        fc = run_forecast(reading, prebuilt_feats=prebuilt_feats)
+        fc = run_forecast(reading, prebuilt_feats=prebuilt_feats, model_choice=model)
         return {
             "data_source": "USGS NWIS Live",
             "fetched_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
