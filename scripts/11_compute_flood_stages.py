@@ -252,6 +252,7 @@ def match_nws_to_usgs(nws_df: pd.DataFrame, stations_df: pd.DataFrame) -> dict:
     Returns: {usgs_station_id: {action, minor, moderate, major}}
     """
     result = {}
+    n_rejected = [0]  # mutable cell, incremented inside the loop below
     # stations_df["station_id"] comes from _station_index.csv read without an
     # explicit dtype, so pandas infers it numeric and strips leading zeros
     # (e.g. "07227420" -> "7227420") — normalize the NWS usgsId (which keeps
@@ -283,16 +284,56 @@ def match_nws_to_usgs(nws_df: pd.DataFrame, stations_df: pd.DataFrame) -> dict:
             if dists[nearest_idx] < 0.05:  # ~3.5 miles
                 sid = stations_df.loc[nearest_idx, "station_id"]
                 if sid not in result:  # Don't overwrite direct match
-                    result[sid] = {
-                        "action_stage":   nws["action_stage"],
-                        "minor_stage":    nws["minor_stage"],
-                        "moderate_stage": nws["moderate_stage"],
-                        "major_stage":    nws["major_stage"],
-                        "source":         "nws_spatial",
-                    }
+                    major = nws["major_stage"]
+                    if _spatial_match_is_plausible(sid, major):
+                        result[sid] = {
+                            "action_stage":   nws["action_stage"],
+                            "minor_stage":    nws["minor_stage"],
+                            "moderate_stage": nws["moderate_stage"],
+                            "major_stage":    major,
+                            "source":         "nws_spatial",
+                        }
+                    else:
+                        n_rejected[0] += 1
 
-    print(f"  Matched {len(result)} USGS stations to NWS flood stages")
+    print(f"  Matched {len(result)} USGS stations to NWS flood stages "
+          f"({n_rejected[0]} spatial candidates rejected as implausible)")
     return result
+
+
+def _spatial_match_is_plausible(station_id: str, major_stage) -> bool:
+    """
+    Nearest-NWS-gauge-by-lat/lon matching has no guarantee the matched gauge
+    shares the same measurement datum as our USGS station — e.g. one station
+    (08045550) matched to thresholds of 594-599ft while every comparable
+    station nearby sits in the 0-35ft range, because the matched NWS gauge
+    evidently reports elevation (NGVD/NAVD) rather than local stage. Comparing
+    the matched major_stage against this station's own historical max height
+    catches datum mismatches like that before they turn into severity labels
+    that are either always-NONE or always-CRITICAL regardless of real
+    conditions. Backtest evidence: nws_spatial-sourced stations scored
+    catastrophically (HIGH F1 = 0.118) before this check existed, vs. 0.9+
+    for direct nws matches.
+    """
+    if major_stage is None or (isinstance(major_stage, float) and np.isnan(major_stage)):
+        return False
+    try:
+        pq_path = IV_DIR / f"{station_id}.parquet"
+        if not pq_path.exists():
+            pq_path = IV_DIR / f"{station_id.zfill(8)}.parquet"
+        if not pq_path.exists():
+            return True  # no data to check against — allow it through
+        heights = pd.read_parquet(pq_path, columns=["gage_height_ft"])["gage_height_ft"].dropna()
+        heights = heights[(heights > -900000) & (heights.abs() <= 200)]
+        if len(heights) < 100:
+            return True
+        station_max = float(heights.max())
+        if station_max <= 0:
+            return True
+        ratio = major_stage / station_max
+        return 0.2 <= ratio <= 5.0
+    except Exception:
+        return True  # fail open — don't let a read error silently drop a station
 
 
 # ─── Quantile-Based Stages ────────────────────────────────────────────────────
