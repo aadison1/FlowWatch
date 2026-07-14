@@ -193,7 +193,15 @@ def train_xgboost(
     X_train_sc = scaler.fit_transform(X_train)
     X_test_sc  = scaler.transform(X_test)
 
-    # Walk-forward CV to find best parameters
+    # Walk-forward CV — genuinely: cv_splits was computed here before but never
+    # actually used anywhere in this function. Every "CV" metric printed was
+    # really just the single held-out test_df evaluated below, computed twice
+    # under two different labels. That's not a random-split leak (still
+    # temporally ordered), but it's not walk-forward *cross-validation*
+    # either — one train/test boundary tells you nothing about whether
+    # performance holds up across different time windows, which is the
+    # entire point of walk-forward CV. Fixed by actually training+evaluating
+    # across all N_CV_FOLDS folds and reporting the fold-to-fold spread.
     print(f"\nWalk-forward CV ({N_CV_FOLDS} folds)...")
     cv_splits = temporal_train_test_splits(train_df, n_folds=N_CV_FOLDS)
 
@@ -201,7 +209,7 @@ def train_xgboost(
     horizon_models_cls   = {}   # {h: xgb_classifier}
     horizon_models_q10   = {}   # {h: xgb_quantile_10th}
     horizon_models_q90   = {}   # {h: xgb_quantile_90th}
-    cv_metrics           = {}   # {h: {mae, rmse, f1}}
+    cv_metrics           = {}   # {h: {mae_mean, mae_std, rmse_mean, rmse_std, f1_mean, f1_std, per_fold: [...]}}
 
     base_params_reg = {
         "n_estimators":      600,
@@ -222,6 +230,73 @@ def train_xgboost(
 
     base_params_cls = {**base_params_reg, "n_estimators": 500}
 
+    # ── Genuine walk-forward CV: train+evaluate across all N_CV_FOLDS folds,
+    # not just the one held-out split evaluated below. Uses a lighter
+    # n_estimators than the final model (this multiplies training cost by
+    # N_CV_FOLDS, and the point here is checking fold-to-fold *stability*,
+    # not squeezing out the last bit of per-fold accuracy).
+    cv_params_reg = {**base_params_reg, "n_estimators": 200}
+    cv_params_cls = {**base_params_cls, "n_estimators": 200}
+
+    for h in FORECAST_HORIZONS:
+        height_col   = f"target_height_{h}h"
+        severity_col = f"target_severity_{h}h"
+        if height_col not in df.columns:
+            continue
+
+        fold_maes, fold_rmses, fold_f1s = [], [], []
+        for fold_i, (tr_idx, te_idx) in enumerate(cv_splits):
+            fold_train = train_df.iloc[tr_idx]
+            fold_test  = train_df.iloc[te_idx]
+            mask_tr = fold_train[height_col].notna() & fold_train[severity_col].notna()
+            mask_te = fold_test[height_col].notna() & fold_test[severity_col].notna()
+            if mask_tr.sum() < 100 or mask_te.sum() < 20:
+                continue  # fold too small to be meaningful (e.g. sparse early history)
+
+            Xtr_fold = scaler.transform(fold_train.loc[mask_tr, feature_cols].values.astype(np.float32))
+            Xte_fold = scaler.transform(fold_test.loc[mask_te, feature_cols].values.astype(np.float32))
+            ytr_h_fold = fold_train.loc[mask_tr, height_col].values.astype(np.float32)
+            yte_h_fold = fold_test.loc[mask_te, height_col].values.astype(np.float32)
+            ytr_s_fold = fold_train.loc[mask_tr, severity_col].values.astype(np.int32)
+            yte_s_fold = fold_test.loc[mask_te, severity_col].values.astype(np.int32)
+
+            fold_reg = xgb.XGBRegressor(**cv_params_reg)
+            fold_reg.fit(Xtr_fold, ytr_h_fold, verbose=False)
+            fold_pred_h = fold_reg.predict(Xte_fold)
+
+            fold_cls = xgb.XGBClassifier(**cv_params_cls, objective="multi:softmax",
+                                          num_class=5, eval_metric="mlogloss")
+            fold_cls.fit(Xtr_fold, ytr_s_fold, verbose=False)
+            fold_pred_s = fold_cls.predict(Xte_fold)
+
+            fold_maes.append(float(mean_absolute_error(yte_h_fold, fold_pred_h)))
+            fold_rmses.append(float(np.sqrt(mean_squared_error(yte_h_fold, fold_pred_h))))
+            fold_f1s.append(float(f1_score(yte_s_fold, fold_pred_s, average="macro", zero_division=0)))
+            del fold_reg, fold_cls
+            gc.collect()
+
+        print(f"\n  Horizon T+{h}h — walk-forward CV across {len(fold_maes)} folds:")
+        if fold_maes:
+            print(f"    MAE:  {np.mean(fold_maes):.3f}ft (±{np.std(fold_maes):.3f})  "
+                  f"per-fold: {[round(x,3) for x in fold_maes]}")
+            print(f"    RMSE: {np.mean(fold_rmses):.3f}ft (±{np.std(fold_rmses):.3f})")
+            print(f"    F1:   {np.mean(fold_f1s):.3f} (±{np.std(fold_f1s):.3f})  "
+                  f"per-fold: {[round(x,3) for x in fold_f1s]}")
+        cv_metrics[h] = {
+            "mae_mean": round(float(np.mean(fold_maes)), 4) if fold_maes else None,
+            "mae_std":  round(float(np.std(fold_maes)), 4) if fold_maes else None,
+            "rmse_mean": round(float(np.mean(fold_rmses)), 4) if fold_rmses else None,
+            "rmse_std":  round(float(np.std(fold_rmses)), 4) if fold_rmses else None,
+            "f1_mean":  round(float(np.mean(fold_f1s)), 4) if fold_f1s else None,
+            "f1_std":   round(float(np.std(fold_f1s)), 4) if fold_f1s else None,
+            "n_folds":  len(fold_maes),
+        }
+
+    # ── Final production model: trained on ALL of train_df, evaluated on
+    # the single held-out test_df — this is the model that actually gets
+    # saved and deployed. The CV above tells you how stable that choice of
+    # hyperparameters is across time; this is the model itself.
+    print(f"\nTraining final production models on full training set...")
     for h in FORECAST_HORIZONS:
         height_col   = f"target_height_{h}h"
         severity_col = f"target_severity_{h}h"
@@ -277,8 +352,6 @@ def train_xgboost(
                 horizon_models_q10[h] = qm
             else:
                 horizon_models_q90[h] = qm
-
-        cv_metrics[h] = {"mae": round(mae, 4), "rmse": round(rmse, 4), "f1": round(f1, 4)}
 
     # ── Final evaluation on held-out test set ─────────────────────
     print("\n  Final test set evaluation:")
@@ -341,6 +414,7 @@ def train_xgboost(
         "horizon_models_q10":  horizon_models_q10,
         "horizon_models_q90":  horizon_models_q90,
         "eval_results":        eval_results,
+        "cv_metrics":          cv_metrics,  # genuine walk-forward CV — see comment above the CV loop
         "forecast_horizons":   FORECAST_HORIZONS,
         "severity_names":      SEVERITY_NAMES,
         "n_train":             int(len(train_df)),
@@ -914,6 +988,7 @@ def run():
         "mean_height_rmse_ft": round(mean_rmse, 4),
         "mean_severity_f1":   round(mean_f1,   4),
         "per_horizon":        {f"T+{k}h": v for k, v in xgb_eval.items()},
+        "walk_forward_cv":    {f"T+{k}h": v for k, v in xgb_bundle.get("cv_metrics", {}).items()},
         "feature_count":     len(feature_cols),
     }
 

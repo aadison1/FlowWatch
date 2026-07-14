@@ -138,10 +138,27 @@ def run():
         if len(df) == 0:
             continue
 
-        # Downcast + subsample very large single-station files to keep this
+        # Exclude every row that COULD have been in training. scripts/13's
+        # load_dataset() samples frac=0.10 per station with random_state=42
+        # before training — reusing that exact same call reproduces which
+        # rows were selected, and dropping them (not just resampling the
+        # full file with the same seed, which was the original bug here:
+        # produces a *different* 50k subsample but doesn't guarantee zero
+        # overlap with the training sample) guarantees every row evaluated
+        # below is something the model has never seen in any capacity.
+        train_sample_idx = df.sample(frac=0.10, random_state=42).index
+        unseen = df.drop(index=train_sample_idx)
+        if len(unseen) == 0:
+            continue
+
+        # Downcast + subsample very large station files to keep this
         # tractable — still thousands of rows per station, millions overall.
-        if len(df) > 50000:
-            df = df.sample(n=50000, random_state=42)
+        # Different random_state than the training sample's, purely to keep
+        # subsampling-of-the-already-clean-set unbiased.
+        if len(unseen) > 50000:
+            df = unseen.sample(n=50000, random_state=7)
+        else:
+            df = unseen
 
         X = df[feat_cols].fillna(0).values.astype(np.float32)
         X_sc = scaler.transform(X)
