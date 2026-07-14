@@ -1,20 +1,6 @@
 import React from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
-
-const SEVERITY_COLORS = {
-  NONE:     '#2E7D32',
-  LOW:      '#F9A825',
-  MODERATE: '#EF6C00',
-  HIGH:     '#D32F2F',
-  CRITICAL: '#4A148C',
-};
-
-const ALERT_STYLES = {
-  NORMAL:    { bg: '#0d3320', border: '#166534', text: '#4ade80', icon: '✓' },
-  WATCH:     { bg: '#312107', border: '#854d0e', text: '#facc15', icon: '⚠' },
-  WARNING:   { bg: '#3b0d0d', border: '#991b1b', text: '#f87171', icon: '⚠' },
-  EMERGENCY: { bg: '#2d0a3f', border: '#7c3aed', text: '#c084fc', icon: '🚨' },
-};
+import { SEVERITY_COLORS, ALERT_STYLES } from '../constants/severity';
 
 export default function ForecastPanel({ forecast, loading, error, selected }) {
   if (!selected) {

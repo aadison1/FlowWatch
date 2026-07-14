@@ -358,7 +358,15 @@ class ForecastResponse(BaseModel):
 
 
 class BatchForecastRequest(BaseModel):
-    readings: List[GaugeReading]
+    # Deliberately NOT List[GaugeReading]: with a strict typed list, FastAPI/
+    # pydantic rejects the ENTIRE request with a 422 the moment any single
+    # reading fails GaugeReading's field constraints (e.g. one out-of-range
+    # height) — before the handler, and its per-reading try/except meant to
+    # protect "one bad station," ever runs. Readings are validated into
+    # GaugeReading individually inside forecast_batch() instead, so one
+    # malformed reading is skipped (and reported in `errors`) rather than
+    # taking down an otherwise-valid 49-station batch.
+    readings: List[Dict[str, Any]]
     max_stations: int = Field(50, ge=1, le=50)
 
 
@@ -366,6 +374,7 @@ class BatchForecastResponse(BaseModel):
     forecasts: List[ForecastResponse]
     count: int
     alert_summary: Dict[str, int]   # {NONE: n, LOW: n, ...}
+    errors: List[Dict[str, str]] = []  # [{"station_id": ..., "error": ...}] for skipped readings
 
 
 # ─── Feature Engineering ──────────────────────────────────────────────────────
@@ -1048,6 +1057,40 @@ def fetch_live_usgs(station_id: str) -> Optional[dict]:
     return {"station_id": station_id, **result}
 
 
+# Upstream-gauge live reads, cached briefly: unlike the main station reading
+# (always fetched fresh per the real-time non-negotiable), upstream context
+# is a supporting signal, and USGS gauge height itself only updates every
+# ~15-60min — repeated identical fetches within a short window are pure
+# waste. Discovered via fuzz-testing /forecast/batch: 50 identical readings
+# timed out at 30s because each one refetched the same ~3 upstream gauges
+# from scratch with zero caching (unlike precip, which already had a TTL).
+_UPSTREAM_CACHE: Dict[str, tuple] = {}   # station_id -> (fetched_at, live_dict_or_None)
+_UPSTREAM_CACHE_TTL_S = 300               # 5 min
+
+
+def fetch_live_usgs_batch_cached(station_ids: List[str]) -> Dict[str, dict]:
+    now = time.time()
+    result: Dict[str, dict] = {}
+    to_fetch = []
+    for sid in station_ids:
+        cached = _UPSTREAM_CACHE.get(sid)
+        if cached is not None and (now - cached[0]) < _UPSTREAM_CACHE_TTL_S:
+            if cached[1] is not None:
+                result[sid] = cached[1]
+        else:
+            to_fetch.append(sid)
+
+    if to_fetch:
+        fresh = fetch_live_usgs_batch(to_fetch)
+        for sid in to_fetch:
+            live = fresh.get(sid)
+            _UPSTREAM_CACHE[sid] = (now, live)
+            if live is not None:
+                result[sid] = live
+
+    return result
+
+
 # ─── Live Precipitation (ASOS via Iowa Environmental Mesonet) ────────────────
 
 _PRECIP_CACHE: Dict[str, tuple] = {}   # icao -> (fetched_at, hourly_precip_in list)
@@ -1186,7 +1229,7 @@ def _live_precip_and_upstream_features(
     # Upstream gauges (mirrors script 12's add_upstream_features)
     upstream_pairs = (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]
     upstream_ids = [str(uw["upstream_id"]).zfill(8) for uw in upstream_pairs]
-    upstream_live = fetch_live_usgs_batch(upstream_ids) if upstream_ids else {}
+    upstream_live = fetch_live_usgs_batch_cached(upstream_ids) if upstream_ids else {}
 
     surge_flag = 0.0
     for i in range(1, 4):
@@ -1431,21 +1474,25 @@ def forecast_batch(req: BatchForecastRequest):
         raise HTTPException(status_code=400, detail="Maximum 50 stations per batch request")
 
     results   = []
+    errors    = []
     alert_cnt = {k: 0 for k in ["NORMAL", "WATCH", "WARNING", "EMERGENCY"]}
 
-    for reading in req.readings[:req.max_stations]:
+    for raw in req.readings[:req.max_stations]:
+        station_id = raw.get("station_id", "unknown")
         try:
+            reading = GaugeReading(**raw)  # per-reading validation — see BatchForecastRequest
             fc = run_forecast(reading)
             results.append(fc)
             alert_cnt[fc.alert_level] = alert_cnt.get(fc.alert_level, 0) + 1
         except Exception as e:
             # Don't fail the whole batch for one bad station
-            pass
+            errors.append({"station_id": str(station_id), "error": str(e)})
 
     return BatchForecastResponse(
         forecasts=results,
         count=len(results),
         alert_summary=alert_cnt,
+        errors=errors,
     )
 
 
@@ -1556,6 +1603,45 @@ def _run_forecast_for_stations(
         except Exception:
             continue
     return forecasts
+
+
+@app.get("/severity/current")
+def severity_current():
+    """
+    Current (not forecast) severity for every station statewide in one
+    call — the lightweight, no-model-inference pattern /counties already
+    uses at 800-station scale. Powers the map's flood-landscape coloring:
+    the frontend has each FEMA zone/stream segment pre-tagged with its
+    governing station_id (see scripts/19_prepare_map_geometry.py), and just
+    looks up that station's entry here rather than doing any spatial math
+    or per-station requests client-side.
+    """
+    station_ids = list(STAGES.keys())
+    severities = _fetch_current_severity_bulk(station_ids)
+
+    stations_out = {}
+    for sid in station_ids:
+        report = severities.get(sid)
+        meta = STAGES.get(sid, {})
+        if report is None:
+            stations_out[sid] = {"severity": None, "reporting": False}
+            continue
+        sev_code = report["severity_code"]
+        stations_out[sid] = {
+            "severity": SEVERITY_NAMES[sev_code],
+            "severity_code": sev_code,
+            "color": SEVERITY_COLORS[SEVERITY_NAMES[sev_code]],
+            "is_official": report["is_official"],
+            "station_name": meta.get("station_name"),
+            "reporting": True,
+        }
+
+    return {
+        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "station_count": len(station_ids),
+        "reporting_count": sum(1 for v in stations_out.values() if v["reporting"]),
+        "stations": stations_out,
+    }
 
 
 @app.get("/counties")

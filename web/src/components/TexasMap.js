@@ -1,82 +1,147 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-
-const SEVERITY_COLORS = {
-  NONE:     '#2E7D32',
-  LOW:      '#F9A825',
-  MODERATE: '#EF6C00',
-  HIGH:     '#D32F2F',
-  CRITICAL: '#4A148C',
-};
+import { SEVERITY_COLORS, NO_DATA_COLOR } from '../constants/severity';
 
 const TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
 const TILE_ATTR = '&copy; <a href="https://carto.com">CARTO</a>';
 
-export default function TexasMap({ stations, selectedStation, onStationSelect, forecast }) {
-  const mapRef    = useRef(null);
-  const leafletRef = useRef(null);
-  const markersRef = useRef({});
-  const markerLayerRef = useRef(null);
+const ZONE_WEIGHT_BY_SEVERITY = {
+  NONE: 0, LOW: 1, MODERATE: 1.5, HIGH: 2, CRITICAL: 2.5,
+};
+const STREAM_WEIGHT_BY_SEVERITY = {
+  NONE: 1.5, LOW: 2, MODERATE: 2.5, HIGH: 3, CRITICAL: 3.5,
+};
 
-  // Init map once
+/**
+ * Look up a feature's tagged station in severityData. Untagged features
+ * (station_id is null — beyond the tagging distance threshold in
+ * scripts/19_prepare_map_geometry.py) or stations not currently reporting
+ * live data both resolve to "no data" — visually distinct from NONE, since
+ * absence of data must never read as "confirmed safe."
+ */
+function resolveSeverity(stationId, severityData) {
+  if (!stationId || !severityData) return null;
+  const entry = severityData.stations?.[stationId];
+  if (!entry || !entry.reporting) return null;
+  return entry;
+}
+
+export default function TexasMap({ stations, selectedStation, onStationSelect, severityData }) {
+  const mapRef        = useRef(null);
+  const leafletRef     = useRef(null);
+  const zonesLayerRef  = useRef(null);
+  const streamsLayerRef = useRef(null);
+  const stationsByIdRef = useRef({});
+
+  useEffect(() => {
+    const lookup = {};
+    stations.forEach(s => { lookup[s.station_id] = s; });
+    stationsByIdRef.current = lookup;
+  }, [stations]);
+
+  // Init map once. preferCanvas routes all vector layers (zones + streams,
+  // tens of thousands of features combined) through canvas instead of
+  // Leaflet's default SVG, which would put one DOM node per feature and
+  // guarantee jank at this scale.
   useEffect(() => {
     if (leafletRef.current) return;
     const map = L.map(mapRef.current, {
       center: [31.0, -99.5],
       zoom:   6,
       zoomControl: false,
+      preferCanvas: true,
     });
     L.tileLayer(TILE_URL, { attribution: TILE_ATTR, subdomains: 'abcd', maxZoom: 19 }).addTo(map);
     L.control.zoom({ position: 'bottomright' }).addTo(map);
-    markerLayerRef.current = L.layerGroup().addTo(map);
     leafletRef.current = map;
   }, []);
 
-  // Render station markers
+  const handleFeatureClick = (stationId) => {
+    const station = stationsByIdRef.current[stationId];
+    if (station) onStationSelect({ ...station, live: true });
+  };
+
+  // Load + render the FEMA zone fill layer once severity data is available
+  // (styling depends on it, and re-fetching/re-parsing a 20MB+47MB pair of
+  // GeoJSON files on every severity poll would be wasteful — only the
+  // per-feature style needs to change on refresh, not the geometry).
   useEffect(() => {
-    if (!leafletRef.current || !stations.length) return;
-    const layer = markerLayerRef.current;
-    layer.clearLayers();
-    markersRef.current = {};
+    if (!leafletRef.current || !severityData) return;
+    const map = leafletRef.current;
 
-    stations.forEach(s => {
-      if (!s.latitude || !s.longitude) return;
-      const severity = s.current_severity || 'NONE';
-      const color    = SEVERITY_COLORS[severity] || SEVERITY_COLORS.NONE;
-      const isSelected = selectedStation?.station_id === s.station_id;
+    function styleZone(feature) {
+      const entry = resolveSeverity(feature.properties.station_id, severityData);
+      const sev = entry?.severity;
+      return {
+        fillColor: sev ? SEVERITY_COLORS[sev] : NO_DATA_COLOR,
+        fillOpacity: sev ? 0.35 : 0.12,
+        color: sev ? SEVERITY_COLORS[sev] : NO_DATA_COLOR,
+        weight: sev ? ZONE_WEIGHT_BY_SEVERITY[sev] : 0.5,
+        opacity: sev ? 0.6 : 0.3,
+      };
+    }
 
-      const icon = L.divIcon({
-        className: '',
-        html: `<div style="
-          width:${isSelected ? 18 : 10}px;
-          height:${isSelected ? 18 : 10}px;
-          border-radius:50%;
-          background:${color};
-          border:${isSelected ? '3px solid #fff' : '1.5px solid rgba(0,0,0,0.4)'};
-          box-shadow:${isSelected ? '0 0 12px ' + color : '0 0 5px ' + color + '88'};
-          transition:all 0.2s ease;
-          cursor:pointer;
-        "></div>`,
-        iconSize:   [isSelected ? 18 : 10, isSelected ? 18 : 10],
-        iconAnchor: [isSelected ? 9 : 5, isSelected ? 9 : 5],
-      });
+    function styleStream(feature) {
+      const entry = resolveSeverity(feature.properties.station_id, severityData);
+      const sev = entry?.severity;
+      return {
+        color: sev ? SEVERITY_COLORS[sev] : NO_DATA_COLOR,
+        weight: sev ? STREAM_WEIGHT_BY_SEVERITY[sev] : 1,
+        opacity: sev ? 0.85 : 0.35,
+      };
+    }
 
-      const marker = L.marker([s.latitude, s.longitude], { icon });
+    if (zonesLayerRef.current) {
+      zonesLayerRef.current.setStyle(styleZone);
+      streamsLayerRef.current.setStyle(styleStream);
+      return;
+    }
 
-      marker.bindTooltip(`
-        <div style="font-size:12px;line-height:1.5">
-          <b>${s.station_id}</b><br>
-          ${s.station_name || ''}<br>
-          Severity: <b style="color:${color}">${severity}</b>
-        </div>
-      `, { className: 'dark-tooltip' });
+    let cancelled = false;
 
-      marker.on('click', () => onStationSelect({ ...s, live: true }));
-      marker.addTo(layer);
-      markersRef.current[s.station_id] = marker;
+    Promise.all([
+      fetch('/geo/tx_fema_zones.simplified.geojson').then(r => r.json()),
+      fetch('/geo/tx_streams.tagged.geojson').then(r => r.json()),
+    ]).then(([zonesGeoJson, streamsGeoJson]) => {
+      if (cancelled) return;
+
+      zonesLayerRef.current = L.geoJSON(zonesGeoJson, {
+        style: styleZone,
+        onEachFeature: (feature, layer) => {
+          const entry = resolveSeverity(feature.properties.station_id, severityData);
+          layer.bindTooltip(
+            entry
+              ? `<div style="font-size:12px">${entry.station_name || feature.properties.station_id}<br/>Severity: <b>${entry.severity}</b></div>`
+              : `<div style="font-size:12px;color:#9ca3af">No nearby gauge</div>`,
+            { className: 'dark-tooltip' }
+          );
+          if (feature.properties.station_id) {
+            layer.on('click', () => handleFeatureClick(feature.properties.station_id));
+          }
+        },
+      }).addTo(map);
+
+      streamsLayerRef.current = L.geoJSON(streamsGeoJson, {
+        style: styleStream,
+        onEachFeature: (feature, layer) => {
+          const entry = resolveSeverity(feature.properties.station_id, severityData);
+          layer.bindTooltip(
+            entry
+              ? `<div style="font-size:12px">${feature.properties.GNIS_NAME || ''}<br/>${entry.station_name || ''}<br/>Severity: <b>${entry.severity}</b></div>`
+              : `<div style="font-size:12px;color:#9ca3af">${feature.properties.GNIS_NAME || 'Stream'} — no nearby gauge</div>`,
+            { className: 'dark-tooltip' }
+          );
+          if (feature.properties.station_id) {
+            layer.on('click', () => handleFeatureClick(feature.properties.station_id));
+          }
+        },
+      }).addTo(map);
     });
-  }, [stations, selectedStation, onStationSelect]);
+
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [severityData]);
 
   // Pan to selected station
   useEffect(() => {
@@ -88,7 +153,7 @@ export default function TexasMap({ stations, selectedStation, onStationSelect, f
     );
   }, [selectedStation?.station_id]);
 
-  // Add Leaflet dark tooltip style
+  // Dark tooltip styling (same convention as before)
   useEffect(() => {
     const style = document.createElement('style');
     style.textContent = `
@@ -105,38 +170,6 @@ export default function TexasMap({ stations, selectedStation, onStationSelect, f
     document.head.appendChild(style);
     return () => document.head.removeChild(style);
   }, []);
-
-  // Draw forecast radius ring on selected station
-  useEffect(() => {
-    if (!leafletRef.current) return;
-    const map = leafletRef.current;
-
-    // Remove any existing forecast ring
-    if (map._forecastRing) {
-      map.removeLayer(map._forecastRing);
-    }
-    if (!selectedStation?.latitude || !forecast) return;
-
-    const peakSev   = forecast.peak_severity || 'NONE';
-    const peakColor = SEVERITY_COLORS[peakSev] || SEVERITY_COLORS.NONE;
-
-    map._forecastRing = L.circle(
-      [selectedStation.latitude, selectedStation.longitude],
-      {
-        radius:      forecast.peak_height_ft ? forecast.peak_height_ft * 300 : 5000,
-        color:       peakColor,
-        fillColor:   peakColor,
-        fillOpacity: 0.08,
-        weight:      1.5,
-        dashArray:   '6 4',
-        opacity:     0.6,
-      }
-    ).addTo(map);
-
-    return () => {
-      if (map._forecastRing) map.removeLayer(map._forecastRing);
-    };
-  }, [selectedStation, forecast]);
 
   return (
     <div
