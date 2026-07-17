@@ -48,7 +48,8 @@ N_CV_FOLDS  = 3   # fewer than script 13's 4 — this is a fast filter, not fina
 PARAM_SPACE = {
     "max_depth":        [4, 5, 6, 7, 8, 9],
     "learning_rate":    [0.02, 0.03, 0.05, 0.06, 0.08, 0.1],
-    "n_estimators":     [300, 400, 500, 600, 800],
+    "n_estimators":     [200, 300, 400, 500],  # trimmed from up to 800 — see search's
+                                                 # n_jobs/sample_frac comment below
     "subsample":        [0.6, 0.7, 0.8, 0.9, 1.0],
     "colsample_bytree": [0.6, 0.7, 0.75, 0.85, 1.0],
     "min_child_weight": [1, 3, 5, 8, 12],
@@ -109,12 +110,12 @@ def score_candidate(params, df, feature_cols, height_col, severity_col, folds):
         ytr_s = train.loc[mask_tr, severity_col].values.astype(np.int32)
         yte_s = test.loc[mask_te, severity_col].values.astype(np.int32)
 
-        reg = xgb.XGBRegressor(**{**params, "tree_method": "hist", "n_jobs": 4, "random_state": 42})
+        reg = xgb.XGBRegressor(**{**params, "tree_method": "hist", "n_jobs": 2, "random_state": 42})
         reg.fit(Xtr, ytr_h, verbose=False)
         pred_h = reg.predict(Xte)
         maes.append(float(mean_absolute_error(yte_h, pred_h)))
 
-        cls = xgb.XGBClassifier(**{**params, "tree_method": "hist", "n_jobs": 4, "random_state": 42,
+        cls = xgb.XGBClassifier(**{**params, "tree_method": "hist", "n_jobs": 2, "random_state": 42,
                                     "objective": "multi:softmax", "num_class": 5, "eval_metric": "mlogloss"})
         cls.fit(Xtr, ytr_s, verbose=False)
         pred_s = cls.predict(Xte)
