@@ -390,7 +390,22 @@ def compute_quantile_stages(station_id: str) -> Optional[dict]:
     # scale to whatever elevation or datum this particular gauge uses.
     if (q95 - q60) < 0.05:
         baseline = float(heights.median())
-        spread   = max(float(heights.std()), 0.1)
+        # Backtest evidence: an earlier version of this fallback used
+        # max(std, 0.1), which for a truly flat station (std ~0.08-0.1,
+        # its entire recorded history spanning under 1.2ft) produced an
+        # action-to-major spread of only ~1.2ft — tight enough that
+        # ordinary measurement noise crosses it, producing labels that
+        # are closer to random than real. HIGH-class F1 for this fallback
+        # dropped from 0.839 to 0.688 after that version shipped. A
+        # degenerate station's std isn't a meaningful signal of real
+        # variability in the first place (that's exactly what makes it
+        # degenerate) — floor at 1.0 instead of 0.1 (10x wider), landing
+        # near real NWS stations' actual median spread (~10ft) rather
+        # than quantile stations' tighter typical spread (~1.5ft), since
+        # we have zero evidence this station's true flood behavior looks
+        # like either and a wider band is the more conservative failure
+        # mode (fewer false elevated-severity calls on ordinary noise).
+        spread   = max(float(heights.std()), 1.0)
         return {
             "action_stage":   round(baseline + spread * 3,  2),
             "minor_stage":    round(baseline + spread * 6,  2),
