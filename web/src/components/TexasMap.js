@@ -1,43 +1,74 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { SEVERITY_COLORS, NO_DATA_COLOR } from '../constants/severity';
+import { NO_DATA_COLOR } from '../constants/severity';
+import { getInterpolatedStationState } from '../utils/interpolateSeverity';
 
 const TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
 const TILE_ATTR = '&copy; <a href="https://carto.com">CARTO</a>';
 
-const ZONE_WEIGHT_BY_SEVERITY = {
-  NONE: 0, LOW: 1, MODERATE: 1.5, HIGH: 2, CRITICAL: 2.5,
-};
-const STREAM_WEIGHT_BY_SEVERITY = {
-  NONE: 1.5, LOW: 2, MODERATE: 2.5, HIGH: 3, CRITICAL: 3.5,
-};
+// Restyling ~30-40k canvas features on every animation-frame tick of a
+// smooth slider drag would jank badly — throttle actual Leaflet restyles
+// to this interval regardless of how often activeHour itself updates
+// (which can be every rAF frame during playback/drag).
+const RESTYLE_THROTTLE_MS = 90;
 
-/**
- * Look up a feature's tagged station in severityData. Untagged features
- * (station_id is null — beyond the tagging distance threshold in
- * scripts/19_prepare_map_geometry.py) or stations not currently reporting
- * live data both resolve to "no data" — visually distinct from NONE, since
- * absence of data must never read as "confirmed safe."
- */
-function resolveSeverity(stationId, severityData) {
-  if (!stationId || !severityData) return null;
-  const entry = severityData.stations?.[stationId];
-  if (!entry || !entry.reporting) return null;
-  return entry;
+function formatHourLabel(hour) {
+  if (hour <= 0.05) return 'now';
+  return `T+${hour.toFixed(1)}h`;
 }
 
-export default function TexasMap({ stations, selectedStation, onStationSelect, severityData }) {
+export default function TexasMap({
+  stations, selectedStation, onStationSelect, severityData,
+  statewideData, activeHour = 0, isMobile,
+}) {
   const mapRef        = useRef(null);
   const leafletRef     = useRef(null);
+  const zoomControlRef = useRef(null);
   const zonesLayerRef  = useRef(null);
   const streamsLayerRef = useRef(null);
+  const markersLayerRef = useRef(null);
   const stationsByIdRef = useRef({});
+  const stagesByIdRef   = useRef({});
+
+  // A normal cold load takes ~10-15s (severity/current does a genuinely
+  // fresh, uncached USGS sweep) — past that, "still loading" and "the API
+  // is actually unreachable" look identical to a user with no other
+  // signal. Distinguishing them needs its own timer, not just severityData
+  // being null (which is also the case seconds into a normal load).
+  const [longWait, setLongWait] = useState(false);
+  useEffect(() => {
+    if (severityData) {
+      setLongWait(false);
+      return;
+    }
+    const t = setTimeout(() => setLongWait(true), 25000);
+    return () => clearTimeout(t);
+  }, [severityData]);
+
+  // Latest-value refs so the throttled restyle function (which may fire
+  // from a setTimeout after activeHour has already moved on) always reads
+  // the freshest inputs rather than a stale closure.
+  const latestRef = useRef({ activeHour, severityData, statewideData });
+  latestRef.current = { activeHour, severityData, statewideData };
+
+  const lastRestyleAtRef = useRef(0);
+  const pendingRestyleTimerRef = useRef(null);
 
   useEffect(() => {
     const lookup = {};
-    stations.forEach(s => { lookup[s.station_id] = s; });
+    const stages = {};
+    stations.forEach((s) => {
+      lookup[s.station_id] = s;
+      stages[s.station_id] = {
+        action_stage: s.action_stage,
+        minor_stage: s.minor_stage,
+        moderate_stage: s.moderate_stage,
+        major_stage: s.major_stage,
+      };
+    });
     stationsByIdRef.current = lookup;
+    stagesByIdRef.current = stages;
   }, [stations]);
 
   // Init map once. preferCanvas routes all vector layers (zones + streams,
@@ -53,48 +84,172 @@ export default function TexasMap({ stations, selectedStation, onStationSelect, s
       preferCanvas: true,
     });
     L.tileLayer(TILE_URL, { attribution: TILE_ATTR, subdomains: 'abcd', maxZoom: 19 }).addTo(map);
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    // Leaflet's control pane renders above all of this app's own absolutely-
+    // positioned overlays (z-index 1000 vs. this app's 700-900), so a +/-
+    // control in ANY corner ends up sitting on top of something on mobile
+    // — the time slider alone now spans nearly the full width at the
+    // bottom. Skipping it on mobile entirely rather than fighting for
+    // corner space: touch devices already support pinch-to-zoom natively
+    // (same call Google Maps' mobile app makes — no on-screen +/- there
+    // either), so nothing is actually lost.
+    if (!isMobile) {
+      zoomControlRef.current = L.control.zoom({ position: 'bottomright' }).addTo(map);
+    }
     leafletRef.current = map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // React to isMobile changing (e.g. rotating a tablet, resizing a
+  // browser window across the breakpoint) without recreating the map.
+  useEffect(() => {
+    const map = leafletRef.current;
+    if (!map) return;
+    if (isMobile && zoomControlRef.current) {
+      map.removeControl(zoomControlRef.current);
+      zoomControlRef.current = null;
+    } else if (!isMobile && !zoomControlRef.current) {
+      zoomControlRef.current = L.control.zoom({ position: 'bottomright' }).addTo(map);
+    }
+  }, [isMobile]);
 
   const handleFeatureClick = (stationId) => {
     const station = stationsByIdRef.current[stationId];
     if (station) onStationSelect({ ...station, live: true });
   };
 
-  // Load + render the FEMA zone fill layer once severity data is available
-  // (styling depends on it, and re-fetching/re-parsing a 20MB+47MB pair of
-  // GeoJSON files on every severity poll would be wasteful — only the
-  // per-feature style needs to change on refresh, not the geometry).
-  useEffect(() => {
-    if (!leafletRef.current || !severityData) return;
-    const map = leafletRef.current;
+  function resolve(stationId) {
+    if (!stationId) return null;
+    const { activeHour: hour, severityData: sevData, statewideData: sw } = latestRef.current;
+    return getInterpolatedStationState(stationId, hour, sevData, sw, stagesByIdRef.current);
+  }
 
-    function styleZone(feature) {
-      const entry = resolveSeverity(feature.properties.station_id, severityData);
-      const sev = entry?.severity;
-      return {
-        fillColor: sev ? SEVERITY_COLORS[sev] : NO_DATA_COLOR,
-        fillOpacity: sev ? 0.35 : 0.12,
-        color: sev ? SEVERITY_COLORS[sev] : NO_DATA_COLOR,
-        weight: sev ? ZONE_WEIGHT_BY_SEVERITY[sev] : 0.5,
-        opacity: sev ? 0.6 : 0.3,
-      };
+  // Zone fill: color hue comes from the (interpolated) discrete severity
+  // class, but fillOpacity/weight scale continuously with `intensity`
+  // (depth into the action->major range) — this is what gives the map a
+  // gradient, radar-like read instead of 5 flat color buckets, and gives
+  // every station a visible floor presence (intensity is never below
+  // 0.15) so calm areas don't visually disappear into the dark basemap.
+  function styleZone(feature) {
+    const entry = resolve(feature.properties.station_id);
+    if (!entry) {
+      return { fillColor: NO_DATA_COLOR, fillOpacity: 0.12, color: NO_DATA_COLOR, weight: 0.5, opacity: 0.3 };
     }
+    return {
+      fillColor: entry.color,
+      fillOpacity: 0.18 + entry.intensity * 0.55,
+      color: entry.color,
+      weight: 0.6 + entry.intensity * 2.2,
+      opacity: 0.4 + entry.intensity * 0.5,
+    };
+  }
 
-    function styleStream(feature) {
-      const entry = resolveSeverity(feature.properties.station_id, severityData);
-      const sev = entry?.severity;
-      return {
-        color: sev ? SEVERITY_COLORS[sev] : NO_DATA_COLOR,
-        weight: sev ? STREAM_WEIGHT_BY_SEVERITY[sev] : 1,
-        opacity: sev ? 0.85 : 0.35,
-      };
+  function styleStream(feature) {
+    const entry = resolve(feature.properties.station_id);
+    if (!entry) {
+      return { color: NO_DATA_COLOR, weight: 1, opacity: 0.35 };
     }
+    return {
+      color: entry.color,
+      weight: 1.4 + entry.intensity * 2.6,
+      opacity: 0.5 + entry.intensity * 0.45,
+    };
+  }
 
+  function zoneTooltip(feature) {
+    const entry = resolve(feature.properties.station_id);
+    const stationId = feature.properties.station_id;
+    const name = entry?.stationName || stationsByIdRef.current[stationId]?.station_name || stationId;
+    if (!entry) return `<div style="font-size:12px;color:#9ca3af">No nearby gauge</div>`;
+    const hourLabel = formatHourLabel(latestRef.current.activeHour);
+    const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
+    return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}</div>`;
+  }
+
+  function streamTooltip(feature) {
+    const entry = resolve(feature.properties.station_id);
+    const stationId = feature.properties.station_id;
+    const name = entry?.stationName || stationsByIdRef.current[stationId]?.station_name || '';
+    if (!entry) return `<div style="font-size:12px;color:#9ca3af">${feature.properties.GNIS_NAME || 'Stream'} — no nearby gauge</div>`;
+    const hourLabel = formatHourLabel(latestRef.current.activeHour);
+    const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
+    return `<div style="font-size:12px">${feature.properties.GNIS_NAME || ''}<br/>${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}</div>`;
+  }
+
+  // Station dot markers: the FEMA zones/streams follow river corridors, so
+  // at a statewide zoom they're geographically thin no matter the opacity
+  // — a fully-opaque 2px-wide polygon edge still just looks like a faint
+  // line on a map of all of Texas. Circle markers don't have that problem
+  // (a fixed pixel radius stays visible at any zoom), so they're what
+  // actually gives the "glance at the map, see where it's bad" weather-app
+  // read; the zone/stream layers still add the detailed flood-landscape
+  // feel once zoomed in on a specific area.
+  function markerStyle(stationId) {
+    const entry = resolve(stationId);
+    if (!entry) {
+      return { radius: 3, fillColor: NO_DATA_COLOR, color: NO_DATA_COLOR, fillOpacity: 0.4, opacity: 0.5, weight: 1 };
+    }
+    return {
+      radius: 5 + entry.intensity * 9,
+      fillColor: entry.color,
+      color: '#0d1117',
+      weight: 1.2,
+      fillOpacity: 0.55 + entry.intensity * 0.4,
+      opacity: 0.9,
+    };
+  }
+
+  function markerTooltip(stationId) {
+    const entry = resolve(stationId);
+    const name = entry?.stationName || stationsByIdRef.current[stationId]?.station_name || stationId;
+    if (!entry) return `<div style="font-size:12px;color:#9ca3af">${name}<br/>Not currently reporting</div>`;
+    const hourLabel = formatHourLabel(latestRef.current.activeHour);
+    const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
+    return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}</div>`;
+  }
+
+  function applyRestyle() {
+    lastRestyleAtRef.current = Date.now();
     if (zonesLayerRef.current) {
       zonesLayerRef.current.setStyle(styleZone);
+      zonesLayerRef.current.eachLayer((layer) => layer.setTooltipContent(zoneTooltip(layer.feature)));
+    }
+    if (streamsLayerRef.current) {
       streamsLayerRef.current.setStyle(styleStream);
+      streamsLayerRef.current.eachLayer((layer) => layer.setTooltipContent(streamTooltip(layer.feature)));
+    }
+    if (markersLayerRef.current) {
+      markersLayerRef.current.eachLayer((layer) => {
+        layer.setStyle(markerStyle(layer._stationId));
+        layer.setTooltipContent(markerTooltip(layer._stationId));
+      });
+    }
+  }
+
+  function requestRestyle() {
+    const elapsed = Date.now() - lastRestyleAtRef.current;
+    if (elapsed >= RESTYLE_THROTTLE_MS) {
+      applyRestyle();
+      return;
+    }
+    if (pendingRestyleTimerRef.current) return; // a trailing update is already scheduled
+    pendingRestyleTimerRef.current = setTimeout(() => {
+      pendingRestyleTimerRef.current = null;
+      applyRestyle();
+    }, RESTYLE_THROTTLE_MS - elapsed);
+  }
+
+  // Load the FEMA zone + stream GeoJSON once severity data is available,
+  // then restyle (throttled) whenever the hour or underlying data changes.
+  // Also waits for `stations` (needed to place the marker layer) — without
+  // this, a severityData response arriving before /stations resolves would
+  // create the marker layer from an empty array and it would stay empty
+  // forever (layer creation only happens once, guarded by zonesLayerRef).
+  useEffect(() => {
+    if (!leafletRef.current || !severityData || stations.length === 0) return;
+    const map = leafletRef.current;
+
+    if (zonesLayerRef.current) {
+      requestRestyle();
       return;
     }
 
@@ -109,13 +264,7 @@ export default function TexasMap({ stations, selectedStation, onStationSelect, s
       zonesLayerRef.current = L.geoJSON(zonesGeoJson, {
         style: styleZone,
         onEachFeature: (feature, layer) => {
-          const entry = resolveSeverity(feature.properties.station_id, severityData);
-          layer.bindTooltip(
-            entry
-              ? `<div style="font-size:12px">${entry.station_name || feature.properties.station_id}<br/>Severity: <b>${entry.severity}</b></div>`
-              : `<div style="font-size:12px;color:#9ca3af">No nearby gauge</div>`,
-            { className: 'dark-tooltip' }
-          );
+          layer.bindTooltip(zoneTooltip(feature), { className: 'dark-tooltip' });
           if (feature.properties.station_id) {
             layer.on('click', () => handleFeatureClick(feature.properties.station_id));
           }
@@ -125,23 +274,28 @@ export default function TexasMap({ stations, selectedStation, onStationSelect, s
       streamsLayerRef.current = L.geoJSON(streamsGeoJson, {
         style: styleStream,
         onEachFeature: (feature, layer) => {
-          const entry = resolveSeverity(feature.properties.station_id, severityData);
-          layer.bindTooltip(
-            entry
-              ? `<div style="font-size:12px">${feature.properties.GNIS_NAME || ''}<br/>${entry.station_name || ''}<br/>Severity: <b>${entry.severity}</b></div>`
-              : `<div style="font-size:12px;color:#9ca3af">${feature.properties.GNIS_NAME || 'Stream'} — no nearby gauge</div>`,
-            { className: 'dark-tooltip' }
-          );
+          layer.bindTooltip(streamTooltip(feature), { className: 'dark-tooltip' });
           if (feature.properties.station_id) {
             layer.on('click', () => handleFeatureClick(feature.properties.station_id));
           }
         },
       }).addTo(map);
+
+      const markerGroup = L.layerGroup();
+      stations.forEach((s) => {
+        if (s.latitude == null || s.longitude == null) return;
+        const marker = L.circleMarker([s.latitude, s.longitude], markerStyle(s.station_id));
+        marker._stationId = s.station_id;
+        marker.bindTooltip(markerTooltip(s.station_id), { className: 'dark-tooltip' });
+        marker.on('click', () => handleFeatureClick(s.station_id));
+        marker.addTo(markerGroup);
+      });
+      markersLayerRef.current = markerGroup.addTo(map);
     });
 
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [severityData]);
+  }, [severityData, statewideData, activeHour, stations]);
 
   // Pan to selected station
   useEffect(() => {
@@ -166,15 +320,53 @@ export default function TexasMap({ stations, selectedStation, onStationSelect, s
         font-size: 12px !important;
         box-shadow: 0 4px 16px rgba(0,0,0,0.5) !important;
       }
+      @keyframes flowwatch-spin {
+        to { transform: rotate(360deg); }
+      }
     `;
     document.head.appendChild(style);
     return () => document.head.removeChild(style);
   }, []);
 
+  // /severity/current does a genuinely fresh, uncached live USGS sweep on
+  // every call (~10-15s typical) — with no feedback, a first-time visitor
+  // would stare at a bare basemap for that whole window with nothing on
+  // screen to suggest the page is doing anything at all.
+  const showLoadingOverlay = !severityData;
+
   return (
-    <div
-      ref={mapRef}
-      style={{ width: '100%', height: '100%', background: '#1a1f2e' }}
-    />
+    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+      <div
+        ref={mapRef}
+        style={{ width: '100%', height: '100%', background: '#1a1f2e' }}
+      />
+      {showLoadingOverlay && (
+        <div style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 12,
+          background: 'rgba(13, 17, 23, 0.55)',
+          zIndex: 650,
+          pointerEvents: 'none',
+        }}>
+          {!longWait && (
+            <div style={{
+              width: 32, height: 32, borderRadius: '50%',
+              border: '3px solid #1f2937', borderTopColor: '#1565C0',
+              animation: 'flowwatch-spin 0.8s linear infinite',
+            }} />
+          )}
+          <div style={{ color: '#9ca3af', fontSize: 13, textAlign: 'center', padding: '0 24px' }}>
+            {longWait
+              ? 'Still trying to reach USGS live data — this is taking longer than usual. The map will populate as soon as it responds.'
+              : 'Fetching live conditions from USGS…'}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

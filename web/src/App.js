@@ -3,9 +3,12 @@ import TexasMap from './components/TexasMap';
 import ForecastPanel from './components/ForecastPanel';
 import AlertBanner from './components/AlertBanner';
 import StationSearch from './components/StationSearch';
+import TimeSlider from './components/TimeSlider';
 import { useForecast } from './hooks/useForecast';
 import { useStations } from './hooks/useStations';
 import { useSeverityCurrent } from './hooks/useSeverityCurrent';
+import { useStatewideForecast } from './hooks/useStatewideForecast';
+import { useIsMobile } from './hooks/useIsMobile';
 import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR } from './constants/severity';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:8001';
@@ -14,9 +17,12 @@ export default function App() {
   const [selectedStation, setSelectedStation] = useState(null);
   const [alertBanner, setAlertBanner] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [activeHour, setActiveHour] = useState(0);
+  const [sliderPlaying, setSliderPlaying] = useState(false);
 
   const { stations, loading: stationsLoading } = useStations(API_BASE);
   const { severityData } = useSeverityCurrent(API_BASE);
+  const { statewideData } = useStatewideForecast(API_BASE);
   const { forecast, loading: forecastLoading, error: forecastError } =
     useForecast(API_BASE, selectedStation);
 
@@ -42,10 +48,11 @@ export default function App() {
   }, []);
 
   const closeDrawer = useCallback(() => setSelectedStation(null), []);
+  const isMobile = useIsMobile();
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-      <Header severityData={severityData} />
+      <Header severityData={severityData} isMobile={isMobile} />
 
       {alertBanner && (
         <AlertBanner
@@ -64,9 +71,22 @@ export default function App() {
           selectedStation={selectedStation}
           onStationSelect={handleStationSelect}
           severityData={severityData}
+          statewideData={statewideData}
+          activeHour={activeHour}
+          isMobile={isMobile}
         />
 
-        <MapLegend />
+        <MapLegend isMobile={isMobile} />
+
+        <TimeSlider
+          hour={activeHour}
+          onHourChange={setActiveHour}
+          playing={sliderPlaying}
+          onPlayToggle={() => setSliderPlaying((p) => !p)}
+          stale={!!statewideData?.stale}
+          ageSeconds={statewideData?.age_seconds}
+          isMobile={isMobile}
+        />
 
         <SearchToggle
           open={searchOpen}
@@ -176,12 +196,47 @@ function ForecastDrawer({ open, onClose, children }) {
   );
 }
 
-function Header({ severityData }) {
+function Header({ severityData, isMobile }) {
   const [time, setTime] = useState(new Date());
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
+
+  // Mobile: a single compact row. The full title/subtitle/badge/date/
+  // freshness combo was built for desktop width and just wraps into an
+  // ugly 4-line stack on a phone — cut to logo + name + status dot, the
+  // minimum a user needs to confirm "this is FlowWatch and it's live."
+  if (isMobile) {
+    return (
+      <div style={{
+        background: '#0d1117',
+        borderBottom: '1px solid #1f2937',
+        padding: '10px 14px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexShrink: 0,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{
+            width: 26, height: 26,
+            background: 'linear-gradient(135deg, #1565C0, #0288D1)',
+            borderRadius: 7,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: 14, flexShrink: 0,
+          }}>🌊</div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#e0e6f0', letterSpacing: '-0.3px' }}>
+            FlowWatch
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <MapFreshness severityData={severityData} compact />
+          <StatusDot compact />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{
@@ -222,7 +277,7 @@ function Header({ severityData }) {
   );
 }
 
-function MapFreshness({ severityData }) {
+function MapFreshness({ severityData, compact }) {
   const [, forceTick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => forceTick(x => x + 1), 30000);
@@ -232,10 +287,11 @@ function MapFreshness({ severityData }) {
   if (!severityData?.generated_utc) return null;
   const ageMs = Date.now() - new Date(severityData.generated_utc).getTime();
   const ageMin = Math.max(0, Math.round(ageMs / 60000));
+  const ageText = ageMin < 1 ? 'just now' : `${ageMin}m ago`;
 
   return (
     <div style={{ fontSize: 11, color: '#6b7280' }} title="Map coloring reflects a periodic statewide snapshot — clicking a gauge always fetches its live, current-moment forecast.">
-      Map updated {ageMin < 1 ? 'just now' : `${ageMin}m ago`}
+      {compact ? ageText : `Map updated ${ageText}`}
     </div>
   );
 }
@@ -256,7 +312,7 @@ function ModelBadge() {
   );
 }
 
-function StatusDot() {
+function StatusDot({ compact }) {
   const [connected, setConnected] = useState(false);
   useEffect(() => {
     fetch('/health')
@@ -271,31 +327,70 @@ function StatusDot() {
   }, []);
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+    <div
+      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+      title={compact ? (connected ? 'API Connected' : 'API Offline') : undefined}
+    >
       <div style={{
         width: 8, height: 8, borderRadius: '50%',
         background: connected ? '#22c55e' : '#ef4444',
         boxShadow: connected ? '0 0 6px #22c55e' : 'none',
+        flexShrink: 0,
       }} />
-      <span style={{ fontSize: 11, color: '#6b7280' }}>
-        {connected ? 'API Connected' : 'API Offline'}
-      </span>
+      {!compact && (
+        <span style={{ fontSize: 11, color: '#6b7280' }}>
+          {connected ? 'API Connected' : 'API Offline'}
+        </span>
+      )}
     </div>
   );
 }
 
-function MapLegend() {
+function MapLegend({ isMobile }) {
+  const [open, setOpen] = useState(!isMobile);
   const items = SEVERITY_ORDER.map((key) => ({
     label: key.charAt(0) + key.slice(1).toLowerCase(),
     color: SEVERITY_COLORS[key],
   }));
   items.push({ label: 'No nearby gauge', color: NO_DATA_COLOR });
 
+  // Desktop has vertical room for the full legend sitting above the time
+  // slider. On mobile the slider already claims the bottom strip, so the
+  // legend collapses to a small tap-to-expand swatch instead of permanently
+  // overlapping/getting clipped behind the slider.
+  if (isMobile && !open) {
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        aria-label="Show flood severity legend"
+        style={{
+          position: 'absolute',
+          top: 12,
+          right: 12,
+          background: 'rgba(13, 17, 23, 0.92)',
+          border: '1px solid #1f2937',
+          borderRadius: 10,
+          padding: '8px 10px',
+          backdropFilter: 'blur(8px)',
+          zIndex: 700,
+          display: 'flex',
+          gap: 4,
+          cursor: 'pointer',
+        }}
+      >
+        {items.slice(0, 5).map(({ label, color }) => (
+          <div key={label} style={{ width: 9, height: 9, borderRadius: '50%', background: color }} />
+        ))}
+      </button>
+    );
+  }
+
   return (
     <div style={{
       position: 'absolute',
-      bottom: 24,
-      right: 16,
+      top: isMobile ? 12 : undefined,
+      bottom: isMobile ? undefined : 24,
+      right: isMobile ? 12 : 16,
       background: 'rgba(13, 17, 23, 0.92)',
       border: '1px solid #1f2937',
       borderRadius: 10,
@@ -303,8 +398,22 @@ function MapLegend() {
       backdropFilter: 'blur(8px)',
       zIndex: 700,
     }}>
-      <div style={{ fontSize: 11, color: '#9ca3af', marginBottom: 8, fontWeight: 600, letterSpacing: '0.5px' }}>
-        FLOOD SEVERITY
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        marginBottom: 8, gap: 16,
+      }}>
+        <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, letterSpacing: '0.5px' }}>
+          FLOOD SEVERITY
+        </div>
+        {isMobile && (
+          <button
+            onClick={() => setOpen(false)}
+            aria-label="Hide legend"
+            style={{ background: 'none', border: 'none', color: '#6b7280', fontSize: 13, cursor: 'pointer', padding: 0 }}
+          >
+            ✕
+          </button>
+        )}
       </div>
       {items.map(({ label, color }) => (
         <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 5 }}>
