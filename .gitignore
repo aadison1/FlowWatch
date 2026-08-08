@@ -7,6 +7,10 @@ models
 # Logs
 logs/*.log
 
+# In-progress training checkpoints (scripts/13) — local disk, not the
+# external drive, deliberately not under data/ or models/
+.local_checkpoints/
+
 # Python
 __pycache__/
 *.pyc
@@ -14,6 +18,7 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+.pytest_cache/
 
 # Node / React
 web/node_modules/

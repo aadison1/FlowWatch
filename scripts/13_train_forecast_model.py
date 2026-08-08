@@ -54,8 +54,21 @@ warnings.filterwarnings("ignore")
 DATASET_FILE = Path("data/processed/forecast_dataset")
 MODELS_DIR   = Path("models")
 EDA_DIR      = Path("data/eda_plots")
+STAGES_FILE  = Path("data/raw/flood_stages.csv")
+# Local disk (not data/ or models/, both symlinks to the external drive) —
+# see the comment at checkpoint_path's definition in train_xgboost().
+LOCAL_CHECKPOINT_DIR = Path(".local_checkpoints")
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 EDA_DIR.mkdir(parents=True, exist_ok=True)
+
+# Stations whose flood-stage thresholds come from these sources have very
+# few stations each (17 and 15, per data/raw/flood_stages.csv), so their
+# already-rare HIGH/CRITICAL rows get hit hardest by subsampling — the
+# comprehensive backtest (script 20) showed nws_spatial's HIGH F1 actively
+# regressing (0.182 -> 0.091) purely from the 0.10 -> 0.05 sample_fraction
+# cut needed to stop the OOM kills. These sources are exempted from
+# subsampling entirely (frac=1.0) rather than sharing the global fraction.
+WEAK_THRESHOLD_SOURCES = {"nws_spatial", "default_degenerate_quantile"}
 
 FORECAST_HORIZONS = [1, 2, 3, 4, 5, 6]   # hours ahead
 N_CV_FOLDS        = 4                      # temporal walk-forward folds
@@ -84,7 +97,13 @@ def get_device():
 
 # ─── Data Loading ─────────────────────────────────────────────────────────────
 
-def load_dataset(sample_fraction: float = 0.10):
+def _load_station_source_map() -> dict:
+    stages = pd.read_csv(STAGES_FILE)
+    stages["station_id"] = stages["station_id"].astype(str).str.strip()
+    return dict(zip(stages["station_id"], stages["source"]))
+
+
+def load_dataset(sample_fraction: float = 0.08):
     print(f"Loading forecast dataset from {DATASET_FILE}...")
 
     if not DATASET_FILE.exists() or not any(DATASET_FILE.glob("*.parquet")):
@@ -92,7 +111,25 @@ def load_dataset(sample_fraction: float = 0.10):
             f"Dataset not found at {DATASET_FILE}. Run script 12 first."
         )
 
-    # Read one file at a time and subsample — 78M rows × 104 cols won't fit in 16GB RAM
+    # Read one file at a time and subsample — the full dataset (now 736
+    # stations after the degenerate-quantile rebuild, vs. far fewer before)
+    # won't fit in this machine's actual 8GB RAM. Went 0.10 -> 0.07 -> 0.05
+    # after the training process was silently OOM-killed 5 runs in a row
+    # (no traceback — SIGKILL from the kernel), consistently right around
+    # T+5h/T+6h of final-model training even after gc.collect() cleanup and
+    # n_jobs=2. 0.05 finally completed cleanly; bumped back up to 0.08 now
+    # that per-horizon checkpointing (see checkpoint_path below) makes a
+    # kill mid-run cheap to recover from instead of losing everything —
+    # true 100%-in-RAM training isn't feasible on this hardware (that needs
+    # XGBoost's external-memory API, a separate, riskier change deferred by
+    # explicit choice). `df` + X_train_sc + X_test_sc all stay resident for
+    # the whole training function, so shrinking the row count at the source
+    # shrinks all of them at once. Walk-forward CV F1 was stable across
+    # folds (±0.02-0.03) at every fraction tried so far, so this is not
+    # expected to meaningfully change overall model quality — it's WEAK_
+    # THRESHOLD_SOURCES below (exempted from subsampling entirely) that
+    # actually needed more real rows, not the bulk of the data.
+    source_map = _load_station_source_map()
     station_files = sorted(
         f for f in DATASET_FILE.glob("*.parquet") if not f.name.startswith(".")
     )
@@ -100,8 +137,11 @@ def load_dataset(sample_fraction: float = 0.10):
     for f in station_files:
         try:
             chunk = pd.read_parquet(f)
-            if sample_fraction < 1.0:
-                chunk = chunk.sample(frac=sample_fraction, random_state=42)
+            lookup_id = f.stem.lstrip("0") or f.stem
+            source = source_map.get(lookup_id, "unknown")
+            frac = 1.0 if source in WEAK_THRESHOLD_SOURCES else sample_fraction
+            if frac < 1.0:
+                chunk = chunk.sample(frac=frac, random_state=42)
             # Downcast to float32 now rather than at training time — the
             # concatenated 7.8M-row frame stays resident for the whole run,
             # and everything downstream gets cast to float32 anyway.
@@ -222,10 +262,11 @@ def train_xgboost(
         "reg_lambda":        1.5,
         "random_state":      42,
         "tree_method":       "hist",
-        # Capped rather than -1 (all cores): this machine has 8GB RAM and
-        # crashed twice from OOM when training competed with other apps for
-        # memory. Fewer parallel histogram-building threads = lower peak RAM.
-        "n_jobs":            4,
+        # Capped rather than -1 (all cores): this machine has 8GB RAM (not
+        # 16GB) and has now OOM-killed this script silently (no traceback,
+        # SIGKILL from the kernel under memory pressure) three times.
+        # Fewer parallel histogram-building threads = lower peak RAM.
+        "n_jobs":            2,
     }
 
     base_params_cls = {**base_params_reg, "n_estimators": 500}
@@ -296,12 +337,40 @@ def train_xgboost(
     # the single held-out test_df — this is the model that actually gets
     # saved and deployed. The CV above tells you how stable that choice of
     # hyperparameters is across time; this is the model itself.
+    #
+    # Checkpointed per-horizon: this machine has silently SIGKILLed this
+    # script 5 times now, always around T+5h/T+6h of this exact loop, after
+    # burning through the entire CV phase first. Losing all of that on every
+    # retry is the actual problem now, not just peak memory — so each
+    # horizon's 4 models are dumped to disk as soon as they're trained, and
+    # a resumed run skips any horizon already present in the checkpoint.
+    # Local disk, deliberately NOT under MODELS_DIR (a symlink to the
+    # external "NO NAME" drive, which has disconnected mid-run repeatedly
+    # in this project) — a checkpoint that depends on the same flaky drive
+    # it's meant to protect against defeats the purpose. Only the final
+    # bundle save at the end of this function needs the drive.
+    LOCAL_CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    checkpoint_path = LOCAL_CHECKPOINT_DIR / "forecast_model_xgb.checkpoint.pkl"
+    if checkpoint_path.exists():
+        ckpt = joblib.load(checkpoint_path)
+        horizon_models_reg.update(ckpt.get("horizon_models_reg", {}))
+        horizon_models_cls.update(ckpt.get("horizon_models_cls", {}))
+        horizon_models_q10.update(ckpt.get("horizon_models_q10", {}))
+        horizon_models_q90.update(ckpt.get("horizon_models_q90", {}))
+        print(f"\n  Resuming final training — {len(horizon_models_reg)} horizon(s) "
+              f"already checkpointed: {sorted(horizon_models_reg.keys())}")
+
     print(f"\nTraining final production models on full training set...")
     for h in FORECAST_HORIZONS:
         height_col   = f"target_height_{h}h"
         severity_col = f"target_severity_{h}h"
 
         if height_col not in df.columns:
+            continue
+
+        if h in horizon_models_reg and h in horizon_models_cls \
+                and h in horizon_models_q10 and h in horizon_models_q90:
+            print(f"\n  Horizon T+{h}h: already checkpointed, skipping")
             continue
 
         print(f"\n  Horizon T+{h}h:")
@@ -319,8 +388,13 @@ def train_xgboost(
         yte_s  = test_df.loc[mask_test, severity_col].values.astype(np.int32)
 
         # ── Regression model ────────────────────────────────────
+        # No early_stopping_rounds is set, so an eval_set here doesn't
+        # change the trained model at all — it just makes XGBoost track
+        # eval metrics every round for a result nothing downstream reads
+        # (pred_h below is a fresh manual .predict() call regardless).
+        # Dropped as pure memory/compute overhead on an 8GB machine.
         reg = xgb.XGBRegressor(**base_params_reg)
-        reg.fit(Xtr, ytr_h, eval_set=[(Xte, yte_h)], verbose=False)
+        reg.fit(Xtr, ytr_h, verbose=False)
         pred_h = reg.predict(Xte)
         mae    = float(mean_absolute_error(yte_h, pred_h))
         rmse   = float(np.sqrt(mean_squared_error(yte_h, pred_h)))
@@ -334,7 +408,7 @@ def train_xgboost(
             num_class=5,
             eval_metric="mlogloss",
         )
-        cls.fit(Xtr, ytr_s, eval_set=[(Xte, yte_s)], verbose=False)
+        cls.fit(Xtr, ytr_s, verbose=False)
         pred_s = cls.predict(Xte)
         f1     = float(f1_score(yte_s, pred_s, average="macro", zero_division=0))
         print(f"    Classifier  F1-macro={f1:.3f}")
@@ -352,6 +426,29 @@ def train_xgboost(
                 horizon_models_q10[h] = qm
             else:
                 horizon_models_q90[h] = qm
+
+        # The CV loop above already does this per-fold (added after this
+        # exact OOM pattern first showed up there) — this loop trains on
+        # the FULL training set with the full n_estimators, so it's heavier
+        # per-iteration, yet had no equivalent cleanup. That asymmetry is
+        # what let memory climb across horizons until the kernel silently
+        # SIGKILLed the process (no Python traceback, since SIGKILL can't
+        # be caught) partway through T+5h/T+6h on the last two runs.
+        del Xtr, Xte, ytr_h, ytr_s, yte_h, yte_s
+        gc.collect()
+
+        try:
+            joblib.dump({
+                "horizon_models_reg": horizon_models_reg,
+                "horizon_models_cls": horizon_models_cls,
+                "horizon_models_q10": horizon_models_q10,
+                "horizon_models_q90": horizon_models_q90,
+            }, checkpoint_path)
+            print(f"    ✓ checkpointed T+{h}h to {checkpoint_path}")
+        except OSError as e:
+            # A failed checkpoint write should never take down the whole
+            # run — worst case we just lose this one horizon's safety net.
+            print(f"    ⚠  checkpoint write failed for T+{h}h ({e}) — continuing anyway")
 
     # ── Final evaluation on held-out test set ─────────────────────
     print("\n  Final test set evaluation:")
@@ -424,6 +521,9 @@ def train_xgboost(
     out_path = MODELS_DIR / "forecast_model_xgb.pkl"
     joblib.dump(bundle, out_path)
     print(f"\n  ✓ Saved XGBoost bundle to {out_path}")
+
+    if checkpoint_path.exists():
+        checkpoint_path.unlink()
 
     return bundle, eval_results
 

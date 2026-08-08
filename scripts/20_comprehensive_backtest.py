@@ -36,6 +36,11 @@ OUT_FILE    = Path("data/backtest_results.json")
 SEVERITY_NAMES = {0: "NONE", 1: "LOW", 2: "MODERATE", 3: "HIGH", 4: "CRITICAL"}
 N_CLASSES = 5
 
+# Must match scripts/13_train_forecast_model.py's WEAK_THRESHOLD_SOURCES
+# exactly — these stations are loaded at frac=1.0 (no subsampling) during
+# training, which changes how this script must exclude seen rows for them.
+WEAK_THRESHOLD_SOURCES = {"nws_spatial", "default_degenerate_quantile"}
+
 
 def load_station_source_map():
     df = pd.read_csv(STAGES_FILE)
@@ -138,15 +143,32 @@ def run():
         if len(df) == 0:
             continue
 
+        # scripts/13's WEAK_THRESHOLD_SOURCES (nws_spatial,
+        # default_degenerate_quantile — 32 stations total) are now loaded
+        # at frac=1.0, not subsampled, specifically to give the model more
+        # real rows for their already-rare HIGH/CRITICAL examples. That
+        # means every row from these stations was eligible for training,
+        # so there's no way to reconstruct a genuinely-unseen slice for
+        # them without also knowing scripts/13's exact global chronological
+        # train/test cutoff (not persisted anywhere right now). Rather than
+        # risk leakage by under-excluding, skip these stations here
+        # entirely — trades away independent backtest visibility for this
+        # narrow category (32/736 stations) for a guarantee of zero
+        # leakage on it.
+        if source in WEAK_THRESHOLD_SOURCES:
+            continue
+
         # Exclude every row that COULD have been in training. scripts/13's
-        # load_dataset() samples frac=0.10 per station with random_state=42
-        # before training — reusing that exact same call reproduces which
-        # rows were selected, and dropping them (not just resampling the
-        # full file with the same seed, which was the original bug here:
-        # produces a *different* 50k subsample but doesn't guarantee zero
-        # overlap with the training sample) guarantees every row evaluated
-        # below is something the model has never seen in any capacity.
-        train_sample_idx = df.sample(frac=0.10, random_state=42).index
+        # load_dataset() samples frac=0.08 per station with random_state=42
+        # before training (for every station NOT in WEAK_THRESHOLD_SOURCES
+        # above) — this MUST track that value exactly, not just be "close
+        # enough": reusing that exact same call reproduces which rows were
+        # selected, and dropping them (not just resampling the full file
+        # with the same seed, which was the original bug here: produces a
+        # *different* subsample but doesn't guarantee zero overlap with the
+        # training sample) guarantees every row evaluated below is
+        # something the model has never seen in any capacity.
+        train_sample_idx = df.sample(frac=0.08, random_state=42).index
         unseen = df.drop(index=train_sample_idx)
         if len(unseen) == 0:
             continue
