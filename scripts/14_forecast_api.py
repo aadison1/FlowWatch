@@ -34,7 +34,9 @@ Usage:
 
 import json
 import math
+import os
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,8 +46,13 @@ import numpy as np
 
 # ─── Load Models ──────────────────────────────────────────────────────────────
 
-MODELS_DIR      = Path("models")
-DATA_DIR        = Path("data")
+# Env-var overrides (default to the normal "data"/"models" symlinks) exist
+# solely so the test suite (tests/) can point this module at small synthetic
+# fixtures instead of the real, gitignored, external-drive-backed dataset —
+# a CI runner has neither the drive nor the ~170MB trained model. Runtime
+# behavior is unchanged when these aren't set.
+MODELS_DIR      = Path(os.environ.get("FLOODWATCH_MODELS_DIR", "models"))
+DATA_DIR        = Path(os.environ.get("FLOODWATCH_DATA_DIR", "data"))
 STAGES_FILE     = DATA_DIR / "raw/flood_stages.csv"
 ASOS_MAP_FILE   = DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv"
 UPSTREAM_FILE   = DATA_DIR / "raw/nhd/upstream_pairs.json"
@@ -231,6 +238,7 @@ if summary_path.exists():
 # ─── FastAPI Setup ────────────────────────────────────────────────────────────
 
 try:
+    from contextlib import asynccontextmanager
     from fastapi import FastAPI, HTTPException, Query
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
@@ -240,11 +248,22 @@ except ImportError:
     import subprocess
     subprocess.run([sys.executable, "-m", "pip", "install",
                     "fastapi", "uvicorn[standard]", "-q", "--break-system-packages"])
+    from contextlib import asynccontextmanager
     from fastapi import FastAPI, HTTPException, Query
     from fastapi.middleware.cors import CORSMiddleware
     from fastapi.responses import JSONResponse
     from pydantic import BaseModel, Field
     import uvicorn
+
+
+@asynccontextmanager
+async def _lifespan(app: "FastAPI"):
+    # Deferred to a module-global function defined later in this file (near
+    # the statewide cache section) — Python resolves names inside a function
+    # body at CALL time, not def time, so this works fine even though
+    # _run_startup_tasks doesn't exist yet at this point in the file.
+    _run_startup_tasks()
+    yield
 
 
 app = FastAPI(
@@ -263,6 +282,7 @@ app = FastAPI(
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=_lifespan,
 )
 
 app.add_middleware(
@@ -598,6 +618,7 @@ def run_forecast(
     reading: GaugeReading,
     prebuilt_feats: Optional[dict] = None,
     model_choice: str = "xgboost",
+    include_shap: bool = True,
 ) -> ForecastResponse:
     """Execute a 6-hour forecast for one gauge reading."""
     now = datetime.utcnow()
@@ -762,10 +783,13 @@ def run_forecast(
 
     peak_sev = SEVERITY_NAMES[peak_sev_code]
 
-    # SHAP feature attribution for the T+1h severity call (top 5 by |SHAP value|)
+    # SHAP feature attribution for the T+1h severity call (top 5 by |SHAP value|).
+    # Skippable via include_shap=False — a statewide sweep over ~800 stations
+    # has no per-viewer UI to show it to, so computing a TreeExplainer pass
+    # for every station on every refresh cycle would be pure wasted work.
     shap_features = (
         _get_shap_features(X_sc, feats, t1_sev_code, t1_sev_name)
-        if X_sc is not None and t1_sev_code is not None
+        if include_shap and X_sc is not None and t1_sev_code is not None
         else None
     )
 
@@ -1195,6 +1219,62 @@ def _fetch_live_precip_uncached(icao: str) -> Optional[list]:
         return None
 
 
+def _prefetch_precip_for_stations(station_ids: List[str], delay_s: float = 0.15) -> None:
+    """
+    Populate _PRECIP_CACHE for every unique ASOS station these station_ids
+    need, BEFORE the main per-station feature-building loop runs — a
+    statewide sweep over ~800 USGS gauges maps down to only ~150 distinct
+    ASOS stations (many gauges share the nearest one), but on a cold cache
+    that's still ~150 real IEM requests. Doing them here with a small delay
+    between each avoids IEM's aggressive rate limiting; every station's own
+    per-request precip fetch inside _live_precip_and_upstream_features then
+    just hits this now-warm cache instead of calling out to IEM itself.
+    """
+    now = time.time()
+    icaos = set()
+    for sid in station_ids:
+        lookup_id = sid.lstrip("0") or sid
+        icao = ASOS_MAP.get(lookup_id)
+        if icao:
+            icaos.add(icao)
+
+    for icao in icaos:
+        cached = _PRECIP_CACHE.get(icao)
+        if cached is not None and (time.time() - cached[0]) < _PRECIP_CACHE_TTL_S:
+            continue
+        hourly = _fetch_live_precip_uncached(icao)
+        if hourly is not None:
+            _PRECIP_CACHE[icao] = (time.time(), hourly)
+        time.sleep(delay_s)
+
+
+def _prefetch_upstream_live_for_stations(station_ids: List[str]) -> None:
+    """
+    One deduped fetch_live_usgs_batch() call across the union of every
+    station's upstream gauge IDs, instead of each station's forecast fetching
+    its own <=3 upstream gauges piecemeal (fetch_live_usgs_batch_cached is
+    still per-individual-station-id cached, so this just front-loads all of
+    them into that same cache in one or two batched USGS requests rather
+    than ~800 tiny ones during a statewide sweep).
+    """
+    now = time.time()
+    all_upstream_ids = set()
+    for sid in station_ids:
+        lookup_id = sid.lstrip("0") or sid
+        for uw in (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]:
+            all_upstream_ids.add(str(uw["upstream_id"]).zfill(8))
+
+    to_fetch = [
+        uid for uid in all_upstream_ids
+        if uid not in _UPSTREAM_CACHE or (now - _UPSTREAM_CACHE[uid][0]) >= _UPSTREAM_CACHE_TTL_S
+    ]
+    if not to_fetch:
+        return
+    fresh = fetch_live_usgs_batch(to_fetch)
+    for uid in to_fetch:
+        _UPSTREAM_CACHE[uid] = (now, fresh.get(uid))
+
+
 def _live_precip_and_upstream_features(
     station_id: str,
     current: float,
@@ -1431,9 +1511,10 @@ def list_stations(
             "station_name": meta.get("station_name", ""),
             "latitude":     _nan_to_none(meta.get("latitude")),
             "longitude":    _nan_to_none(meta.get("longitude")),
-            "action_stage": _nan_to_none(meta.get("action_stage")),
-            "minor_stage":  _nan_to_none(meta.get("minor_stage")),
-            "major_stage":  _nan_to_none(meta.get("major_stage")),
+            "action_stage":   _nan_to_none(meta.get("action_stage")),
+            "minor_stage":    _nan_to_none(meta.get("minor_stage")),
+            "moderate_stage": _nan_to_none(meta.get("moderate_stage")),
+            "major_stage":    _nan_to_none(meta.get("major_stage")),
             "source":       meta.get("source", "unknown"),
             "live":         True,
         }
@@ -1551,11 +1632,14 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
     slow for one synchronous request; this stays lightweight enough for
     /counties to cover all of Texas on every call.
 
-    Returns {station_id: {"severity_code": int, "is_official": bool}} —
-    is_official distinguishes a real NWS-designated threshold from a
-    quantile/default estimate, since the latter is calibrated to roughly
-    a 5% historical exceedance rate by construction and will flag WARNING/
-    EMERGENCY under routine conditions far more often than an official one.
+    Returns {station_id: {"severity_code": int, "is_official": bool,
+    "current_height_ft": float}} — is_official distinguishes a real
+    NWS-designated threshold from a quantile/default estimate, since the
+    latter is calibrated to roughly a 5% historical exceedance rate by
+    construction and will flag WARNING/EMERGENCY under routine conditions
+    far more often than an official one. current_height_ft is exposed so
+    the map's time slider can interpolate smoothly between "now" and the
+    first modeled hour, rather than jump-cutting.
     """
     live_batch = fetch_live_usgs_batch(station_ids)
     result = {}
@@ -1567,6 +1651,7 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
         result[sid] = {
             "severity_code": height_to_severity_code(live["current_height_ft"], stages),
             "is_official": stages.get("source") in ("nws", "nws_spatial"),
+            "current_height_ft": live["current_height_ft"],
         }
     return result
 
@@ -1633,6 +1718,7 @@ def severity_current():
             "color": SEVERITY_COLORS[SEVERITY_NAMES[sev_code]],
             "is_official": report["is_official"],
             "station_name": meta.get("station_name"),
+            "current_height_ft": report["current_height_ft"],
             "reporting": True,
         }
 
@@ -1641,6 +1727,150 @@ def severity_current():
         "station_count": len(station_ids),
         "reporting_count": sum(1 for v in stations_out.values() if v["reporting"]),
         "stations": stations_out,
+    }
+
+
+# ─── Statewide 6-Hour Forecast Cache (map time slider) ───────────────────────
+#
+# /severity/current above is deliberately lightweight (no model inference) —
+# it's the "what's flooding right now" layer. The time slider needs the full
+# 6-hour MODEL forecast for every station at once, which is heavy enough
+# (per-station feature building + 4 model predictions x 6 horizons) that
+# computing it synchronously on every map load would be far too slow and
+# would hammer USGS/IEM on every single page view. Instead this refreshes
+# on a fixed interval in a background thread, is persisted to disk so a
+# restart doesn't serve a blank map, and /forecast/statewide always just
+# reads whatever the last successful cycle produced.
+#
+# /live/{station_id} is intentionally untouched by any of this — clicking
+# a station still always fetches fresh live data (the real-time
+# non-negotiable), while the map's overview layer is a periodically
+# refreshed snapshot, same as how weather radar apps work (periodic
+# regional refresh, not per-viewer recompute of the whole state).
+
+STATEWIDE_CACHE_FILE = DATA_DIR / "cache" / "statewide_snapshot.json"
+STATEWIDE_REFRESH_INTERVAL_S = 900   # 15 min — see timed dry-run note below
+
+_STATEWIDE_CACHE: Optional[dict] = None
+_STATEWIDE_CACHE_LOCK = threading.Lock()
+
+
+def run_statewide_forecast_refresh() -> None:
+    """One full refresh cycle: prefetch precip/upstream once for every
+    station (throttled/batched — see the two _prefetch_* helpers above),
+    then build a slim forecast snapshot per station with SHAP and the EM
+    payload both skipped (include_shap=False; the EM payload isn't read
+    from this path either) since nothing downstream of this cache reads
+    them. Failures for individual stations are skipped, not fatal to the
+    whole cycle — a partial statewide update beats none."""
+    global _STATEWIDE_CACHE
+
+    station_ids = list(STAGES.keys())
+    _prefetch_upstream_live_for_stations(station_ids)
+    _prefetch_precip_for_stations(station_ids)
+    live_batch = fetch_live_usgs_batch(station_ids)
+
+    snapshot: Dict[str, dict] = {}
+    for sid in station_ids:
+        live = live_batch.get(sid)
+        if live is None or not live.get("heights_1h"):
+            continue
+        try:
+            feats = build_features_from_live_series(
+                live["heights_1h"], sid, live["latitude"], live["longitude"], live["timestamp"],
+            )
+            reading = GaugeReading(
+                station_id=sid,
+                current_height_ft=live["current_height_ft"],
+                rate_1h=live["rate_1h"], rate_6h=live["rate_6h"], rate_24h=live["rate_24h"],
+                max_height_24h=live["max_height_24h"],
+                latitude=live["latitude"], longitude=live["longitude"],
+                timestamp=live["timestamp"],
+            )
+            fc = run_forecast(reading, prebuilt_feats=feats, include_shap=False)
+            snapshot[sid] = {
+                "station_id": sid,
+                "latitude": fc.latitude,
+                "longitude": fc.longitude,
+                "current_severity": fc.current_severity,
+                "current_height_ft": fc.current_height_ft,
+                "peak_severity": fc.peak_severity,
+                "peak_hour": fc.peak_hour,
+                "threshold_confidence": fc.threshold_confidence,
+                "hourly": [
+                    {
+                        "h": hf.horizon_hours,
+                        "severity": hf.severity,
+                        "severity_code": hf.severity_code,
+                        "color": hf.severity_color,
+                        "height_ft": hf.predicted_height_ft,
+                    }
+                    for hf in fc.hourly_forecast
+                ],
+            }
+        except Exception:
+            continue
+
+    result = {
+        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "station_count": len(station_ids),
+        "forecast_count": len(snapshot),
+        "stations": snapshot,
+    }
+
+    with _STATEWIDE_CACHE_LOCK:
+        _STATEWIDE_CACHE = result
+
+    STATEWIDE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATEWIDE_CACHE_FILE.write_text(json.dumps(result))
+
+
+def _statewide_refresh_loop() -> None:
+    while True:
+        try:
+            run_statewide_forecast_refresh()
+        except Exception as e:
+            print(f"[statewide refresh] cycle failed: {e}")
+        time.sleep(STATEWIDE_REFRESH_INTERVAL_S)
+
+
+def _run_startup_tasks() -> None:
+    """Called once from the `_lifespan` context manager defined near the top
+    of this file, at actual server startup (not at module-import time)."""
+    global _STATEWIDE_CACHE
+    if STATEWIDE_CACHE_FILE.exists():
+        try:
+            _STATEWIDE_CACHE = json.loads(STATEWIDE_CACHE_FILE.read_text())
+        except Exception:
+            _STATEWIDE_CACHE = None
+    threading.Thread(target=_statewide_refresh_loop, daemon=True).start()
+
+
+@app.get("/forecast/statewide")
+def forecast_statewide():
+    """
+    Full 6-hour forecast for every station statewide, from the
+    periodically-refreshed background cache — powers the map's time
+    slider. See the module comment above this section for why this is a
+    cache rather than computed per-request, and why /live/{station_id}
+    deliberately does NOT use this path.
+    """
+    with _STATEWIDE_CACHE_LOCK:
+        cache = _STATEWIDE_CACHE
+    if cache is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Statewide forecast cache not yet populated — first refresh cycle still running.",
+        )
+    generated = datetime.strptime(cache["generated_utc"], "%Y-%m-%dT%H:%M:%SZ")
+    age_s = (datetime.utcnow() - generated).total_seconds()
+    return {
+        **cache,
+        "age_seconds": int(age_s),
+        # Past ~2.5x the refresh interval, something's wrong with the
+        # background loop (or it's mid-cycle on a slow run) — keep serving
+        # the last-good snapshot rather than blanking the map, but flag it.
+        "stale": age_s > STATEWIDE_REFRESH_INTERVAL_S * 2.5,
     }
 
 
