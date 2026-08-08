@@ -1,0 +1,222 @@
+# NWS Baseline Comparison
+
+`docs/historical_event_validation.md` established that the model produces
+2–4 hours of advance warning on real historical Texas floods. It also flagged
+the obvious unanswered question: **so what?** Emergency managers already
+receive NWS warnings for free. The number that matters is not our lead time
+in isolation — it's our lead time next to theirs.
+
+This is that comparison. Run: 2026-08-07, model v4.
+
+**The headline result is that the model does not beat the National Weather
+Service on raw warning lead time. NWS was earlier on all three events.**
+The useful finding is narrower and more specific, and it's in §3.
+
+---
+
+## 1. Summary
+
+Lead time = hours between issuance and the gauge's own observed peak. All
+times UTC. Negative delta means NWS warned first.
+
+| Event | Model | NWS Flash Flood Warning | Delta |
+|---|---|---|---|
+| Memorial Day 2015 — Blanco R. at Wimberley | 2.0 h | **4.6 h** | −2.6 h |
+| Halloween 2013 — Onion Ck nr Driftwood | 4.0 h | **6.6 h** | −2.6 h |
+| Hurricane Harvey 2017 — Buffalo Bayou at Houston | 0.0 h | **43.3 h** | −43.3 h |
+
+Against the Flash Flood Warning — the product an emergency manager actually
+acts on — this model is late every time. That should be stated plainly in any
+pitch rather than discovered by the person being pitched.
+
+---
+
+## 2. Method
+
+Source: the Iowa Environmental Mesonet NWS VTEC warning archive (the same IEM
+this project already uses for ASOS precipitation). IEM archives every NWS
+warning with its issuance timestamp and the actual warned geometry.
+
+For each event, every Flash Flood Warning (FF.W) and Flood Warning (FL.W)
+issued by the responsible forecast office during the event window was
+downloaded, then tested by **point-in-polygon against the gauge's real
+coordinates** — not "was it somewhere in the county," but whether the warned
+shape actually contained the gauge. The earliest such issuance is when NWS
+first told someone standing at that gauge they were in trouble.
+
+Both geometry types IEM archives were checked independently as a cross-check:
+the storm-based warning polygon and the county/zone (UGC) the warning was
+filed against. They agreed on first-issuance time for all three events.
+
+Peak timestamps are exactly the ones `scripts/18_backtest_historical_events.py`
+uses, so both sides are measured against the same reference point. Timezones
+reconcile: script 10 stores USGS data as UTC, and IEM issuance times are UTC.
+
+Reproduce with `python3 scripts/25_nws_baseline_comparison.py` (needs network;
+does not need the external drive). Raw output: `logs/25_nws_baseline.log`.
+
+---
+
+## 3. The actual finding: it depends entirely on which NWS product you compare against
+
+FF.W is not the only thing NWS issues, and it is not the product this model
+most resembles. Comparing against all three tells a different story:
+
+| Event | Model | FF.W (area) | Flash Flood **Emergency** | FL.W (river gauge) |
+|---|---|---|---|---|
+| Memorial Day 2015 | **2.0 h** | 4.6 h | 1.6 h | 1.1 h (polygon) / 1.6 h (county) |
+| Halloween 2013 | **4.0 h** | 6.6 h | 3.8 h | 2.5 h (county) |
+| Harvey 2017 | 0.0 h | 43.3 h | 27.6 h | 18.0 h / 42.2 h |
+
+On the two events where the gauge was actually reporting:
+
+- **The model beat the river Flood Warning (FL.W) both times** — by ~0.4–0.9 h
+  in 2015 and ~1.5 h in 2013. FL.W is the closest analog to what this system
+  does: gauge-specific river flooding rather than "flooding somewhere in this
+  polygon."
+- **The model's alert preceded the Flash Flood Emergency escalation both
+  times** — by 24 minutes in 2015 (04:00 vs 04:24) and 10 minutes in 2013
+  (05:00 vs 05:10). The Emergency is the rare escalation that actually
+  triggers evacuation, not routine warning traffic.
+
+So the honest characterization is: **NWS detects that a flash flood is coming
+to a region well before this model does. This model reaches a
+gauge-specific severity call at roughly the moment NWS escalates to its most
+severe language, and somewhat before NWS's own river-gauge product.**
+
+That is a real but much narrower claim than "6 hours of warning before NWS,"
+and it is the only version supported by this data.
+
+---
+
+## 4. Per-event detail
+
+### Memorial Day Flood 2015 — Blanco River at Wimberley (08171000)
+Peak 2015-05-24 06:00 UTC.
+
+- FF.W covering the gauge first issued **01:23** (4.6 h lead), 3 covering warnings.
+- Flash Flood Emergency **04:24** (1.6 h).
+- FL.W **04:22** county / **04:54** polygon (1.6 h / 1.1 h).
+- Model first HIGH/CRITICAL **04:00** (2.0 h).
+
+NWS had a flash flood warning up more than three hours before the model said
+anything. The model did, however, call it before both the Emergency and the
+river Flood Warning.
+
+### Halloween Flood 2013 — Onion Creek nr Driftwood (08158700)
+Peak 2013-10-31 09:00 UTC.
+
+- FF.W covering the gauge first issued **02:26** (6.6 h lead).
+- Flash Flood Emergency **05:10** (3.8 h).
+- FL.W **06:29** county (2.5 h). No FL.W polygon covered the gauge.
+- Model first HIGH/CRITICAL **05:00** (4.0 h).
+
+The model's strongest event, and the pattern is the same: behind FF.W, ahead
+of both the Emergency and FL.W.
+
+### Hurricane Harvey 2017 — Buffalo Bayou at Houston (08074000)
+Peak 2017-08-28 06:00 UTC.
+
+- FF.W covering the gauge first issued **2017-08-26 10:43** (43.3 h lead).
+- Flash Flood Emergency **2017-08-27 02:27** (27.6 h).
+- FL.W **2017-08-26 11:48** county (42.2 h) / **08-27 12:00** polygon (18.0 h).
+- Model first HIGH/CRITICAL **2017-08-28 06:00** (0.0 h).
+
+NWS was ahead by nearly two days on every product. The model was blind here
+for a documented reason — a 13-hour gap in the gauge's own reporting right
+before the peak (see `historical_event_validation.md`) — but the comparison
+makes the consequence concrete rather than theoretical: **when the sensor
+fails, this system has nothing, while NWS still had radar, satellite, spotter
+reports, and human forecasters and warned continuously throughout.** That is
+the single most important limitation of a gauge-only architecture and this
+event demonstrates it exactly.
+
+The 43.3 h figure should also be read carefully: during a multi-day event NWS
+had warnings up nearly continuously, so "lead time to peak" saturates and
+overstates how much it resembles a targeted forecast.
+
+---
+
+## 5. What this does NOT support
+
+Read this section before using any number above in a pitch.
+
+1. **The model trained on these events.** Script 13 splits chronologically at
+   **2023-11-18 13:00**, holding out only the most recent 20% of rows. All
+   three events (2013, 2015, 2017) fall inside the training period. The
+   features carry no future leakage within each row, so the backtest is
+   faithful in that sense — but the model has seen these exact floods. These
+   lead times are **in-sample and optimistic**, which makes losing to NWS on
+   FF.W more significant, not less.
+2. **n = 3.** Three events is an anecdote, not an evaluation. Nothing here is
+   statistically meaningful.
+3. **False alarm rates are not compared at all.** This is the biggest gap. A
+   model that predicted CRITICAL constantly would post infinite lead time and
+   be worthless. NWS pays a real, measured cost for over-warning. Until this
+   system's false-alarm rate is measured against NWS's on the same
+   region-years, *no* claim about being "earlier" or "better" is supportable.
+4. **The products differ in kind.** FF.W means "flash flooding is imminent
+   somewhere in this polygon." This model outputs a specific gauge's predicted
+   height, severity class, and confidence interval. Neither is a superset of
+   the other, and lead-time-to-peak flatters whichever product fires on the
+   broadest trigger.
+5. **NWS was operating live; this is retrospective.** Forecasters were making
+   calls under uncertainty with lives at stake. This model was run afterward
+   against a known outcome.
+
+---
+
+## 6. What this means for the pitch
+
+The "we warn earlier than NWS" framing is dead. This data does not support it,
+and an emergency manager would find that out immediately.
+
+The defensible framing is **specificity, not speed**:
+
+- NWS tells Dallas County that flash flooding is occurring somewhere inside a
+  polygon. It does not tell them *this gauge will reach 13.1 ft in three hours,
+  with an 80% confidence interval of 11.4–15.2 ft, and here are the features
+  driving that call.* This system does.
+- Per-gauge, per-horizon, confidence-scored severity is a genuinely different
+  product that complements NWS warnings rather than replacing them — and the
+  county-level rollup and the 6-hour forecast timeline are things an EM
+  currently has to assemble by hand from AHPS.
+- The honest summary: **this system reaches a gauge-specific severity call at
+  about the moment NWS escalates to its most severe language, and it says
+  something more actionable when it does.**
+
+Leading with that, and disclosing §5 unprompted, is far stronger than a lead
+time claim that collapses under one question.
+
+---
+
+## 7. Next steps this opens up
+
+1. **Measure false alarm rate against NWS.** The single most valuable missing
+   number, and now clearly the blocker for any comparative claim. IEM has the
+   full warning archive; the model has full history — a region-year FAR
+   comparison is tractable with what's already downloaded.
+2. **Re-run these three events against a model that never saw them.** Train a
+   variant with a cutoff before 2013 and re-measure, to get out-of-sample lead
+   times. Expensive but it removes caveat §5.1 entirely.
+3. **Expand beyond n=3.** Any gauge-year with an NWS FL.W and a real crest is
+   a candidate event; this could be automated into dozens or hundreds of
+   comparisons instead of three.
+4. **Treat gauge outage as a first-class failure mode.** Harvey shows the
+   architecture has no fallback when a sensor dies. Upstream-gauge features
+   exist but did not compensate. Detecting and flagging "this station has gone
+   dark during rising conditions" is a concrete, buildable mitigation.
+
+---
+
+## Reproducing
+
+```bash
+python3 scripts/25_nws_baseline_comparison.py
+```
+
+Output: `data/nws_baseline_comparison.json`, log at `logs/25_nws_baseline.log`.
+
+The model-side timings in `scripts/25`'s `MODEL_RESULTS` are copied from
+script 18's v4 run. **They go stale on retrain** — re-run script 18 and update
+them, or this comparison will silently describe an old model.

@@ -65,6 +65,12 @@ succeeding). Until an automated pipeline exists:
 5. Run script 20 (comprehensive backtest) and script 18 (named historical
    events) and compare against the previous run per the cadence above
    before considering the new model "live."
+6. **Update `scripts/25_nws_baseline_comparison.py`'s `EVENTS` entries**
+   (`peak_utc`, `model_first_alert_utc`, and `MODEL_VERSION`) from the new
+   script 18 run. Script 25 carries the model's side of the NWS comparison
+   as constants so it can run without the drive — which means a retrain
+   silently invalidates it, with no error, until those are refreshed. Then
+   re-run script 25 and update `docs/nws_baseline_comparison.md`.
 
 ## Known standing limitations (don't re-discover these by accident)
 
@@ -79,6 +85,16 @@ succeeding). Until an automated pipeline exists:
   but a 13-hour real gauge reporting gap right before the peak. See
   `docs/historical_event_validation.md`. If this ever needs re-explaining
   in a pitch context, that's where the detail lives.
+- **The three named historical events are all in-sample.** The chronological
+  train/test cutoff is 2023-11-18, so 2013/2015/2017 sit in the training
+  period. Script 18's lead times are optimistic and are not out-of-sample
+  performance. Don't quote them as such — see
+  `docs/historical_event_validation.md`.
+- **NWS beat this model on Flash Flood Warning lead time on all three
+  events.** Any "we warn earlier than NWS" claim is unsupported; the
+  defensible claim is specificity, not speed. Full analysis and the
+  correct framing are in `docs/nws_baseline_comparison.md`. Re-read it
+  before writing pitch material.
 - **The comprehensive backtest's leakage-exclusion logic
   (`scripts/20_comprehensive_backtest.py`) hardcodes the training script's
   sample fraction (currently 0.08) and its weak-source exemption list.**

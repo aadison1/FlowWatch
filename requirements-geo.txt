@@ -1,0 +1,14 @@
+# Geospatial dependencies, needed ONLY by scripts/25_nws_baseline_comparison.py
+# for its point-in-polygon test against NWS warning geometry.
+#
+# Deliberately kept out of requirements.txt: nothing in the training pipeline,
+# the API, or the test suite imports these, and adding them there would make
+# every CI run install the whole geo stack (GDAL/PROJ binaries) to test code
+# that never touches it.
+#
+#   pip install -r requirements-geo.txt
+
+-r requirements.txt
+geopandas==1.1.4
+shapely==2.1.2
+pyproj==3.7.2

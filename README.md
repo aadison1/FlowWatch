@@ -16,6 +16,13 @@ Hurricane Harvey 2017 / Houston, Halloween 2013 / Onion Creek) — see
 [`docs/historical_event_validation.md`](docs/historical_event_validation.md) for the
 full results, including an honest account of where and why it fell short.
 
+Those lead times are also compared against what the National Weather Service
+actually issued for the same events, in
+[`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md). NWS's Flash
+Flood Warning was earlier on all three, so this system's case rests on
+gauge-level specificity — predicted height, severity class, and confidence
+interval per station — rather than on beating NWS to the alert.
+
 ## Quick start
 
 Requires the external data drive ("NONAME") mounted at `/Volumes/NO NAME/FlashfloodSpread/`
@@ -74,6 +81,8 @@ scripts/
   22      hyperparameter search
   23      targeted evaluation for small/rare station categories
   24      external-dependency health check
+  25      compare model lead time vs. actual NWS warnings (needs
+          requirements-geo.txt; no external drive required)
 web/      React + Leaflet dashboard (time-slider flood map, mobile-responsive)
 tests/    pytest suite against synthetic fixtures — see Testing above
 docs/     historical validation report, model maintenance policy
@@ -85,5 +94,7 @@ models/   -> external drive (symlink, not tracked)
 
 - [`docs/historical_event_validation.md`](docs/historical_event_validation.md) —
   backtest against Memorial Day 2015, Harvey 2017, Halloween 2013
+- [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md) —
+  model lead time vs. actual NWS warnings, and what it does and doesn't support
 - [`docs/model_maintenance_policy.md`](docs/model_maintenance_policy.md) —
   retraining cadence, triggers, and known standing limitations

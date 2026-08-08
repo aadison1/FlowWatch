@@ -76,12 +76,29 @@ This is the one that needs honest framing in any pitch, not a footnote.
   warn on data it never received. This should be disclosed proactively in
   any pitch, framed as a case for gauge redundancy / upstream-network
   investment, not hidden as a weakness to avoid mentioning.
-- **Not yet done:** comparing these lead times against when NWS *actually*
-  issued its own public warnings for these three events. That requires
-  pulling NWS's historical bulletin archive for each event (external
-  research, not currently in this pipeline) and is the natural next step
-  before any "how does this compare to what NWS already does" claim in a
-  pitch deck.
+- **Now done — and it changes the pitch.** These lead times have been
+  compared against what NWS actually issued for these three events; see
+  [`nws_baseline_comparison.md`](nws_baseline_comparison.md). Short version:
+  **NWS's Flash Flood Warning was earlier on all three events**, so the
+  "we warn before NWS" framing is not supportable. The model did reach its
+  gauge-specific call ahead of NWS's *river* Flood Warning and ahead of the
+  Flash Flood Emergency escalation on both events where the gauge was
+  reporting. Read that document before quoting any lead time from this one.
+
+## Important caveat: these events are in-sample
+
+`scripts/13_train_forecast_model.py` splits chronologically at
+**2023-11-18 13:00**, holding out only the most recent 20% of rows as test
+data. All three events here (2013, 2015, 2017) fall inside the *training*
+period — the model has seen these exact floods.
+
+The backtest is still faithful in the sense that matters most: each row's
+features reflect only data available as of that timestamp, so there is no
+future leakage within a prediction. But these lead times are **optimistic**
+and should not be presented as out-of-sample performance. For genuinely
+unseen-data numbers, use `scripts/20_comprehensive_backtest.py` (which
+excludes training rows) or `scripts/23_evaluate_weak_sources.py` (which
+evaluates strictly post-cutoff).
 
 ## Reproducing this
 
