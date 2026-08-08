@@ -2,9 +2,19 @@
 
 Hyperlocal, real-time flash flood prediction for Texas, starting with Dallas County.
 Gives emergency managers 6 hours of advance warning with confidence-scored severity
-predictions (NONE / LOW / MODERATE / HIGH / CRITICAL) at the individual gauge-station level.
+predictions (NONE / LOW / MODERATE / HIGH / CRITICAL) at the individual gauge-station
+level, plus a live map with a scrubbable time slider showing forecasted flood risk
+statewide.
 
 Built by Aadi Soni.
+
+## Validation
+
+Backtested against the full historical dataset (~800 TX gauge stations) and against
+three real, named historical Texas flash floods (Memorial Day 2015 / Wimberley,
+Hurricane Harvey 2017 / Houston, Halloween 2013 / Onion Creek) — see
+[`docs/historical_event_validation.md`](docs/historical_event_validation.md) for the
+full results, including an honest account of where and why it fell short.
 
 ## Quick start
 
@@ -12,6 +22,9 @@ Requires the external data drive ("NONAME") mounted at `/Volumes/NO NAME/Flashfl
 — `data/` and `models/` in this repo are symlinks to it and are not tracked in git.
 
 ```bash
+# Python deps
+pip install -r requirements.txt
+
 # Run the data + training pipeline (in order, scripts/10 through scripts/13)
 python3 scripts/10_download_iv_data.py
 python3 scripts/11_compute_flood_stages.py
@@ -25,11 +38,52 @@ python3 scripts/14_forecast_api.py
 cd web && npm install ajv@^8 --legacy-peer-deps && npm start
 ```
 
+## Testing
+
+```bash
+pip install -r requirements-dev.txt
+pytest tests/ -v
+```
+
+Runs against small synthetic fixtures (`tests/fixtures/`), not the real trained
+model or external drive — this suite needs neither and runs in CI on every push
+(see `.github/workflows/tests.yml`). Regenerate fixtures with
+`python3 tests/fixtures/generate_fixtures.py` if `scripts/14_forecast_api.py`'s
+expected feature columns ever change shape.
+
+### Pipeline health check
+
+```bash
+python3 scripts/24_pipeline_health_check.py
+```
+
+Pings every live external dependency (USGS, IEM, NWS) plus the local API and
+reports pass/fail — a diagnostic, not an alerting system (no email/SMS yet; see
+`docs/model_maintenance_policy.md`).
+
 ## Structure
 
 ```
-scripts/    data pipeline, model training, API server (numbered 10-17, run in order)
-web/        React + Leaflet dashboard
-data/       -> external drive (symlink, not tracked)
-models/     -> external drive (symlink, not tracked)
+scripts/
+  10-17   data pipeline: USGS gauge data, flood stages, dataset build, model
+          training, API server, precipitation, river network, boundaries
+  18      backtest against real named historical flood events
+  19      map geometry prep (FEMA zones + streams) for the frontend
+  20      comprehensive backtest across the full historical dataset
+  21      API fuzz/edge-case testing
+  22      hyperparameter search
+  23      targeted evaluation for small/rare station categories
+  24      external-dependency health check
+web/      React + Leaflet dashboard (time-slider flood map, mobile-responsive)
+tests/    pytest suite against synthetic fixtures — see Testing above
+docs/     historical validation report, model maintenance policy
+data/     -> external drive (symlink, not tracked)
+models/   -> external drive (symlink, not tracked)
 ```
+
+## Documentation
+
+- [`docs/historical_event_validation.md`](docs/historical_event_validation.md) —
+  backtest against Memorial Day 2015, Harvey 2017, Halloween 2013
+- [`docs/model_maintenance_policy.md`](docs/model_maintenance_policy.md) —
+  retraining cadence, triggers, and known standing limitations
