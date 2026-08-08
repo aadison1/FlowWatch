@@ -1,0 +1,92 @@
+# Historical Flood Event Validation
+
+Backtest of the trained model (v4, `models/forecast_model_xgb.pkl`) against three
+real, well-documented Texas flash floods, using only data the model would
+actually have had available at each point in time (no future leakage — see
+`scripts/18_backtest_historical_events.py`).
+
+Run: 2026-07-29.
+
+## Summary
+
+| Event | Peak height | Lead time before peak | Result |
+|---|---|---|---|
+| Memorial Day Flood 2015 (Blanco River, Wimberley) | 40.2ft (from ~5.0ft baseline) | **2.0 hours** | Advance warning given |
+| Halloween Flood 2013 (Onion Creek nr Driftwood) | 21.0ft (from ~2.3ft baseline) | **4.0 hours** | Advance warning given |
+| Hurricane Harvey 2017 (Harris County) | 41.9ft (from ~1.9ft baseline) | **0.0 hours** | Warning coincided with peak, not before it |
+
+Two of three named events produced genuine multi-hour advance warning. The
+third (Harvey) has a specific, identifiable cause, detailed below — not a
+silent failure.
+
+## Detail per event
+
+### Memorial Day Flood, May 23–24 2015 — Blanco River at Wimberley (08171000)
+One of the fastest, most extreme river rises in Texas history — this is a
+deliberately hard case, not a favorable one.
+
+- Model first predicted HIGH/CRITICAL at **2015-05-24 04:00**; actual peak at
+  **2015-05-24 06:00** → **2.0 hours lead time**.
+- Height MAE grows from 1.14ft (T+1h) to ~2.6ft (T+5h/T+6h) during the event
+  window. Given the river rose from 5ft to 40ft in hours, some longer-horizon
+  error during the most extreme, least-precedented part of the rise is
+  expected — the model is extrapolating far outside its typical training
+  distribution here.
+
+### Halloween Flood, Oct 30–Nov 1 2013 — Onion Creek near Driftwood (08158700)
+Note: this uses the Driftwood gauge rather than the more commonly cited
+US-183/Austin gauge (08159000), because 08159000's own downloaded historical
+archive only reaches back to mid-2023. 08158700 is on the same creek, has
+full history back to 2007, and clearly captures the same event.
+
+- Model first predicted HIGH/CRITICAL at **2013-10-31 05:00**; actual peak at
+  **2013-10-31 09:00** → **4.0 hours lead time**.
+- Height MAE stays low even at longer horizons: 0.20ft (T+1h) up to 1.02ft
+  (T+6h), against a 21ft peak.
+- The strongest result of the three — a genuinely useful multi-hour warning
+  window with tight height accuracy throughout.
+
+### Hurricane Harvey, Aug 25–31 2017 — Harris County (08074000)
+This is the one that needs honest framing in any pitch, not a footnote.
+
+- Model first predicted HIGH/CRITICAL at **2017-08-28 06:00** — the *exact
+  same hour* as the actual peak. Zero effective lead time.
+- **Root cause: the physical USGS gauge itself has a 13-hour gap in its own
+  reporting immediately before the peak** — almost certainly sensor failure
+  during the most extreme flow, a known, documented failure mode for
+  gauges during catastrophic floods. The model had no reading at all to act
+  on during the exact window it would have needed one.
+- This is a data-availability failure, not a model-logic failure — but it's
+  a real and important limitation to disclose: **a forecasting model is only
+  as good as the sensor feeding it, and the single-gauge-per-station design
+  has no fallback when that gauge goes dark at the worst possible moment.**
+  Upstream-gauge signals (already a model feature) partially mitigate this in
+  principle, but did not fully compensate here.
+- Height MAE elsewhere in the event window is otherwise strong: 0.50ft (T+1h)
+  to 1.68ft (T+6h) against a 41.9ft peak.
+
+## What this means for an operational pitch
+
+- **Honest headline:** in 2 of 3 named historical disasters, the model would
+  have given Dallas-County-EM-relevant advance warning (2–4 hours) ahead of
+  the actual flood peak, with generally tight height accuracy throughout.
+- **Honest caveat:** the model's warning is only as good as the live gauge
+  feeding it. During Harvey, the single most extreme event tested, the
+  physical sensor itself failed 13 hours before peak — and no model can
+  warn on data it never received. This should be disclosed proactively in
+  any pitch, framed as a case for gauge redundancy / upstream-network
+  investment, not hidden as a weakness to avoid mentioning.
+- **Not yet done:** comparing these lead times against when NWS *actually*
+  issued its own public warnings for these three events. That requires
+  pulling NWS's historical bulletin archive for each event (external
+  research, not currently in this pipeline) and is the natural next step
+  before any "how does this compare to what NWS already does" claim in a
+  pitch deck.
+
+## Reproducing this
+
+```bash
+python3 scripts/18_backtest_historical_events.py
+```
+
+Full raw output: `logs/18_backtest.log`.

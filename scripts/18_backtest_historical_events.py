@@ -11,6 +11,13 @@ Events:
      deadly, sudden-onset flash flood.
   2. Hurricane Harvey, Aug 25-31 2017 — Harris County gauge (08074000).
      Catastrophic, prolonged flooding across the Houston metro.
+  3. Halloween Flood, Oct 30-Nov 1 2013 — Onion Ck nr Driftwood, TX
+     (08158700). The deadly Onion Creek/Austin flood — this specific
+     upstream gauge is used (not 08159000, the more commonly cited
+     US-183 Austin gauge) because 08159000's own downloaded archive
+     only reaches back to mid-2023; 08158700 is on the same creek,
+     has full history back to 2007, and shows the same event clearly
+     (baseline ~2.3ft -> 21ft peak on Oct 31).
 
 Method:
   Reuses scripts/12_build_forecast_dataset.py's own process_station() to
@@ -51,6 +58,11 @@ EVENTS = [
         "name":       "Hurricane Harvey 2017 (Harris County)",
         "station_id": "08074000",
         "window":     ("2017-08-24", "2017-09-01"),
+    },
+    {
+        "name":       "Halloween Flood 2013 (Onion Creek nr Driftwood)",
+        "station_id": "08158700",
+        "window":     ("2013-10-29", "2013-11-03"),
     },
 ]
 

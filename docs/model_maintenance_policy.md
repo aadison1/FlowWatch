@@ -1,0 +1,91 @@
+# Model Maintenance Policy
+
+A trained model is a snapshot of a moment — watershed conditions change,
+USGS adds/retires gauges, station configurations drift, and years pass
+between the training window and whenever this is actually being relied on.
+Without a stated policy, quality silently rots and nobody notices until
+something goes wrong. This is that policy.
+
+## Revalidation cadence
+
+Run the comprehensive backtest monthly, or immediately after any of the
+triggers below:
+
+```bash
+python3 scripts/20_comprehensive_backtest.py
+```
+
+Compare the new `data/backtest_results.json` against the previous run
+(keep the prior file as `data/backtest_results_vN.json` before overwriting
+— see the convention already used in this repo's history: `_before`, `_v2`,
+`_v3`). Specifically watch:
+
+- Overall macro F1 and HIGH/CRITICAL F1 — any drop >0.03 from the previous
+  run is a real regression, not noise (per this project's own history,
+  fold-to-fold walk-forward CV variance is typically ±0.02-0.03).
+- `by_threshold_source` breakdown — a single station category quietly
+  degrading (like the `nws_spatial` regression found and fixed in this
+  project's July 2026 retrain cycle) won't show up in the aggregate numbers
+  at all.
+
+## Retraining triggers
+
+Retrain (`scripts/13_train_forecast_model.py`) when any of these happen —
+don't wait for the monthly cadence if one fires:
+
+1. **The monthly backtest shows regression** per the thresholds above.
+2. **The station roster changes materially** — new gauges added via
+   script 10/11, or a meaningful fraction of existing ones retired by USGS.
+3. **A full year of new data has accumulated** since the last training run,
+   even with no other trigger — the walk-forward CV train/test split shifts
+   forward in time either way, and stale training data means the model has
+   never seen the most recent year of actual river behavior.
+4. **A named historical-event backtest is added** (see
+   `scripts/18_backtest_historical_events.py`) and the model performs
+   worse than the documented baseline in `docs/historical_event_validation.md`.
+
+## What "retrain" actually means operationally
+
+This is not automated yet — each retrain has, in practice, required several
+manual steps and real supervision (see this project's July 2026 retrain
+cycle, which took multiple days fighting an 8GB RAM ceiling before
+succeeding). Until an automated pipeline exists:
+
+1. Confirm NONAME (or whatever storage the data/models symlinks point to)
+   is connected and stable.
+2. Run script 12 (dataset rebuild) if the station roster or thresholds
+   changed; otherwise skip straight to training.
+3. Run script 13 with `--no-lstm` unless GPU/MPS training is specifically
+   needed — the per-horizon checkpointing (`.local_checkpoints/`, added
+   after 5 silent OOM kills) means a crash mid-run no longer loses all
+   progress, but the run itself still needs to be launched via
+   `nohup ... & disown` and monitored, not run in a foreground terminal
+   that could be interrupted.
+4. Restart the API process to load the new bundle.
+5. Run script 20 (comprehensive backtest) and script 18 (named historical
+   events) and compare against the previous run per the cadence above
+   before considering the new model "live."
+
+## Known standing limitations (don't re-discover these by accident)
+
+- **nws_spatial and default_degenerate_quantile station categories**
+  (32 stations total) are exempted from the standard training subsample —
+  they're loaded at 100% instead — specifically because they're both
+  small-sample AND were shown to regress under subsampling. If the
+  training script's `WEAK_THRESHOLD_SOURCES` set or `load_dataset()`'s
+  sampling logic changes, re-verify these two categories specifically via
+  `scripts/23_evaluate_weak_sources.py`, not just the aggregate backtest.
+- **Harvey 2017 backtest shows 0 hours of lead time** — not a model defect,
+  but a 13-hour real gauge reporting gap right before the peak. See
+  `docs/historical_event_validation.md`. If this ever needs re-explaining
+  in a pitch context, that's where the detail lives.
+- **The comprehensive backtest's leakage-exclusion logic
+  (`scripts/20_comprehensive_backtest.py`) hardcodes the training script's
+  sample fraction (currently 0.08) and its weak-source exemption list.**
+  If `scripts/13_train_forecast_model.py`'s `load_dataset()` sampling
+  changes, script 20 MUST be updated to match exactly, or its "unseen data"
+  guarantee silently breaks and backtest numbers become untrustworthy
+  without any visible error. This exact mismatch happened once already
+  (frac 0.10 vs 0.05) — it happened to not matter that time, purely by
+  luck of how pandas' seeded sampling nests, not by any correctness
+  guarantee. Don't rely on that luck holding again.
