@@ -1,0 +1,14 @@
+{
+  "best_model": "XGBoost_MultiHorizon",
+  "lstm_trained": false,
+  "mean_height_mae_ft": 0.15,
+  "mean_severity_f1": 0.85,
+  "forecast_horizons": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ]
+}

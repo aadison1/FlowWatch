@@ -1,0 +1,17 @@
+# Pinned to what's actually verified working in this project (see CLAUDE.md
+# for the pandas 3.0.4 SIGBUS bug that motivated pinning pandas specifically).
+# This file didn't exist before — dependencies had only ever been installed
+# ad-hoc (see the `pip install` fallbacks inside several scripts' own
+# try/except ImportError blocks). Needed for CI to have anything
+# reproducible to install.
+
+pandas==2.3.3
+numpy==2.4.6
+joblib==1.5.3
+requests==2.33.1
+shap==0.52.0
+fastapi==0.138.1
+pydantic==2.13.2
+uvicorn==0.49.0
+xgboost==3.3.0
+scikit-learn==1.9.0

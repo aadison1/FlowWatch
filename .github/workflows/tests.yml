@@ -1,0 +1,28 @@
+name: tests
+
+# Runs the API/model test suite against the small synthetic fixtures under
+# tests/fixtures/ (see generate_fixtures.py) — this repo's real data/ and
+# models/ are symlinks to an external drive and are never available here,
+# by design (see CLAUDE.md). Nothing in this workflow needs them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run test suite
+        run: python -m pytest tests/ -v
