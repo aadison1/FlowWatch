@@ -95,13 +95,18 @@ succeeding). Until an automated pipeline exists:
   defensible claim is specificity, not speed. Full analysis and the
   correct framing are in `docs/nws_baseline_comparison.md`. Re-read it
   before writing pitch material.
-- **The comprehensive backtest's leakage-exclusion logic
-  (`scripts/20_comprehensive_backtest.py`) hardcodes the training script's
-  sample fraction (currently 0.08) and its weak-source exemption list.**
-  If `scripts/13_train_forecast_model.py`'s `load_dataset()` sampling
-  changes, script 20 MUST be updated to match exactly, or its "unseen data"
-  guarantee silently breaks and backtest numbers become untrustworthy
-  without any visible error. This exact mismatch happened once already
-  (frac 0.10 vs 0.05) — it happened to not matter that time, purely by
-  luck of how pandas' seeded sampling nests, not by any correctness
-  guarantee. Don't rely on that luck holding again.
+- **~~The comprehensive backtest hardcodes the training sample fraction~~ —
+  fixed 2026-08-11.** `scripts/20` and `scripts/23` now import
+  `SAMPLE_FRACTION` and `WEAK_THRESHOLD_SOURCES` directly from
+  `scripts/13_train_forecast_model.py` instead of keeping hand-maintained
+  copies. The copies had drifted once already (frac 0.10 vs 0.05), silently
+  breaking script 20's "unseen data" guarantee with no visible error, and
+  happened not to matter purely by luck of how pandas' seeded sampling
+  nests. Changing the fraction in script 13 now propagates automatically.
+  **Do not reintroduce a literal fraction in either script.**
+- **Importing `scripts/13` no longer requires the external drive.** Its
+  output-directory `mkdir` calls moved from module scope into
+  `_ensure_output_dirs()`, called from `run()`. Keep it that way — scripts
+  20 and 23 import that module purely for constants, and a module-level
+  `mkdir` on a dangling symlink fails with a confusing FileExistsError
+  about a path that doesn't exist.

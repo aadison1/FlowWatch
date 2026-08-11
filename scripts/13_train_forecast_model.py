@@ -58,8 +58,23 @@ STAGES_FILE  = Path("data/raw/flood_stages.csv")
 # Local disk (not data/ or models/, both symlinks to the external drive) —
 # see the comment at checkpoint_path's definition in train_xgboost().
 LOCAL_CHECKPOINT_DIR = Path(".local_checkpoints")
-MODELS_DIR.mkdir(parents=True, exist_ok=True)
-EDA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _ensure_output_dirs() -> None:
+    """
+    Create the output directories, at point of use rather than at import.
+
+    These used to be module-level `mkdir` calls, which meant merely IMPORTING
+    this module required the external drive to be mounted — and both
+    scripts/20 and scripts/23 import it purely to read SAMPLE_FRACTION and
+    WEAK_THRESHOLD_SOURCES. Worse, `mkdir(exist_ok=True)` still raises
+    FileExistsError when the path is a *dangling symlink*, which is exactly
+    what models/ and data/ are whenever the NO NAME drive is unplugged — so
+    the failure was a confusing FileExistsError about a file that doesn't
+    exist, rather than anything pointing at the real cause.
+    """
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    EDA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Stations whose flood-stage thresholds come from these sources have very
 # few stations each (17 and 15, per data/raw/flood_stages.csv), so their
@@ -69,6 +84,14 @@ EDA_DIR.mkdir(parents=True, exist_ok=True)
 # cut needed to stop the OOM kills. These sources are exempted from
 # subsampling entirely (frac=1.0) rather than sharing the global fraction.
 WEAK_THRESHOLD_SOURCES = {"nws_spatial", "default_degenerate_quantile"}
+
+# Per-station row sampling fraction used by load_dataset(). Module-level rather
+# than only a default argument because scripts/20 and scripts/23 must reproduce
+# this EXACT value to reconstruct which rows were eligible for training — they
+# import it from here instead of hardcoding a copy. A copy drifted from this
+# value once already (0.10 vs 0.05) and silently invalidated script 20's
+# "unseen data" guarantee with no error; importing it makes that impossible.
+SAMPLE_FRACTION = 0.08
 
 FORECAST_HORIZONS = [1, 2, 3, 4, 5, 6]   # hours ahead
 N_CV_FOLDS        = 4                      # temporal walk-forward folds
@@ -103,7 +126,7 @@ def _load_station_source_map() -> dict:
     return dict(zip(stages["station_id"], stages["source"]))
 
 
-def load_dataset(sample_fraction: float = 0.08):
+def load_dataset(sample_fraction: float = SAMPLE_FRACTION):
     print(f"Loading forecast dataset from {DATASET_FILE}...")
 
     if not DATASET_FILE.exists() or not any(DATASET_FILE.glob("*.parquet")):
@@ -1015,6 +1038,8 @@ def run():
     print("TEXAS FLOOD FORECAST MODEL TRAINING")
     print("6-Hour Multi-Horizon | 5-Class Severity | Confidence Intervals")
     print("=" * 70)
+
+    _ensure_output_dirs()
 
     # Load data
     df, feature_cols, target_cols = load_dataset()

@@ -18,8 +18,10 @@ Usage:
 """
 
 import json
+import sys
 import warnings
 from collections import defaultdict
+from importlib import import_module
 from pathlib import Path
 
 import joblib
@@ -36,10 +38,20 @@ OUT_FILE    = Path("data/backtest_results.json")
 SEVERITY_NAMES = {0: "NONE", 1: "LOW", 2: "MODERATE", 3: "HIGH", 4: "CRITICAL"}
 N_CLASSES = 5
 
-# Must match scripts/13_train_forecast_model.py's WEAK_THRESHOLD_SOURCES
-# exactly — these stations are loaded at frac=1.0 (no subsampling) during
-# training, which changes how this script must exclude seen rows for them.
-WEAK_THRESHOLD_SOURCES = {"nws_spatial", "default_degenerate_quantile"}
+# Imported from the training script rather than copied, because this script's
+# entire "evaluated on unseen data" guarantee depends on reproducing scripts/13's
+# sampling EXACTLY. Hand-maintained copies of these two values drifted apart
+# once already (frac 0.10 here vs 0.05 there) and silently turned every number
+# this script produces into a partly-in-sample result — no error, no warning,
+# just untrustworthy output. Importing makes that class of bug impossible.
+#
+# (scripts/13 creates models/ and data/eda_plots/ at import time, so this needs
+# the external drive mounted — which this script already requires anyway.)
+sys.path.insert(0, str(Path(__file__).parent))
+train_mod = import_module("13_train_forecast_model")
+
+WEAK_THRESHOLD_SOURCES = train_mod.WEAK_THRESHOLD_SOURCES
+SAMPLE_FRACTION        = train_mod.SAMPLE_FRACTION
 
 
 def load_station_source_map():
@@ -159,16 +171,17 @@ def run():
             continue
 
         # Exclude every row that COULD have been in training. scripts/13's
-        # load_dataset() samples frac=0.08 per station with random_state=42
-        # before training (for every station NOT in WEAK_THRESHOLD_SOURCES
-        # above) — this MUST track that value exactly, not just be "close
-        # enough": reusing that exact same call reproduces which rows were
-        # selected, and dropping them (not just resampling the full file
-        # with the same seed, which was the original bug here: produces a
-        # *different* subsample but doesn't guarantee zero overlap with the
-        # training sample) guarantees every row evaluated below is
-        # something the model has never seen in any capacity.
-        train_sample_idx = df.sample(frac=0.08, random_state=42).index
+        # load_dataset() samples SAMPLE_FRACTION per station with
+        # random_state=42 before training (for every station NOT in
+        # WEAK_THRESHOLD_SOURCES above). Reusing that exact same call
+        # reproduces which rows were selected, and dropping them (not just
+        # resampling the full file with the same seed, which was the original
+        # bug here: produces a *different* subsample but doesn't guarantee zero
+        # overlap with the training sample) guarantees every row evaluated
+        # below is something the model has never seen in any capacity. The
+        # fraction is imported from scripts/13, not retyped, so it cannot
+        # silently drift out of sync again.
+        train_sample_idx = df.sample(frac=SAMPLE_FRACTION, random_state=42).index
         unseen = df.drop(index=train_sample_idx)
         if len(unseen) == 0:
             continue
