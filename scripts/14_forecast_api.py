@@ -38,7 +38,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
@@ -51,6 +51,15 @@ import numpy as np
 # fixtures instead of the real, gitignored, external-drive-backed dataset —
 # a CI runner has neither the drive nor the ~170MB trained model. Runtime
 # behavior is unchanged when these aren't set.
+def _utcnow() -> datetime:
+    """
+    Naive UTC 'now'. Matches how timestamps are stored everywhere else in this
+    project (script 10 writes `to_datetime(utc=True).tz_localize(None)`), and
+    replaces datetime.utcnow(), which is deprecated and slated for removal.
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 MODELS_DIR      = Path(os.environ.get("FLOODWATCH_MODELS_DIR", "models"))
 DATA_DIR        = Path(os.environ.get("FLOODWATCH_DATA_DIR", "data"))
 STAGES_FILE     = DATA_DIR / "raw/flood_stages.csv"
@@ -374,6 +383,9 @@ class ForecastResponse(BaseModel):
                                 # WARNING/EMERGENCY is much more likely to be routine variation
                                 # than an "official" one — surfaced explicitly so this isn't
                                 # mistaken for an NWS-grade alert during an actual event.
+    data_quality:        Dict[str, Any]  # gauge freshness/outage — see assess_data_quality().
+                                          # status is NOT_ASSESSED for caller-supplied readings
+                                          # (POST /forecast), which are not required to be live.
     emergency_services_payload: Dict[str, Any]  # Dallas County EM compatible
 
 
@@ -429,7 +441,7 @@ def build_forecast_features(reading: GaugeReading) -> dict:
     h    = reading.current_height_ft
     lat  = reading.latitude  or 30.0
     lon  = reading.longitude or -97.0
-    ts   = datetime.utcnow()
+    ts   = _utcnow()
 
     if reading.timestamp:
         try:
@@ -619,9 +631,27 @@ def run_forecast(
     prebuilt_feats: Optional[dict] = None,
     model_choice: str = "xgboost",
     include_shap: bool = True,
+    data_quality: Optional[Dict[str, Any]] = None,
 ) -> ForecastResponse:
-    """Execute a 6-hour forecast for one gauge reading."""
-    now = datetime.utcnow()
+    """
+    Execute a 6-hour forecast for one gauge reading.
+
+    `data_quality` comes from assess_data_quality() and is passed only by the
+    endpoints that fetched the reading live themselves. When present and
+    degraded, it caps per-hour confidence — a forecast built on a stale or
+    dead gauge must not report the same confidence as one built on a gauge
+    reporting normally.
+    """
+    now = _utcnow()
+    if data_quality is None:
+        data_quality = {
+            "status": "NOT_ASSESSED",
+            "summary": "Reading was supplied by the caller, not fetched live; "
+                       "gauge freshness not evaluated.",
+            "gauge_dark_while_rising": False,
+            "confidence_ceiling_pct": None,
+        }
+    conf_ceiling = data_quality.get("confidence_ceiling_pct")
 
     # Stage thresholds for this station
     sid    = reading.station_id
@@ -719,6 +749,11 @@ def run_forecast(
             # Shrink confidence if CI is wide relative to current height
             ci_penalty = min(30.0, ci_width / max(0.1, reading.current_height_ft) * 30.0)
             conf = max(10.0, min(99.0, conf - ci_penalty))
+            # Stale/dead gauge ceiling, applied last so it can't be undone by
+            # anything above. The floor stays 10.0 rather than 0 — the forecast
+            # is still the best available estimate, it just isn't trustworthy.
+            if conf_ceiling is not None:
+                conf = max(10.0, min(conf, conf_ceiling))
 
             interpretation = _interpret(sev_name, pred_h, depth, action, minor, moderate, major, h)
 
@@ -769,7 +804,10 @@ def run_forecast(
                 predicted_height_ft=round(pred_h, 2),
                 depth_above_action_ft=round(depth, 2),
                 risk_pct=float(SEVERITY_RISK_PCT[sev_name]),
-                confidence_pct=40.0,   # Low confidence for heuristic
+                # Low confidence for heuristic, lowered further if the gauge
+                # feeding the extrapolation is itself stale or dead.
+                confidence_pct=(40.0 if conf_ceiling is None
+                                else max(10.0, min(40.0, conf_ceiling))),
                 confidence_interval_ft={
                     "low":  round(pred_h * 0.9, 2),
                     "high": round(pred_h * 1.1, 2),
@@ -794,7 +832,8 @@ def run_forecast(
     )
 
     # Dallas County EM compatible payload (NIEM-2.0 inspired)
-    em_payload = _build_em_payload(reading, hourly, peak_sev, peak_hour_val, now)
+    em_payload = _build_em_payload(reading, hourly, peak_sev, peak_hour_val, now,
+                                   data_quality)
 
     threshold_source = stages.get("source", "default")
     threshold_confidence = "official" if threshold_source in ("nws", "nws_spatial") else "estimated"
@@ -820,6 +859,7 @@ def run_forecast(
         shap_top_features=shap_features,
         threshold_source=threshold_source,
         threshold_confidence=threshold_confidence,
+        data_quality=data_quality,
         emergency_services_payload=em_payload,
     )
 
@@ -924,11 +964,18 @@ def _build_em_payload(
     peak_sev: str,
     peak_hour: int,
     issued_at: datetime,
+    data_quality: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Build Dallas County Emergency Management compatible payload.
     Structured for automated ingest into CAD/EOC systems.
+
+    data_quality rides along inside the payload rather than beside it, because
+    a consuming CAD/EOC system ingests this object and nothing else — a gauge
+    outage warning that lives outside it would never reach the dispatcher
+    actually looking at the alert.
     """
+    dq = data_quality or {"status": "NOT_ASSESSED"}
     return {
         "schema_version":   "TX-FloodForecast-1.0",
         "issued_utc":       issued_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -948,6 +995,16 @@ def _build_em_payload(
             "peak_severity": peak_sev,
             "peak_hour_ahead": peak_hour,
             "action_recommended": _action_recommendation(peak_sev),
+        },
+        "data_quality": {
+            "status":                  dq.get("status"),
+            "gauge_dark_while_rising": dq.get("gauge_dark_while_rising", False),
+            "reading_age_minutes":     dq.get("reading_age_minutes"),
+            "last_reading_utc":        dq.get("last_reading_utc"),
+            "summary":                 dq.get("summary"),
+            # Spelled out so an operator reading the raw payload during an
+            # event doesn't have to know what "STALE" implies.
+            "forecast_trustworthy":    dq.get("status") in ("OK", "NOT_ASSESSED"),
         },
         "forecast_summary": [
             {
@@ -975,7 +1032,170 @@ def _action_recommendation(sev: str) -> str:
     return recs.get(sev, "Monitor conditions.")
 
 
+# ─── Gauge Data Quality ───────────────────────────────────────────────────────
+#
+# Hurricane Harvey exposed the gap this section closes. The Buffalo Bayou gauge
+# stopped reporting for 13 hours immediately before the peak — a documented,
+# common failure mode for gauges during catastrophic flow — and nothing in this
+# API noticed. It would have gone on forecasting from the last pre-failure
+# reading, at full confidence, while the river climbed 40 feet.
+# See docs/historical_event_validation.md and docs/nws_baseline_comparison.md.
+#
+# A forecast is only as good as the sensor feeding it, so the API now says out
+# loud when that sensor has gone quiet instead of quietly implying everything
+# is fine.
+
+# USGS IV gauges typically transmit every 15 minutes and essentially all of them
+# at least hourly, so these are generous bounds on "normal reporting jitter."
+_FRESH_MAX_MIN    = 90
+_DEGRADED_MAX_MIN = 180
+_STALE_MAX_MIN    = 360   # past 6h the 48h feature window is largely fiction
+
+# Confidence ceilings by status. A model confidence of 85% derived from a
+# 13-hour-old reading is not 85% confident about anything that matters, and an
+# emergency manager cannot tell that from the number alone.
+_CONFIDENCE_CEILING = {
+    "OK":       None,
+    "DEGRADED": 75.0,
+    "STALE":    50.0,
+    "OUTAGE":   30.0,
+}
+
+# A gauge that goes quiet *while the water is rising* is the Harvey signature
+# and the most dangerous state this system can be in: the forecast freezes at
+# the last pre-failure reading while the river keeps climbing. "Rising" is
+# judged from the last known rate — the trend the gauge had when it went dark.
+_RISING_FT_PER_HR = 0.1
+
+
+def assess_data_quality(
+    timestamp: Optional[str],
+    rate_1h: Optional[float] = None,
+    largest_gap_minutes: Optional[float] = None,
+    history_hours: Optional[float] = None,
+    n_readings: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Judge whether a live gauge reading is actually current enough to forecast
+    from, and how much to trust the result if it isn't.
+
+    Only called for readings this API fetched itself from USGS. Readings
+    supplied by a caller to POST /forecast are deliberately NOT assessed —
+    that endpoint exists to forecast from an arbitrary supplied reading
+    (including historical ones), so penalising an old timestamp there would
+    be wrong.
+    """
+    now = now or _utcnow()
+    reasons: List[str] = []
+
+    reading_at = _parse_usgs_dt(timestamp) if timestamp else None
+    if reading_at is None:
+        return {
+            "status": "UNKNOWN",
+            "reading_age_minutes": None,
+            "last_reading_utc": None,
+            "largest_gap_minutes": largest_gap_minutes,
+            "history_hours": history_hours,
+            "n_readings": n_readings,
+            "gauge_dark_while_rising": False,
+            "confidence_ceiling_pct": None,
+            "reasons": ["no usable timestamp on the gauge reading"],
+            "summary": "Gauge reading age could not be determined.",
+        }
+
+    age_min = round((now - reading_at).total_seconds() / 60.0, 1)
+    # Clock skew / a gauge reporting slightly ahead is not a data problem.
+    age_min = max(0.0, age_min)
+
+    if age_min <= _FRESH_MAX_MIN:
+        status = "OK"
+    elif age_min <= _DEGRADED_MAX_MIN:
+        status = "DEGRADED"
+        reasons.append(f"last reading is {age_min:.0f} min old")
+    elif age_min <= _STALE_MAX_MIN:
+        status = "STALE"
+        reasons.append(f"last reading is {age_min / 60:.1f} h old")
+    else:
+        status = "OUTAGE"
+        reasons.append(
+            f"no reading for {age_min / 60:.1f} h — gauge appears to be offline")
+
+    # A large mid-window dropout degrades a gauge that is currently reporting
+    # again, because the 48h history the features are built from has a hole in
+    # it. Never upgrades a status, only downgrades.
+    if largest_gap_minutes and largest_gap_minutes > _DEGRADED_MAX_MIN:
+        reasons.append(
+            f"{largest_gap_minutes / 60:.1f} h gap in the last 48 h of readings")
+        if status == "OK":
+            status = "DEGRADED"
+
+    if history_hours is not None and history_hours < 24:
+        reasons.append(
+            f"only {history_hours:.1f} h of history available (48 h expected)")
+        if status == "OK":
+            status = "DEGRADED"
+
+    rising = (rate_1h or 0.0) >= _RISING_FT_PER_HR
+    dark_while_rising = rising and status in ("STALE", "OUTAGE")
+    if dark_while_rising:
+        reasons.append(
+            f"gauge went quiet while rising at {rate_1h:.2f} ft/hr — "
+            f"the forecast below is frozen at the last reading before it stopped")
+
+    if status == "OK":
+        summary = "Gauge reporting normally."
+    elif dark_while_rising:
+        summary = ("GAUGE OUTAGE DURING RISING WATER — treat this forecast as "
+                   "unreliable and seek independent confirmation.")
+    else:
+        summary = "Degraded gauge data — forecast confidence reduced. " + \
+                  "; ".join(reasons) + "."
+
+    return {
+        "status": status,
+        "reading_age_minutes": age_min,
+        "last_reading_utc": reading_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "largest_gap_minutes": largest_gap_minutes,
+        "history_hours": history_hours,
+        "n_readings": n_readings,
+        "gauge_dark_while_rising": dark_while_rising,
+        "confidence_ceiling_pct": _CONFIDENCE_CEILING.get(status),
+        "reasons": reasons,
+        "summary": summary,
+    }
+
+
+def assess_live_reading(live: dict) -> Dict[str, Any]:
+    """assess_data_quality() for a dict straight out of _parse_usgs_timeseries()."""
+    return assess_data_quality(
+        timestamp=live.get("timestamp"),
+        rate_1h=live.get("rate_1h"),
+        largest_gap_minutes=live.get("largest_gap_minutes"),
+        history_hours=live.get("history_hours"),
+        n_readings=live.get("n_readings"),
+    )
+
+
 # ─── USGS Live Data Fetch ─────────────────────────────────────────────────────
+
+def _parse_usgs_dt(s: Optional[str]) -> Optional[datetime]:
+    """
+    Parse a USGS NWIS dateTime ("2026-08-11T16:45:00.000-05:00") to naive UTC,
+    matching how script 10 stores training timestamps
+    (`pd.to_datetime(dt, utc=True).tz_localize(None)`) so live and historical
+    times are directly comparable.
+    """
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
 
 def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
     """Turn one USGS NWIS IV timeSeries entry into our internal reading dict."""
@@ -984,12 +1204,20 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
         if not readings:
             return None
 
+        # Timestamps are kept alongside heights, not discarded, so gauge
+        # staleness and mid-window dropouts can actually be measured — see
+        # assess_data_quality(). Harvey 2017 is the motivating case: the gauge
+        # stopped reporting for 13 hours right before the peak and this API
+        # would have kept forecasting off the last pre-failure reading as
+        # though it were current.
         heights_15min = []
+        times_15min = []
         for v in readings:
             try:
                 val = float(v["value"])
                 if val > -999:
                     heights_15min.append(val)
+                    times_15min.append(_parse_usgs_dt(v.get("dateTime")))
             except (ValueError, KeyError):
                 continue
         if not heights_15min:
@@ -1007,7 +1235,29 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
         geo = ts.get("sourceInfo", {}).get("geoLocation", {}).get("geogLocation", {})
         lat = float(geo.get("latitude",  30.0))
         lon = float(geo.get("longitude", -97.0))
-        ts_str = readings[-1].get("dateTime", "")
+
+        # Timestamp of the last VALID reading, not of readings[-1]. A failing
+        # sensor commonly emits -999 sentinels, which are filtered out above —
+        # taking the raw last element's time would report a dead gauge as
+        # freshly reporting, which is precisely backwards.
+        valid_times = [t for t in times_15min if t is not None]
+        last_valid  = valid_times[-1] if valid_times else None
+        ts_str = last_valid.strftime("%Y-%m-%dT%H:%M:%SZ") if last_valid else ""
+
+        # Largest gap between consecutive good readings inside the window —
+        # catches a sensor that dropped out mid-window and came back, which
+        # staleness alone (which only looks at the newest reading) misses.
+        largest_gap_min = None
+        if len(valid_times) >= 2:
+            largest_gap_min = round(max(
+                (valid_times[i + 1] - valid_times[i]).total_seconds() / 60.0
+                for i in range(len(valid_times) - 1)
+            ), 1)
+
+        history_hours = None
+        if len(valid_times) >= 2:
+            history_hours = round(
+                (valid_times[-1] - valid_times[0]).total_seconds() / 3600.0, 1)
 
         rate_1h  = (arr[-1] - arr[-5])  if n >= 5  else 0.0
         rate_6h  = (arr[-1] - arr[-25]) if n >= 25 else 0.0
@@ -1024,6 +1274,10 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
             "longitude":         lon,
             "timestamp":         ts_str,
             "heights_1h":        heights_1h,   # 48-point hourly series, newest last
+            # Data-quality inputs; consumed by assess_data_quality().
+            "n_readings":        len(heights_15min),
+            "largest_gap_minutes": largest_gap_min,
+            "history_hours":     history_hours,
         }
     except Exception:
         return None
@@ -1169,7 +1423,7 @@ def _fetch_live_precip_uncached(icao: str) -> Optional[list]:
     list (oldest first, zero-filled for any missing hour) or None on failure."""
     try:
         import requests
-        end = datetime.utcnow()
+        end = _utcnow()
         start = end - timedelta(hours=48)
         r = requests.get(
             "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py",
@@ -1401,7 +1655,7 @@ def build_features_from_live_series(
     try:
         ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00")).replace(tzinfo=None)
     except Exception:
-        ts = datetime.utcnow()
+        ts = _utcnow()
 
     doy   = ts.timetuple().tm_yday
     month = ts.month
@@ -1614,10 +1868,11 @@ def live_forecast(
     reading = GaugeReading(**reading_data)
 
     try:
-        fc = run_forecast(reading, prebuilt_feats=prebuilt_feats, model_choice=model)
+        fc = run_forecast(reading, prebuilt_feats=prebuilt_feats, model_choice=model,
+                          data_quality=assess_live_reading(live))
         return {
             "data_source": "USGS NWIS Live",
-            "fetched_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "fetched_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             **fc.dict(),
         }
     except Exception as e:
@@ -1648,10 +1903,17 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
         if live is None:
             continue
         stages = STAGES.get(sid, {})
+        dq = assess_live_reading(live)
         result[sid] = {
             "severity_code": height_to_severity_code(live["current_height_ft"], stages),
             "is_official": stages.get("source") in ("nws", "nws_spatial"),
             "current_height_ft": live["current_height_ft"],
+            # "Current" severity from a gauge that stopped reporting hours ago
+            # is not current at all. Cheap to carry, and the map needs it to
+            # avoid painting a dead station as calm.
+            "data_status": dq.get("status"),
+            "reading_age_minutes": dq.get("reading_age_minutes"),
+            "gauge_dark_while_rising": dq.get("gauge_dark_while_rising", False),
         }
     return result
 
@@ -1684,7 +1946,10 @@ def _run_forecast_for_stations(
                 latitude=live["latitude"], longitude=live["longitude"],
                 timestamp=live["timestamp"],
             )
-            forecasts.append(run_forecast(reading, prebuilt_feats=feats, model_choice=model_choice))
+            forecasts.append(run_forecast(
+                reading, prebuilt_feats=feats, model_choice=model_choice,
+                data_quality=assess_live_reading(live),
+            ))
         except Exception:
             continue
     return forecasts
@@ -1723,7 +1988,7 @@ def severity_current():
         }
 
     return {
-        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "station_count": len(station_ids),
         "reporting_count": sum(1 for v in stations_out.values() if v["reporting"]),
         "stations": stations_out,
@@ -1787,7 +2052,9 @@ def run_statewide_forecast_refresh() -> None:
                 latitude=live["latitude"], longitude=live["longitude"],
                 timestamp=live["timestamp"],
             )
-            fc = run_forecast(reading, prebuilt_feats=feats, include_shap=False)
+            dq = assess_live_reading(live)
+            fc = run_forecast(reading, prebuilt_feats=feats, include_shap=False,
+                              data_quality=dq)
             snapshot[sid] = {
                 "station_id": sid,
                 "latitude": fc.latitude,
@@ -1797,6 +2064,11 @@ def run_statewide_forecast_refresh() -> None:
                 "peak_severity": fc.peak_severity,
                 "peak_hour": fc.peak_hour,
                 "threshold_confidence": fc.threshold_confidence,
+                # Slim enough for an 800-station payload, but enough for the
+                # map to mark a station as reporting on a dead gauge rather
+                # than drawing it in confident green.
+                "data_status": dq.get("status"),
+                "gauge_dark_while_rising": dq.get("gauge_dark_while_rising", False),
                 "hourly": [
                     {
                         "h": hf.horizon_hours,
@@ -1812,7 +2084,7 @@ def run_statewide_forecast_refresh() -> None:
             continue
 
     result = {
-        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "station_count": len(station_ids),
         "forecast_count": len(snapshot),
         "stations": snapshot,
@@ -1863,7 +2135,7 @@ def forecast_statewide():
             detail="Statewide forecast cache not yet populated — first refresh cycle still running.",
         )
     generated = datetime.strptime(cache["generated_utc"], "%Y-%m-%dT%H:%M:%SZ")
-    age_s = (datetime.utcnow() - generated).total_seconds()
+    age_s = (_utcnow() - generated).total_seconds()
     return {
         **cache,
         "age_seconds": int(age_s),
@@ -1927,7 +2199,7 @@ def counties_geojson():
     return JSONResponse({
         "type": "FeatureCollection",
         "features": features,
-        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "total_counties": len(features),
     })
 
@@ -1956,7 +2228,7 @@ def county_forecast(
         "gauges_reporting": len(forecasts),
         "peak_severity": SEVERITY_NAMES[peak_sev_code],
         "alert_level": alert_level(SEVERITY_NAMES[peak_sev_code]),
-        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "stations": [fc.dict() for fc in forecasts],
     }
 
@@ -1995,7 +2267,7 @@ def dallas_alerts(
         "alert_count": len(alerts),
         "official_alert_count": len(official_alerts),
         "estimated_alert_count": len(estimated_alerts),
-        "generated_utc": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "official_alerts": [fc.dict() for fc in official_alerts],
         "estimated_alerts": [fc.dict() for fc in estimated_alerts],
     }

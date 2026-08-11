@@ -52,6 +52,11 @@ pip install -r requirements-dev.txt
 pytest tests/ -v
 ```
 
+Every live forecast also carries a `data_quality` block reporting whether the gauge
+feeding it is actually still reporting — stale and dead gauges cap forecast
+confidence and raise an explicit flag rather than being silently forecast from.
+This exists because of Hurricane Harvey; see the validation doc above.
+
 Runs against small synthetic fixtures (`tests/fixtures/`), not the real trained
 model or external drive — this suite needs neither and runs in CI on every push
 (see `.github/workflows/tests.yml`). Regenerate fixtures with

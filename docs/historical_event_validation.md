@@ -62,6 +62,17 @@ This is the one that needs honest framing in any pitch, not a footnote.
   has no fallback when that gauge goes dark at the worst possible moment.**
   Upstream-gauge signals (already a model feature) partially mitigate this in
   principle, but did not fully compensate here.
+- **Partially addressed 2026-08-11.** The API can't invent data a dead gauge
+  never sent, but it no longer pretends the data is fine. Every live forecast
+  now carries a `data_quality` block (`OK` / `DEGRADED` / `STALE` / `OUTAGE`)
+  based on the age of the last valid reading and any gaps in the 48h window,
+  caps forecast confidence when the gauge is stale, and raises an explicit
+  `gauge_dark_while_rising` flag for the exact Harvey signature — a gauge
+  that stops reporting while the water is rising. That flag rides inside the
+  emergency-services payload, so it reaches a CAD/EOC consumer rather than
+  sitting in a field nobody ingests. Detection, not mitigation: the forecast
+  is still blind, but an operator is now told so instead of being shown a
+  confident number computed from a 13-hour-old reading.
 - Height MAE elsewhere in the event window is otherwise strong: 0.50ft (T+1h)
   to 1.68ft (T+6h) against a 41.9ft peak.
 
