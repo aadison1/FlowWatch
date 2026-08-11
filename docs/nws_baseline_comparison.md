@@ -150,11 +150,11 @@ Read this section before using any number above in a pitch.
    FF.W more significant, not less.
 2. **n = 3.** Three events is an anecdote, not an evaluation. Nothing here is
    statistically meaningful.
-3. **False alarm rates are not compared at all.** This is the biggest gap. A
-   model that predicted CRITICAL constantly would post infinite lead time and
-   be worthless. NWS pays a real, measured cost for over-warning. Until this
-   system's false-alarm rate is measured against NWS's on the same
-   region-years, *no* claim about being "earlier" or "better" is supportable.
+3. **False alarm rates are not *compared*.** A model that predicted CRITICAL
+   constantly would post infinite lead time and be worthless, so lead time
+   alone proves nothing. This model's own false alarm rate is known and is
+   good (§5a) — what does not exist is NWS's, measured on the same basis, so
+   no *comparative* claim about over-warning is supportable yet.
 4. **The products differ in kind.** FF.W means "flash flooding is imminent
    somewhere in this polygon." This model outputs a specific gauge's predicted
    height, severity class, and confidence interval. Neither is a superset of
@@ -163,6 +163,46 @@ Read this section before using any number above in a pitch.
 5. **NWS was operating live; this is retrospective.** Forecasters were making
    calls under uncertainty with lives at stake. This model was run afterward
    against a known outcome.
+
+---
+
+## 5a. The model's own false alarm rate
+
+"How often will this thing cry wolf?" is the first question any emergency
+manager asks, and the answer was already in the comprehensive backtest — just
+never stated in the language they use. False alarm rate is `1 − precision`:
+of all the times the model said HIGH (or CRITICAL), how often was it wrong.
+
+From `scripts/20`'s v4 run — 31.0M rows across 736 stations, on rows excluded
+from training, so these are genuinely unseen (`logs/20_backtest_v4.log`):
+
+| Horizon | HIGH false alarm rate | CRITICAL false alarm rate |
+|---|---|---|
+| T+1h | 7.9% | 5.2% |
+| T+2h | 10.0% | 6.4% |
+| T+3h | 12.1% | 7.7% |
+| T+4h | 13.9% | 8.6% |
+| T+5h | 15.3% | 9.4% |
+| T+6h | 16.7% | 10.4% |
+
+Roughly: about 1 in 12 HIGH calls at one hour out is a false alarm, rising to
+about 1 in 6 at six hours out. CRITICAL is tighter throughout. That is a
+usable operational number and it is defensible — unlike the lead times in §1,
+it comes from data the model never trained on.
+
+**Two honest qualifications:**
+
+- **This is row-level, not episode-level.** Precision here is per
+  station-hour. An operator experiences *alert episodes*, not rows, and a
+  model that flickers HIGH→NONE→HIGH generates one messy episode out of many
+  rows. Episode-level false alarm rate — the one that actually predicts alert
+  fatigue — has not been measured and would likely differ.
+- **Ground truth is the gauge's own threshold exceedance**, so this measures
+  "did the river do what we said," not "was an alert operationally
+  warranted." For the 412 quantile-threshold stations, those thresholds are
+  calibrated to roughly 5% historical exceedance by construction, which makes
+  their alerts inherently more frequent than an NWS-designated stage would
+  produce. The `is_official` flag exists for exactly this reason.
 
 ---
 
@@ -192,20 +232,29 @@ time claim that collapses under one question.
 
 ## 7. Next steps this opens up
 
-1. **Measure false alarm rate against NWS.** The single most valuable missing
-   number, and now clearly the blocker for any comparative claim. IEM has the
-   full warning archive; the model has full history — a region-year FAR
-   comparison is tractable with what's already downloaded.
-2. **Re-run these three events against a model that never saw them.** Train a
+1. **Measure NWS's false alarm rate on the same basis** (§5a covers the
+   model's own). This is the blocker for any comparative over-warning claim.
+   IEM has the full warning archive and the model has full history, so a
+   region-year comparison is tractable with what's already downloaded — the
+   hard part is defining a ground truth that doesn't unfairly penalise FF.W
+   for warning about road and creek flooding that no river gauge records.
+2. **Measure episode-level false alarm rate.** §5a is per station-hour;
+   alert fatigue is driven by episodes. Collapsing consecutive HIGH rows into
+   episodes and re-measuring is cheap and gives a number that better predicts
+   how the system actually feels to operate.
+3. **Re-run these three events against a model that never saw them.** Train a
    variant with a cutoff before 2013 and re-measure, to get out-of-sample lead
    times. Expensive but it removes caveat §5.1 entirely.
-3. **Expand beyond n=3.** Any gauge-year with an NWS FL.W and a real crest is
+4. **Expand beyond n=3.** Any gauge-year with an NWS FL.W and a real crest is
    a candidate event; this could be automated into dozens or hundreds of
    comparisons instead of three.
-4. **Treat gauge outage as a first-class failure mode.** Harvey shows the
-   architecture has no fallback when a sensor dies. Upstream-gauge features
-   exist but did not compensate. Detecting and flagging "this station has gone
-   dark during rising conditions" is a concrete, buildable mitigation.
+5. ~~**Treat gauge outage as a first-class failure mode.**~~ **Detection done
+   2026-08-11.** Live forecasts now carry a `data_quality` status, cap
+   confidence on stale gauges, and raise `gauge_dark_while_rising` for the
+   Harvey signature — surfaced inside the emergency-services payload. Still
+   *detection, not mitigation*: the forecast remains blind when the sensor
+   dies, it just says so now. Actually filling the gap (leaning harder on
+   upstream gauges when a station goes dark) remains open.
 
 ---
 
