@@ -16,11 +16,15 @@ export const SEVERITY_ORDER = ['NONE', 'LOW', 'MODERATE', 'HIGH', 'CRITICAL'];
 // (especially never NONE's green, which would read as "confirmed safe").
 export const NO_DATA_COLOR = '#3a3f4a';
 
+// Alert-level chrome. UI-only — unlike SEVERITY_COLORS above, nothing in the
+// API or interpolateSeverity.js depends on these, so they're free to follow
+// the app's palette. Kept as low-saturation washes over the marine ground so
+// the severity dots stay the most saturated thing on screen.
 export const ALERT_STYLES = {
-  NORMAL:    { bg: '#0d3320', border: '#166534', text: '#4ade80', icon: '✓' },
-  WATCH:     { bg: '#312107', border: '#854d0e', text: '#facc15', icon: '⚠' },
-  WARNING:   { bg: '#3b0d0d', border: '#991b1b', text: '#f87171', icon: '⚠' },
-  EMERGENCY: { bg: '#2d0a3f', border: '#7c3aed', text: '#c084fc', icon: '🚨' },
+  NORMAL:    { bg: 'rgba(34,197,94,0.09)',  border: '#1B5E32', text: '#4ADE80', icon: '✓' },
+  WATCH:     { bg: 'rgba(245,158,11,0.10)', border: '#7A4E0B', text: '#FBBF24', icon: '⚠' },
+  WARNING:   { bg: 'rgba(239,68,68,0.11)',  border: '#8C2020', text: '#F87171', icon: '⚠' },
+  EMERGENCY: { bg: 'rgba(124,58,237,0.14)', border: '#6D28D9', text: '#C4A6FF', icon: '⬤' },
 };
 
 export function severityColor(severity) {

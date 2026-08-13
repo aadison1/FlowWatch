@@ -3,11 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0a0e1a" />
-    <title>Texas Flood Forecast</title>
+    <meta name="theme-color" content="#070D14" />
+    <title>FlowWatch — Texas Flood Forecast</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!--
+      IBM Plex, used across three roles: Sans for UI, Mono for every number
+      (tabular figures matter when gage heights stack in a column), and Sans
+      Condensed for the small uppercase labels. Plex was drawn for technical
+      and engineering contexts, which is what this is — a gauge console, not
+      a weather site.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <style>
-      body { margin: 0; background: #0a0e1a; }
+      body { margin: 0; background: #070D14; }
     </style>
   </head>
   <body>

@@ -51,7 +51,17 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
     ? 'Live reading'
     : onRealHour ? 'Model forecast' : 'Interpolated between real hourly forecasts';
 
+  // The statewide snapshot is cached to disk, so on a cold start the API can
+  // serve one that's days old until the first background sweep finishes.
+  // "20195m ago" is technically true and completely unreadable; step the
+  // units so the staleness is legible at a glance.
   const ageMin = ageSeconds != null ? Math.max(0, Math.round(ageSeconds / 60)) : null;
+  const ageText =
+    ageMin == null ? '' :
+    ageMin < 1    ? 'just now' :
+    ageMin < 60   ? `${ageMin}m ago` :
+    ageMin < 1440 ? `${(ageMin / 60).toFixed(ageMin < 600 ? 1 : 0)}h ago` :
+                    `${Math.round(ageMin / 1440)}d ago`;
 
   const sliderRow = (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
@@ -65,11 +75,11 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
           if (playing) onPlayToggle();
           onHourChange(Number(e.target.value));
         }}
-        style={{ width: '100%', accentColor: '#1565C0', cursor: 'pointer' }}
+        style={{ width: '100%', accentColor: 'var(--signal)', cursor: 'pointer' }}
       />
       <div style={{
         display: 'flex', justifyContent: 'space-between',
-        fontSize: 10, color: '#6b7280', fontFamily: 'monospace',
+        fontSize: 10, color: 'var(--silt-dim)', fontFamily: 'monospace',
       }}>
         {['Now', 'T+1h', 'T+2h', 'T+3h', 'T+4h', 'T+5h', 'T+6h'].map((t) => (
           <span key={t}>{t}</span>
@@ -83,12 +93,12 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
       onClick={onPlayToggle}
       aria-label={playing ? 'Pause' : 'Play'}
       style={{
-        background: '#1565C0',
+        background: 'var(--signal)',
         border: 'none',
         borderRadius: '50%',
         width: 34,
         height: 34,
-        color: '#fff',
+        color: '#04121C',
         fontSize: 14,
         cursor: 'pointer',
         display: 'flex',
@@ -103,14 +113,14 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
 
   const infoBlock = (
     <div style={{ textAlign: isMobile ? 'left' : 'right', flexShrink: 0, minWidth: isMobile ? 0 : 130 }}>
-      <div style={{ fontSize: 15, fontWeight: 700, color: '#e0e6f0' }}>{label}</div>
-      <div style={{ fontSize: 10, color: '#6b7280' }}>{caption}</div>
+      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--datum)' }}>{label}</div>
+      <div style={{ fontSize: 10, color: 'var(--silt-dim)' }}>{caption}</div>
       {ageMin != null && (
         <div
-          style={{ fontSize: 10, color: stale ? '#f59e0b' : '#6b7280' }}
+          style={{ fontSize: 10, color: stale ? 'var(--warn)' : 'var(--silt-dim)' }}
           title={stale ? 'Forecast refresh is running behind — showing the last good snapshot' : undefined}
         >
-          {stale && '⚠ '}{ageMin < 1 ? 'just now' : `${ageMin}m ago`}
+          {stale && '⚠ '}{ageText}
         </div>
       )}
     </div>
@@ -127,8 +137,8 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
         bottom: 16,
         left: 12,
         right: 12,
-        background: 'rgba(13, 17, 23, 0.92)',
-        border: '1px solid #1f2937',
+        background: 'rgba(15, 25, 38, 0.94)',
+        border: '1px solid var(--rule)',
         borderRadius: 12,
         padding: '10px 14px',
         backdropFilter: 'blur(8px)',
@@ -136,7 +146,7 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+        boxShadow: 'var(--shadow-panel)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {playButton}
@@ -153,8 +163,8 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
       bottom: 24,
       left: '50%',
       transform: 'translateX(-50%)',
-      background: 'rgba(13, 17, 23, 0.92)',
-      border: '1px solid #1f2937',
+      background: 'rgba(15, 25, 38, 0.94)',
+      border: '1px solid var(--rule)',
       borderRadius: 12,
       padding: '12px 20px',
       backdropFilter: 'blur(8px)',
@@ -163,7 +173,7 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
       alignItems: 'center',
       gap: 14,
       minWidth: 420,
-      boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+      boxShadow: 'var(--shadow-panel)',
     }}>
       {playButton}
       {sliderRow}

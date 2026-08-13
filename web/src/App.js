@@ -9,6 +9,7 @@ import { useStations } from './hooks/useStations';
 import { useSeverityCurrent } from './hooks/useSeverityCurrent';
 import { useStatewideForecast } from './hooks/useStatewideForecast';
 import { useIsMobile } from './hooks/useIsMobile';
+import { useHealth } from './hooks/useHealth';
 import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR } from './constants/severity';
 
 const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:8001';
@@ -23,6 +24,7 @@ export default function App() {
   const { stations, loading: stationsLoading } = useStations(API_BASE);
   const { severityData } = useSeverityCurrent(API_BASE);
   const { statewideData } = useStatewideForecast(API_BASE);
+  const { health, connected } = useHealth(API_BASE);
   const { forecast, loading: forecastLoading, error: forecastError } =
     useForecast(API_BASE, selectedStation);
 
@@ -52,7 +54,12 @@ export default function App() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
-      <Header severityData={severityData} isMobile={isMobile} />
+      <Header
+        severityData={severityData}
+        isMobile={isMobile}
+        health={health}
+        connected={connected}
+      />
 
       {alertBanner && (
         <AlertBanner
@@ -106,6 +113,7 @@ export default function App() {
             loading={forecastLoading}
             error={forecastError}
             selected={selectedStation}
+            hour={Math.round(activeHour)}
           />
         </ForecastDrawer>
       </div>
@@ -119,11 +127,11 @@ function SearchToggle({ open, onToggle, stationsLoading, children }) {
       <button
         onClick={onToggle}
         style={{
-          background: 'rgba(13, 17, 23, 0.92)',
-          border: '1px solid #1f2937',
+          background: 'rgba(15, 25, 38, 0.92)',
+          border: '1px solid var(--rule)',
           borderRadius: 10,
           padding: '10px 14px',
-          color: '#e0e6f0',
+          color: 'var(--datum)',
           fontSize: 13,
           cursor: 'pointer',
           backdropFilter: 'blur(8px)',
@@ -140,14 +148,14 @@ function SearchToggle({ open, onToggle, stationsLoading, children }) {
           width: 340,
           maxHeight: 'calc(100vh - 160px)',
           overflowY: 'auto',
-          background: 'rgba(13, 17, 23, 0.97)',
-          border: '1px solid #1f2937',
+          background: 'rgba(15, 25, 38, 0.97)',
+          border: '1px solid var(--rule)',
           borderRadius: 10,
           backdropFilter: 'blur(8px)',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.6)',
+          boxShadow: 'var(--shadow-panel)',
         }}>
           {stationsLoading ? (
-            <div style={{ padding: 16, fontSize: 12, color: '#6b7280' }}>Loading stations…</div>
+            <div style={{ padding: 16, fontSize: 12, color: 'var(--silt-dim)' }}>Loading stations…</div>
           ) : children}
         </div>
       )}
@@ -164,9 +172,9 @@ function ForecastDrawer({ open, onClose, children }) {
       bottom: 0,
       width: 380,
       maxWidth: '90vw',
-      background: '#111827',
-      borderLeft: '1px solid #1f2937',
-      boxShadow: open ? '-8px 0 24px rgba(0,0,0,0.5)' : 'none',
+      background: 'var(--hull)',
+      borderLeft: '1px solid var(--rule)',
+      boxShadow: open ? 'var(--shadow-panel)' : 'none',
       transform: open ? 'translateX(0)' : 'translateX(100%)',
       transition: 'transform 0.25s ease',
       display: 'flex',
@@ -176,13 +184,13 @@ function ForecastDrawer({ open, onClose, children }) {
     }}>
       <div style={{
         display: 'flex', justifyContent: 'flex-end', padding: '8px 10px',
-        borderBottom: '1px solid #1f2937', flexShrink: 0,
+        borderBottom: '1px solid var(--rule)', flexShrink: 0,
       }}>
         <button
           onClick={onClose}
           aria-label="Close forecast panel"
           style={{
-            background: 'none', border: 'none', color: '#9ca3af',
+            background: 'none', border: 'none', color: 'var(--silt)',
             fontSize: 18, cursor: 'pointer', padding: '2px 8px',
           }}
         >
@@ -196,7 +204,7 @@ function ForecastDrawer({ open, onClose, children }) {
   );
 }
 
-function Header({ severityData, isMobile }) {
+function Header({ severityData, isMobile, health, connected }) {
   const [time, setTime] = useState(new Date());
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
@@ -205,75 +213,82 @@ function Header({ severityData, isMobile }) {
 
   // Mobile: a single compact row. The full title/subtitle/badge/date/
   // freshness combo was built for desktop width and just wraps into an
-  // ugly 4-line stack on a phone — cut to logo + name + status dot, the
-  // minimum a user needs to confirm "this is FlowWatch and it's live."
+  // ugly 4-line stack on a phone — cut to mark + name + status, the
+  // minimum needed to confirm "this is FlowWatch and it's live."
   if (isMobile) {
     return (
-      <div style={{
-        background: '#0d1117',
-        borderBottom: '1px solid #1f2937',
-        padding: '10px 14px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexShrink: 0,
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{
-            width: 26, height: 26,
-            background: 'linear-gradient(135deg, #1565C0, #0288D1)',
-            borderRadius: 7,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 14, flexShrink: 0,
-          }}>🌊</div>
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#e0e6f0', letterSpacing: '-0.3px' }}>
-            FlowWatch
-          </div>
+      <header style={headerShell}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s2)' }}>
+          <Mark size={24} />
+          <span style={wordmark}>FlowWatch</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s3)' }}>
           <MapFreshness severityData={severityData} compact />
-          <StatusDot compact />
+          <StatusDot connected={connected} compact />
         </div>
-      </div>
+      </header>
     );
   }
 
   return (
-    <div style={{
-      background: '#0d1117',
-      borderBottom: '1px solid #1f2937',
-      padding: '12px 20px',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      flexShrink: 0,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <div style={{
-          width: 32, height: 32,
-          background: 'linear-gradient(135deg, #1565C0, #0288D1)',
-          borderRadius: 8,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 18,
-        }}>🌊</div>
+    <header style={headerShell}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s3)' }}>
+        <Mark size={28} />
         <div>
-          <div style={{ fontSize: 16, fontWeight: 700, color: '#e0e6f0', letterSpacing: '-0.3px' }}>
-            FlowWatch
-          </div>
-          <div style={{ fontSize: 11, color: '#6b7280', marginTop: 1 }}>
-            Real-time · USGS Gauge Data · 6-Hour Forecast
+          <div style={wordmark}>FlowWatch</div>
+          <div style={{ fontSize: 11, color: 'var(--silt-dim)', marginTop: 1 }}>
+            Texas flash flood forecast · 6 hours ahead, per gauge
           </div>
         </div>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-        <ModelBadge />
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s5)' }}>
+        <ModelBadge health={health} />
         <MapFreshness severityData={severityData} />
-        <div style={{ fontSize: 12, color: '#6b7280', fontFamily: 'monospace' }}>
-          {time.toUTCString().slice(0, -4)} UTC
-        </div>
-        <StatusDot />
+        <span className="num" style={{ fontSize: 12, color: 'var(--silt-dim)' }}>
+          {time.toISOString().slice(11, 19)} UTC
+        </span>
+        <StatusDot connected={connected} />
       </div>
-    </div>
+    </header>
+  );
+}
+
+const headerShell = {
+  background: 'var(--hull)',
+  borderBottom: '1px solid var(--rule)',
+  padding: 'var(--s3) var(--s4)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  flexShrink: 0,
+};
+
+const wordmark = {
+  fontFamily: 'var(--font-label)',
+  fontSize: 16,
+  fontWeight: 700,
+  letterSpacing: '0.06em',
+  textTransform: 'uppercase',
+  color: 'var(--datum)',
+};
+
+/**
+ * The mark is a miniature staff plate — the same instrument the forecast
+ * panel draws at full size. A generic wave emoji said "weather app"; this
+ * says "gauge reading," which is what the product actually is.
+ */
+function Mark({ size }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="7" y="2" width="10" height="20" rx="2"
+            fill="#0B1520" stroke="var(--rule)" />
+      <rect x="7" y="13" width="10" height="9" rx="2" fill="var(--signal)" opacity="0.35" />
+      <line x1="7" y1="13" x2="17" y2="13" stroke="var(--signal)" strokeWidth="1.6" />
+      {[5, 8, 17, 20].map((y) => (
+        <line key={y} x1="7" y1={y} x2="11" y2={y} stroke="var(--silt-dim)" strokeWidth="1" />
+      ))}
+    </svg>
   );
 }
 
@@ -290,57 +305,64 @@ function MapFreshness({ severityData, compact }) {
   const ageText = ageMin < 1 ? 'just now' : `${ageMin}m ago`;
 
   return (
-    <div style={{ fontSize: 11, color: '#6b7280' }} title="Map coloring reflects a periodic statewide snapshot — clicking a gauge always fetches its live, current-moment forecast.">
+    <div style={{ fontSize: 11, color: 'var(--silt-dim)' }} title="Map coloring reflects a periodic statewide snapshot — clicking a gauge always fetches its live, current-moment forecast.">
       {compact ? ageText : `Map updated ${ageText}`}
     </div>
   );
 }
 
-function ModelBadge() {
+/**
+ * States what model is actually loaded, from /health.
+ *
+ * This used to read "XGBoost + LSTM · F1 0.87" as a hardcoded string. The
+ * v4 bundle has lstm_trained: false — there is no LSTM in it — so the app
+ * was claiming an ensemble it doesn't have, in the one place a technical
+ * reader would look first. It now reports what the server says, and renders
+ * nothing at all when it can't confirm.
+ */
+function ModelBadge({ health }) {
+  if (!health?.model_loaded) return null;
+
+  const family = String(health.model_type || '').split('_')[0] || 'Model';
+  const f1 = typeof health.mean_severity_f1 === 'number'
+    ? health.mean_severity_f1.toFixed(3) : null;
+
   return (
-    <div style={{
-      background: '#1e3a5f',
-      border: '1px solid #1565C0',
-      borderRadius: 6,
-      padding: '3px 10px',
-      fontSize: 11,
-      color: '#90CAF9',
-      fontWeight: 500,
-    }}>
-      XGBoost + LSTM · F1 0.87
-    </div>
+    <span
+      title={
+        `${health.model_type} · ${health.stations_with_stages} stations` +
+        (health.mean_height_mae_ft ? ` · height MAE ${health.mean_height_mae_ft} ft` : '')
+      }
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 'var(--s2)',
+        border: '1px solid var(--rule)', borderRadius: 'var(--r1)',
+        padding: '3px 10px', fontSize: 11, color: 'var(--silt)',
+        background: 'var(--hull-hi)',
+      }}
+    >
+      <span style={{ fontFamily: 'var(--font-label)', letterSpacing: '0.08em' }}>
+        {family.toUpperCase()}
+      </span>
+      {f1 && <span className="num" style={{ color: 'var(--silt-dim)' }}>F1 {f1}</span>}
+    </span>
   );
 }
 
-function StatusDot({ compact }) {
-  const [connected, setConnected] = useState(false);
-  useEffect(() => {
-    fetch('/health')
-      .then(r => r.ok && setConnected(true))
-      .catch(() => setConnected(false));
-    const t = setInterval(() => {
-      fetch('/health')
-        .then(r => r.ok && setConnected(true))
-        .catch(() => setConnected(false));
-    }, 30000);
-    return () => clearInterval(t);
-  }, []);
-
+function StatusDot({ connected, compact }) {
+  const label = connected ? 'Live' : 'Service offline';
   return (
     <div
-      style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-      title={compact ? (connected ? 'API Connected' : 'API Offline') : undefined}
+      style={{ display: 'flex', alignItems: 'center', gap: 'var(--s2)' }}
+      title={compact ? label : undefined}
     >
-      <div style={{
-        width: 8, height: 8, borderRadius: '50%',
-        background: connected ? '#22c55e' : '#ef4444',
-        boxShadow: connected ? '0 0 6px #22c55e' : 'none',
+      <span style={{
+        width: 7, height: 7, borderRadius: '50%',
+        background: connected ? 'var(--good)' : 'var(--bad)',
+        boxShadow: connected ? '0 0 7px var(--good)' : 'none',
         flexShrink: 0,
       }} />
       {!compact && (
-        <span style={{ fontSize: 11, color: '#6b7280' }}>
-          {connected ? 'API Connected' : 'API Offline'}
-        </span>
+        <span style={{ fontSize: 11, color: 'var(--silt-dim)' }}>{label}</span>
       )}
     </div>
   );
@@ -352,7 +374,7 @@ function MapLegend({ isMobile }) {
     label: key.charAt(0) + key.slice(1).toLowerCase(),
     color: SEVERITY_COLORS[key],
   }));
-  items.push({ label: 'No nearby gauge', color: NO_DATA_COLOR });
+  items.push({ label: 'No gauge nearby', color: NO_DATA_COLOR });
 
   // Desktop has vertical room for the full legend sitting above the time
   // slider. On mobile the slider already claims the bottom strip, so the
@@ -367,8 +389,8 @@ function MapLegend({ isMobile }) {
           position: 'absolute',
           top: 12,
           right: 12,
-          background: 'rgba(13, 17, 23, 0.92)',
-          border: '1px solid #1f2937',
+          background: 'rgba(15, 25, 38, 0.92)',
+          border: '1px solid var(--rule)',
           borderRadius: 10,
           padding: '8px 10px',
           backdropFilter: 'blur(8px)',
@@ -389,10 +411,10 @@ function MapLegend({ isMobile }) {
     <div style={{
       position: 'absolute',
       top: isMobile ? 12 : undefined,
-      bottom: isMobile ? undefined : 24,
+      bottom: isMobile ? undefined : 92,
       right: isMobile ? 12 : 16,
-      background: 'rgba(13, 17, 23, 0.92)',
-      border: '1px solid #1f2937',
+      background: 'rgba(15, 25, 38, 0.92)',
+      border: '1px solid var(--rule)',
       borderRadius: 10,
       padding: '12px 16px',
       backdropFilter: 'blur(8px)',
@@ -402,14 +424,14 @@ function MapLegend({ isMobile }) {
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         marginBottom: 8, gap: 16,
       }}>
-        <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, letterSpacing: '0.5px' }}>
+        <div style={{ fontSize: 11, color: 'var(--silt)', fontWeight: 600, letterSpacing: '0.5px' }}>
           FLOOD SEVERITY
         </div>
         {isMobile && (
           <button
             onClick={() => setOpen(false)}
             aria-label="Hide legend"
-            style={{ background: 'none', border: 'none', color: '#6b7280', fontSize: 13, cursor: 'pointer', padding: 0 }}
+            style={{ background: 'none', border: 'none', color: 'var(--silt-dim)', fontSize: 13, cursor: 'pointer', padding: 0 }}
           >
             ✕
           </button>
@@ -418,7 +440,7 @@ function MapLegend({ isMobile }) {
       {items.map(({ label, color }) => (
         <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 5 }}>
           <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
-          <span style={{ fontSize: 12, color: '#d1d5db' }}>{label}</span>
+          <span style={{ fontSize: 12, color: 'var(--silt)' }}>{label}</span>
         </div>
       ))}
     </div>

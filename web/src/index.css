@@ -1,15 +1,113 @@
+/*
+ * FlowWatch design tokens.
+ *
+ * This file exists because every color, size and radius in this app used to
+ * be an inline literal repeated across App.js, TexasMap.js and
+ * ForecastPanel.js — the same #0d1117 written a dozen times, drifting.
+ * Components reference tokens now; nothing hardcodes chrome color.
+ *
+ * The palette is cold and marine on purpose. This is an operations console
+ * read in a dim emergency operations center, often at night, so it is dark
+ * by function rather than by fashion: deep blue-black grounds, one cyan
+ * signal color for live/interactive elements, and everything else kept
+ * quiet so the severity colors are the only saturated thing on screen.
+ *
+ * Severity colors are NOT tokens and must not be themed — they are a
+ * contract with the backend (scripts/14_forecast_api.py's SEVERITY_COLORS)
+ * and with web/src/utils/interpolateSeverity.js. They live in
+ * src/constants/severity.js. Changing them there means changing them in the
+ * API too.
+ */
+
+:root {
+  /* Ground → surface, deepest first */
+  --abyss:   #070D14;   /* page ground */
+  --hull:    #0F1926;   /* panel surface */
+  --hull-hi: #16222F;   /* raised surface, hover */
+  --rule:    #1E2D3D;   /* hairlines, borders */
+
+  /* Text */
+  --datum:   #E6EDF5;   /* primary */
+  --silt:    #8C9BB0;   /* secondary */
+  --silt-dim:#5D6B7E;   /* tertiary, captions */
+
+  /* The single accent: water, live data, interactive affordance */
+  --signal:     #38BDF8;
+  --signal-dim: #0E7490;
+
+  /* Feedback */
+  --warn: #F59E0B;
+  --bad:  #EF4444;
+  --good: #22C55E;
+
+  /* Type */
+  --font-ui:   'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-data: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-label:'IBM Plex Sans Condensed', 'IBM Plex Sans', sans-serif;
+
+  /* Space + shape */
+  --s1: 4px;  --s2: 8px;  --s3: 12px; --s4: 16px;
+  --s5: 24px; --s6: 32px; --s7: 48px;
+  --r1: 6px;  --r2: 10px; --r3: 14px;
+
+  --shadow-panel: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background: #0a0e1a;
-  color: #e0e6f0;
+  font-family: var(--font-ui);
+  background: var(--abyss);
+  color: var(--datum);
   overflow: hidden;
   height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
 #root { height: 100vh; display: flex; flex-direction: column; }
 
-/* Leaflet override — dark map tiles */
-.leaflet-container { background: #1a1f2e; }
+/* Every number in this app is tabular so digits don't jitter as values
+   update and so stacked heights align on the decimal. */
+.num {
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* Small uppercase section labels — the silkscreen lettering on an
+   instrument panel. Condensed so they stay legible while narrow. */
+.eyebrow {
+  font-family: var(--font-label);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--silt-dim);
+}
+
+/* Quality floor: keyboard focus must always be visible. */
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: var(--r1);
+}
+
+button { font-family: inherit; color: inherit; }
+
+/* Scrollbars, so panels don't get a bright OS-default bar on dark ground */
+* { scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 4px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* Leaflet overrides — dark tiles, no attribution bar competing with UI */
+.leaflet-container { background: #0B1520; font-family: var(--font-ui); }
 .leaflet-control-attribution { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
