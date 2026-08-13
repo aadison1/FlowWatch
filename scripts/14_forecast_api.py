@@ -699,7 +699,8 @@ def run_forecast(
             reg_model = BUNDLE["horizon_models_reg"].get(h)
             pred_h    = float(reg_model.predict(X_sc)[0]) if reg_model else reading.current_height_ft
 
-            # Quantile: confidence interval
+            # Quantile: confidence interval. Ordering/containment is enforced
+            # below, once pred_h is final (the LSTM blend can still change it).
             q10_model = BUNDLE["horizon_models_q10"].get(h)
             q90_model = BUNDLE["horizon_models_q90"].get(h)
             ci_low    = float(q10_model.predict(X_sc)[0]) if q10_model else pred_h * 0.9
@@ -745,7 +746,33 @@ def run_forecast(
                 t1_sev_name = sev_name
             depth     = pred_h - (action or 0.0)
             risk      = float(SEVERITY_RISK_PCT[sev_name])
-            ci_width  = abs(ci_high - ci_low)
+
+            # ── Repair the confidence interval ───────────────────────────
+            # q10 and q90 are trained as independent models with nothing
+            # tying them together, so nothing forces q10 <= q90. That's
+            # "quantile crossing", a known property of separately-fit
+            # quantile regressors, and it happens on roughly 1% of
+            # predictions here (measured across 236k rows / 40 stations).
+            # It is not rare enough to ignore: it hit Trinity Rv at Dallas
+            # — the single most important gauge for this project's actual
+            # pitch — on the first live request anyone looked at, emitting
+            # {"low": 32.27, "high": 15.55} for a predicted 11.58 ft.
+            #
+            # Two separate defects to repair, both purely at inference:
+            #   1. Crossed bounds. Sorting is the standard remedy.
+            #   2. An interval that doesn't contain the height shown next
+            #      to it. A crossed pair is usually also a badly wrong
+            #      pair, and "11.6 ft (range 15.6-32.3 ft)" is nonsense to
+            #      an emergency manager regardless of which bound is which.
+            # Widening rather than narrowing keeps this fail-safe: a broken
+            # quantile pair yields a wide interval, and the ci_penalty just
+            # below then correctly collapses the confidence score.
+            ci_crossed  = ci_low > ci_high
+            ci_low, ci_high = min(ci_low, ci_high), max(ci_low, ci_high)
+            ci_excluded = not (ci_low <= pred_h <= ci_high)
+            ci_low, ci_high = min(ci_low, pred_h), max(ci_high, pred_h)
+
+            ci_width  = ci_high - ci_low
             # Shrink confidence if CI is wide relative to current height
             ci_penalty = min(30.0, ci_width / max(0.1, reading.current_height_ft) * 30.0)
             conf = max(10.0, min(99.0, conf - ci_penalty))
@@ -770,6 +797,11 @@ def run_forecast(
                 confidence_interval_ft={
                     "low":  round(ci_low,  2),
                     "high": round(ci_high, 2),
+                    # Surfaced rather than silently repaired: a repaired
+                    # interval means the quantile models disagreed with
+                    # themselves for this input, which is worth being able
+                    # to see in the response and audit later.
+                    "adjusted": bool(ci_crossed or ci_excluded),
                 },
                 interpretation=interpretation,
             ))

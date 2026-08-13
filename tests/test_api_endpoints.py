@@ -125,3 +125,60 @@ def test_counties_endpoint_returns_valid_geojson_shape(client):
     assert r.status_code == 200
     body = r.json()
     assert body["type"] == "FeatureCollection"
+
+
+def test_confidence_interval_is_ordered_and_contains_the_prediction(client):
+    """
+    q10 and q90 are independently trained with nothing forcing q10 <= q90,
+    so they cross on roughly 1% of predictions ("quantile crossing"). That
+    surfaced live on Trinity Rv at Dallas as
+    {"low": 32.27, "high": 15.55} against a predicted 11.58 ft — bounds
+    backwards AND not containing the height displayed beside them.
+
+    Whatever the models return, the response must never show an emergency
+    manager a range that is inverted or excludes its own prediction.
+    """
+    r = client.post("/forecast", json={
+        "station_id": "00000001", "current_height_ft": 12.0,
+        "rate_1h": 1.5, "rate_6h": 4.0, "rate_24h": 6.0, "max_height_24h": 12.5,
+        "latitude": 30.0, "longitude": -97.0,
+    })
+    assert r.status_code == 200
+
+    for h in r.json()["hourly_forecast"]:
+        ci, pred = h["confidence_interval_ft"], h["predicted_height_ft"]
+        assert ci["low"] <= ci["high"], f"T+{h['horizon_hours']}h interval inverted"
+        assert ci["low"] <= pred <= ci["high"], (
+            f"T+{h['horizon_hours']}h interval {ci} excludes prediction {pred}")
+        assert isinstance(ci["adjusted"], bool)
+
+
+def test_crossed_quantiles_are_repaired_and_flagged(client, api_module, monkeypatch):
+    """Force the exact crossing seen in production and pin the repair."""
+    if not api_module.BUNDLE:
+        pytest.skip("no model bundle loaded")
+
+    class _Crossed:
+        def __init__(self, v): self.v = v
+        def predict(self, X): return [self.v]
+
+    # q10 far ABOVE q90, and both far above the real prediction.
+    monkeypatch.setitem(api_module.BUNDLE["horizon_models_q10"], 1, _Crossed(32.27))
+    monkeypatch.setitem(api_module.BUNDLE["horizon_models_q90"], 1, _Crossed(15.55))
+
+    r = client.post("/forecast", json={
+        "station_id": "00000001", "current_height_ft": 12.0,
+        "rate_1h": 0.5, "rate_6h": 1.0, "rate_24h": 2.0, "max_height_24h": 12.2,
+        "latitude": 30.0, "longitude": -97.0,
+    })
+    assert r.status_code == 200
+
+    t1 = next(h for h in r.json()["hourly_forecast"] if h["horizon_hours"] == 1)
+    ci = t1["confidence_interval_ft"]
+
+    assert ci["low"] <= ci["high"]
+    assert ci["low"] <= t1["predicted_height_ft"] <= ci["high"]
+    assert ci["adjusted"] is True, "a repaired interval must say so"
+    # Repair widens, never narrows — a broken quantile pair must not be
+    # laundered into a confident-looking narrow range.
+    assert ci["high"] >= 15.55
