@@ -72,6 +72,28 @@ succeeding). Until an automated pipeline exists:
    silently invalidates it, with no error, until those are refreshed. Then
    re-run script 25 and update `docs/nws_baseline_comparison.md`.
 
+## Reported severity is not purely the classifier's output
+
+As of 2026-08-13 the API reports `max(classifier severity, severity derived
+from the predicted height against the station's flood stages)`. The two
+models disagreed often enough to emit self-contradicting responses — 4.34 ft
+against a 3.75 ft major stage reported as MODERATE — and for a flood warning
+system under-warning is the worse failure, so the more severe reading wins.
+
+Two consequences worth keeping straight:
+
+- **`mean_severity_f1` in `forecast_training_summary.json`, and the macro/
+  HIGH/CRITICAL F1 in `scripts/20`, all measure the classifier alone.** They
+  no longer describe exactly what the API ships. Shipped severity is at least
+  as severe as those numbers imply, never milder, so treat published F1 as a
+  lower bound on recall and an upper bound on precision for HIGH/CRITICAL.
+  Measuring the reconciled rule end-to-end is unfinished work.
+- **Reported severity now depends on threshold quality.** For the 412
+  quantile-threshold and 22 default-fallback stations the stages are
+  estimates calibrated to roughly 5% historical exceedance, so escalation
+  fires more readily there. `threshold_confidence` and the per-hour
+  `severity_source` field exist to disclose this; don't strip them.
+
 ## Known standing limitations (don't re-discover these by accident)
 
 - **nws_spatial and default_degenerate_quantile station categories**
@@ -90,6 +112,13 @@ succeeding). Until an automated pipeline exists:
   period. Script 18's lead times are optimistic and are not out-of-sample
   performance. Don't quote them as such — see
   `docs/historical_event_validation.md`.
+- **Quantile crossing is expected, not a training bug.** q10 and q90 are fit
+  independently with nothing forcing q10 <= q90, and they cross on ~1% of
+  predictions (measured over 236k rows / 40 stations). The API repairs this
+  at inference — sorts the bounds, widens to contain the prediction, and
+  flags `confidence_interval_ft.adjusted`. Interval *calibration* is fine:
+  76.6-79.2% coverage against a nominal 80%. Don't "fix" the training in
+  response to a crossed interval; fix it only if coverage drifts.
 - **NWS beat this model on Flash Flood Warning lead time on all three
   events.** Any "we warn earlier than NWS" claim is unsupported; the
   defensible claim is specificity, not speed. Full analysis and the
