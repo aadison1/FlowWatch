@@ -174,6 +174,7 @@ function HourRow({ hour }) {
   const color = SEVERITY_COLORS[hour.severity] || 'var(--silt)';
   const depth = hour.depth_above_action_ft;
   const above = depth >= 0;
+  const escalated = hour.severity_source === 'threshold-escalated';
 
   return (
     <div style={{
@@ -203,7 +204,20 @@ function HourRow({ hour }) {
         <div style={{
           fontFamily: 'var(--font-label)', fontSize: 11, fontWeight: 700,
           letterSpacing: '0.08em', color,
+          display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 5,
         }}>
+          {/* An escalated call came from this station's flood stages, not
+              from the classifier, which read it milder. Worth marking: it's
+              a threshold decision, and on the 412 quantile-threshold gauges
+              the thresholds are estimates. */}
+          {escalated && (
+            <span
+              title="Called from this gauge's flood stages — the model's classifier read it milder, and the more severe reading wins."
+              style={{ color: 'var(--warn)', fontSize: 10, cursor: 'help' }}
+            >
+              ▲
+            </span>
+          )}
           {hour.severity}
         </div>
         <div className="num" style={{ fontSize: 10, color: 'var(--silt-dim)' }}>

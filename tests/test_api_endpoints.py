@@ -182,3 +182,83 @@ def test_crossed_quantiles_are_repaired_and_flagged(client, api_module, monkeypa
     # Repair widens, never narrows — a broken quantile pair must not be
     # laundered into a confident-looking narrow range.
     assert ci["high"] >= 15.55
+
+
+def _post_forecast(client, **overrides):
+    body = {
+        "station_id": "00000001", "current_height_ft": 12.0,
+        "rate_1h": 0.5, "rate_6h": 1.0, "rate_24h": 2.0, "max_height_24h": 12.2,
+        "latitude": 30.0, "longitude": -97.0,
+    }
+    body.update(overrides)
+    r = client.post("/forecast", json=body)
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_severity_is_never_milder_than_the_stations_own_thresholds(client):
+    """
+    The height regressor and the severity classifier are separate models and
+    they disagree. Live on Wichita Rv nr Mabelle: 4.34 ft predicted against a
+    3.75 ft major stage — CRITICAL by the station's own published stages —
+    while the classifier said MODERATE, on 5 of 6 horizons. Reporting both
+    verbatim makes the response contradict itself.
+
+    Resolution is to fail toward the more severe reading, so severity can
+    never be milder than the thresholds say the reported height is.
+    """
+    body = _post_forecast(client)
+    order = ["NONE", "LOW", "MODERATE", "HIGH", "CRITICAL"]
+    stages = {
+        "major_stage": body["major_stage_ft"], "moderate_stage": body["moderate_stage_ft"],
+        "minor_stage": body["minor_stage_ft"], "action_stage": body["action_stage_ft"],
+    }
+
+    def by_threshold(ft):
+        if stages["major_stage"] is not None and ft >= stages["major_stage"]: return "CRITICAL"
+        if stages["moderate_stage"] is not None and ft >= stages["moderate_stage"]: return "HIGH"
+        if stages["minor_stage"] is not None and ft >= stages["minor_stage"]: return "MODERATE"
+        if stages["action_stage"] is not None and ft >= stages["action_stage"]: return "LOW"
+        return "NONE"
+
+    for h in body["hourly_forecast"]:
+        floor = by_threshold(h["predicted_height_ft"])
+        assert order.index(h["severity"]) >= order.index(floor), (
+            f"T+{h['horizon_hours']}h reported {h['severity']} for "
+            f"{h['predicted_height_ft']} ft, milder than threshold floor {floor}")
+
+
+def test_threshold_escalation_is_labelled(client, api_module, monkeypatch):
+    """An escalated call must say it was escalated, not pass as a confident
+    classifier call — it's a threshold decision the classifier disagreed with."""
+    if not api_module.BUNDLE:
+        pytest.skip("no model bundle loaded")
+
+    class _AlwaysCalm:
+        """Classifier insisting on NONE regardless of how high the water is."""
+        def predict(self, X): return [0]
+        def predict_proba(self, X): return [[0.9, 0.04, 0.03, 0.02, 0.01]]
+
+    for h in list(api_module.BUNDLE["horizon_models_cls"]):
+        monkeypatch.setitem(api_module.BUNDLE["horizon_models_cls"], h, _AlwaysCalm())
+
+    # Far above the fixture station's major stage, so thresholds say CRITICAL
+    # while the stubbed classifier says NONE.
+    body = _post_forecast(client, current_height_ft=400.0, rate_1h=20.0,
+                          rate_6h=60.0, rate_24h=90.0, max_height_24h=400.0)
+
+    escalated = [h for h in body["hourly_forecast"]
+                 if h["severity_source"] == "threshold-escalated"]
+    assert escalated, "thresholds far above the classifier's call should escalate"
+    for h in escalated:
+        assert h["severity"] != "NONE"
+        # Confidence follows the REPORTED class, so an escalated call reads as
+        # low-confidence rather than borrowing the classifier's 90% in NONE.
+        assert h["confidence_pct"] < 90.0
+
+
+def test_calm_gauge_still_reports_the_classifier(client):
+    """Reconciliation must not relabel every ordinary forecast."""
+    body = _post_forecast(client, current_height_ft=1.0, rate_1h=0.0,
+                          rate_6h=0.0, rate_24h=0.0, max_height_24h=1.0)
+    assert all(h["severity_source"] == "classifier" for h in body["hourly_forecast"])

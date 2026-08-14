@@ -351,7 +351,11 @@ class HourlyForecast(BaseModel):
     depth_above_action_ft: float   # Negative = below action stage (no flood)
     risk_pct:          float       # 0–100 risk score
     confidence_pct:    float       # 0–100 model confidence
-    confidence_interval_ft: dict   # {"low": x, "high": y} 80% CI for height
+    confidence_interval_ft: dict   # {"low": x, "high": y, "adjusted": bool} 80% CI for height
+    severity_source:   str         # "classifier" | "threshold-escalated". The latter means
+                                    # the classifier called it milder than the station's own
+                                    # flood stages say the predicted height is, and the more
+                                    # severe reading won — see run_forecast().
     interpretation:    str         # Human-readable explanation
 
 
@@ -706,38 +710,66 @@ def run_forecast(
             ci_low    = float(q10_model.predict(X_sc)[0]) if q10_model else pred_h * 0.9
             ci_high   = float(q90_model.predict(X_sc)[0]) if q90_model else pred_h * 1.1
 
-            # Classification: severity
+            # Classification: severity. Kept separate from the reconciliation
+            # below so the LSTM blend can finish deciding pred_h first.
             cls_model = BUNDLE["horizon_models_cls"].get(h)
+            probs = None
+            sev_code_cls = None
             if cls_model:
-                sev_code = int(cls_model.predict(X_sc)[0])
-                # Get probability for confidence score
+                sev_code_cls = int(cls_model.predict(X_sc)[0])
                 probs = cls_model.predict_proba(X_sc)[0]
-                conf  = float(probs[sev_code]) * 100
-            else:
-                sev_code = height_to_severity_code(pred_h, {
-                    "action_stage": action, "minor_stage": minor,
-                    "moderate_stage": moderate, "major_stage": major,
-                })
-                conf = 70.0
 
-            # Swap in / blend with the LSTM per model_choice. Severity is
-            # always re-derived from whichever height wins here, rather than
-            # blending discrete class predictions, so height and severity
-            # never disagree with each other in the response.
+            # Swap in / blend with the LSTM per model_choice.
             lstm_h = lstm_preds.get(h, {}).get("height") if lstm_preds else None
             if lstm_h is not None:
                 if model_choice == "lstm":
                     pred_h = lstm_h
-                    conf = max(10.0, conf - 20.0)  # LSTM classifier is materially weaker; reflect that
                 elif model_choice == "ensemble":
                     pred_h = XGB_ENSEMBLE_WEIGHT * pred_h + (1 - XGB_ENSEMBLE_WEIGHT) * lstm_h
-                sev_code = height_to_severity_code(pred_h, {
-                    "action_stage": action, "minor_stage": minor,
-                    "moderate_stage": moderate, "major_stage": major,
-                })
             elif model_choice in ("lstm", "ensemble"):
                 # LSTM unavailable — fall back to xgboost silently rather than error
                 pass
+
+            # ── Reconcile severity with the height being reported ────────
+            # The regressor and the classifier are separate models and they
+            # disagree. Observed live on Wichita Rv nr Mabelle: 4.34 ft
+            # predicted against a 3.75 ft major stage — CRITICAL by the
+            # station's own thresholds — while the classifier said MODERATE,
+            # on 5 of 6 horizons. Reporting both as-is means the response
+            # contradicts itself, and an emergency manager checking the
+            # arithmetic against the stage table catches it immediately.
+            #
+            # Resolved by failing toward the more severe of the two. For a
+            # flood warning system, over-warning is recoverable and
+            # under-warning is not, and it guarantees severity is never
+            # milder than the published thresholds say the reported height
+            # is. Note this makes severity depend on threshold quality, so
+            # it bites hardest on the 412 quantile-threshold stations —
+            # which is exactly why threshold_confidence is in the response.
+            #
+            # An older comment here claimed height and severity "never
+            # disagree" because severity was re-derived from height. That
+            # re-derivation only ever ran inside the LSTM branch, and no
+            # LSTM is trained in v4, so the guarantee was never in force on
+            # the production path.
+            sev_code_thr = height_to_severity_code(pred_h, {
+                "action_stage": action, "minor_stage": minor,
+                "moderate_stage": moderate, "major_stage": major,
+            })
+            sev_code = sev_code_thr if sev_code_cls is None else max(sev_code_cls, sev_code_thr)
+            severity_escalated = sev_code_cls is not None and sev_code > sev_code_cls
+
+            # Confidence is the classifier's probability for the severity
+            # actually REPORTED, not for the class it picked. When a call is
+            # escalated by thresholds the classifier disagreed with, that
+            # probability is low — which is the honest signal that this is a
+            # threshold-driven call rather than a confident model one.
+            if probs is not None and sev_code < len(probs):
+                conf = float(probs[sev_code]) * 100
+            else:
+                conf = 70.0
+            if lstm_h is not None and model_choice == "lstm":
+                conf = max(10.0, conf - 20.0)  # LSTM classifier is materially weaker
 
             sev_name  = SEVERITY_NAMES[sev_code]
 
@@ -803,6 +835,7 @@ def run_forecast(
                     # to see in the response and audit later.
                     "adjusted": bool(ci_crossed or ci_excluded),
                 },
+                severity_source="threshold-escalated" if severity_escalated else "classifier",
                 interpretation=interpretation,
             ))
 
@@ -843,7 +876,11 @@ def run_forecast(
                 confidence_interval_ft={
                     "low":  round(pred_h * 0.9, 2),
                     "high": round(pred_h * 1.1, 2),
+                    "adjusted": False,
                 },
+                # No classifier in this path at all — severity here is
+                # thresholds applied to an extrapolated height, nothing else.
+                severity_source="threshold",
                 interpretation=f"Heuristic extrapolation (no model). Run script 13 to train.",
             ))
             if sev_code > peak_sev_code:
