@@ -262,3 +262,38 @@ def test_calm_gauge_still_reports_the_classifier(client):
     body = _post_forecast(client, current_height_ft=1.0, rate_1h=0.0,
                           rate_6h=0.0, rate_24h=0.0, max_height_24h=1.0)
     assert all(h["severity_source"] == "classifier" for h in body["hourly_forecast"])
+
+
+def test_severity_current_forwards_gauge_data_quality(client, api_module, monkeypatch):
+    """
+    _fetch_current_severity_bulk computes gauge staleness, but this handler
+    rebuilds its response dict field by field — so the outage detection was
+    dropped on the way out and every consumer of this endpoint (i.e. the
+    whole map) painted a dead gauge exactly like a healthy one.
+    """
+    sid = "00000001"
+    stale_hours = 13
+
+    def _stub_batch(station_ids):
+        ts = (api_module._utcnow()
+              - api_module.timedelta(hours=stale_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            s: {
+                "current_height_ft": 6.0, "rate_1h": 2.5, "rate_6h": 4.0,
+                "rate_24h": 5.0, "max_height_24h": 6.0,
+                "latitude": 30.0, "longitude": -97.0, "timestamp": ts,
+                "heights_1h": [6.0] * 48,
+                "n_readings": 40, "largest_gap_minutes": 15.0, "history_hours": 47.0,
+            }
+            for s in station_ids
+        }
+
+    monkeypatch.setattr(api_module, "fetch_live_usgs_batch", _stub_batch)
+
+    body = client.get("/severity/current").json()
+    entry = body["stations"][sid]
+
+    assert entry["reporting"] is True
+    assert entry["data_status"] == "OUTAGE", "a 13h-old reading must not read as healthy"
+    assert entry["gauge_dark_while_rising"] is True, "rising + offline is the Harvey case"
+    assert entry["reading_age_minutes"] > stale_hours * 60 - 5

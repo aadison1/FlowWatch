@@ -2054,6 +2054,15 @@ def severity_current():
             "station_name": meta.get("station_name"),
             "current_height_ft": report["current_height_ft"],
             "reporting": True,
+            # Forwarded from _fetch_current_severity_bulk, which computes
+            # these but had no way to surface them: this handler rebuilt its
+            # output dict field by field, so the gauge-outage detection was
+            # dead on arrival for every consumer of this endpoint — i.e. the
+            # whole map. A station whose sensor died hours ago was painted in
+            # exactly the same confident colour as a healthy one.
+            "data_status": report.get("data_status"),
+            "reading_age_minutes": report.get("reading_age_minutes"),
+            "gauge_dark_while_rising": report.get("gauge_dark_while_rising", False),
         }
 
     return {

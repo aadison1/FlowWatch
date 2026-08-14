@@ -45,6 +45,22 @@ export function getInterpolatedStationState(stationId, hourFloat, severityData, 
     return entry ? entry.height_ft : null;
   };
 
+  // The API's own severity for a real hour, which is NOT simply thresholds
+  // applied to the height: since 2026-08-13 it reports
+  // max(classifier, threshold-derived) (see run_forecast). Recomputing it
+  // here from height alone made the map disagree with the forecast panel on
+  // the same screen — 238 hour-rows across a live statewide snapshot, e.g.
+  // station 07311800 reading CRITICAL in the panel and MODERATE on the map.
+  // The server's value wins at every real hour.
+  const severityAt = (h) => {
+    if (h <= 0) {
+      return nowEntry?.reporting && typeof nowEntry.severity_code === 'number'
+        ? nowEntry.severity_code : null;
+    }
+    const entry = hourly?.find((e) => e.h === h);
+    return entry && typeof entry.severity_code === 'number' ? entry.severity_code : null;
+  };
+
   const clamped = Math.max(0, Math.min(6, hourFloat));
   const lo = Math.floor(clamped);
   const hi = Math.ceil(clamped);
@@ -59,7 +75,30 @@ export function getInterpolatedStationState(stationId, hourFloat, severityData, 
   else if (hHi == null) height = hLo;
   else height = hLo + (hHi - hLo) * frac;
 
-  const severityCode = heightToSeverityCode(height, stages);
+  // Between two real hours there is no server severity to defer to, so the
+  // interpolated height is thresholded as before — but floored at the
+  // milder of the two bracketing server values. Without that floor, two
+  // hours the server both calls CRITICAL could dip to a calmer colour in
+  // between purely because the classifier's escalation isn't visible in the
+  // height, which would read as the flood briefly receding. Failing toward
+  // the more severe here matches what the API does for the same reason.
+  const sevLo = severityAt(lo);
+  const sevHi = lo === hi ? sevLo : severityAt(hi);
+
+  let severityCode;
+  if (frac <= 0.001 && sevLo != null) {
+    severityCode = sevLo;
+  } else if (frac >= 0.999 && sevHi != null) {
+    severityCode = sevHi;
+  } else {
+    const derived = heightToSeverityCode(height, stages);
+    const floor = sevLo != null && sevHi != null ? Math.min(sevLo, sevHi)
+                : sevLo != null ? sevLo
+                : sevHi != null ? sevHi
+                : null;
+    severityCode = floor == null ? derived : Math.max(derived, floor);
+  }
+
   const severity = SEVERITY_ORDER[severityCode];
 
   // Continuous "how deep into this severity band" intensity (0-1), driven

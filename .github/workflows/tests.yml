@@ -26,3 +26,30 @@ jobs:
 
       - name: Run test suite
         run: python -m pytest tests/ -v
+
+  # The frontend carries one piece of genuinely load-bearing logic: the map's
+  # severity resolution, which has to agree with what the API reports or the
+  # map and the forecast panel contradict each other on the same screen. That
+  # has broken once already, so it gets tested rather than trusted.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      # CRA ships ajv@6 while webpack-dev-server needs ajv@8; --legacy-peer-deps
+      # is the same workaround the README documents for local setup.
+      - name: Install dependencies
+        working-directory: web
+        run: npm install ajv@^8 --legacy-peer-deps
+
+      - name: Run frontend tests
+        working-directory: web
+        env:
+          CI: "true"
+        run: npx react-scripts test --watchAll=false
