@@ -6,7 +6,9 @@ the obvious unanswered question: **so what?** Emergency managers already
 receive NWS warnings for free. The number that matters is not our lead time
 in isolation — it's our lead time next to theirs.
 
-This is that comparison. Run: 2026-08-07, model v4.
+This is that comparison. Run: 2026-08-07, re-run 2026-09-20 against model v5.
+The lead times are identical — all three gauges have official NWS flood stages,
+so the September 2026 threshold recalibration left their labels untouched.
 
 **The headline result is that the model does not beat the National Weather
 Service on raw warning lead time. NWS was earlier on all three events.**
@@ -142,7 +144,8 @@ overstates how much it resembles a targeted forecast.
 Read this section before using any number above in a pitch.
 
 1. **The model trained on these events.** Script 13 splits chronologically at
-   **2023-11-18 13:00**, holding out only the most recent 20% of rows. All
+   **2023-11-17 15:00** (v5; it was 2023-11-18 13:00 for v4), holding out only
+   the most recent 20% of rows. All
    three events (2013, 2015, 2017) fall inside the training period. The
    features carry no future leakage within each row, so the backtest is
    faithful in that sense — but the model has seen these exact floods. These
@@ -152,9 +155,10 @@ Read this section before using any number above in a pitch.
    statistically meaningful.
 3. **False alarm rates are not *compared*.** A model that predicted CRITICAL
    constantly would post infinite lead time and be worthless, so lead time
-   alone proves nothing. This model's own false alarm rate is known and is
-   good (§5a) — what does not exist is NWS's, measured on the same basis, so
-   no *comparative* claim about over-warning is supportable yet.
+   alone proves nothing. This model's own false alarm rate is known (§5a:
+   ~15% HIGH, ~11% CRITICAL on official-stage gauges) — what does not exist
+   is NWS's, measured on the same basis, so no *comparative* claim about
+   over-warning is supportable yet.
 4. **The products differ in kind.** FF.W means "flash flooding is imminent
    somewhere in this polygon." This model outputs a specific gauge's predicted
    height, severity class, and confidence interval. Neither is a superset of
@@ -173,22 +177,36 @@ manager asks, and the answer was already in the comprehensive backtest — just
 never stated in the language they use. False alarm rate is `1 − precision`:
 of all the times the model said HIGH (or CRITICAL), how often was it wrong.
 
-From `scripts/20`'s v4 run — 31.0M rows across 736 stations, on rows excluded
-from training, so these are genuinely unseen (`logs/20_backtest_v4.log`):
+From `scripts/20`'s v5 run — 31.0M rows across 735 stations, on rows excluded
+from training, so these are genuinely unseen (`logs/20_backtest_v5.log`).
+**Quote the official-stage column.** The all-gauge column mixes in gauges
+whose "flood stage" is an estimate from their own history (see
+`docs/fallback_threshold_calibration.md`); the official column is the 366
+gauges where NWS designates the stage, which is what an emergency manager
+means by a flood:
 
-| Horizon | HIGH false alarm rate | CRITICAL false alarm rate |
-|---|---|---|
-| T+1h | 7.9% | 5.2% |
-| T+2h | 10.0% | 6.4% |
-| T+3h | 12.1% | 7.7% |
-| T+4h | 13.9% | 8.6% |
-| T+5h | 15.3% | 9.4% |
-| T+6h | 16.7% | 10.4% |
+| Horizon | HIGH FAR (official gauges) | CRITICAL FAR (official gauges) | HIGH FAR (all gauges) | CRITICAL FAR (all gauges) |
+|---|---|---|---|---|
+| T+1h | 15.2% | 10.6% | 15.6% | 9.7% |
+| T+2h | 14.9% | 11.6% | 15.9% | 10.9% |
+| T+3h | 15.5% | 10.9% | 16.4% | 10.5% |
+| T+4h | 16.8% | 10.2% | 18.1% | 11.0% |
+| T+5h | 16.4% | 11.5% | 17.2% | 11.5% |
+| T+6h | 17.1% | 11.8% | 18.8% | 13.0% |
 
-Roughly: about 1 in 12 HIGH calls at one hour out is a false alarm, rising to
-about 1 in 6 at six hours out. CRITICAL is tighter throughout. That is a
-usable operational number and it is defensible — unlike the lead times in §1,
-it comes from data the model never trained on.
+Roughly: about 1 in 7 HIGH calls is a false alarm and about 1 in 9 CRITICAL
+calls is, near-flat across all six horizons. Recall at the same time is 88.5%
+(HIGH) and 81.2% (CRITICAL) at T+1h, 81.9% / 76.9% at T+6h.
+
+**An earlier version of this section published 5.2% CRITICAL FAR at T+1h,
+and that number was wrong in a flattering direction.** It was dominated by
+the ~400 gauges whose thresholds were then set at percentiles of their own
+record, where "CRITICAL" only meant "higher than this gauge's 95th
+percentile" — an easy call. Measured on official flood stages alone, v4's
+CRITICAL false alarm rate was **37.4%**, not 5.2%. The September 2026
+threshold recalibration and retrain brought the real figure down to 10.6% at
+slightly better recall (81.2% vs 79.5%). The lesson is worth keeping: a
+false-alarm rate is only as meaningful as the definition of the alarm.
 
 **Two honest qualifications:**
 
@@ -199,10 +217,10 @@ it comes from data the model never trained on.
   fatigue — has not been measured and would likely differ.
 - **Ground truth is the gauge's own threshold exceedance**, so this measures
   "did the river do what we said," not "was an alert operationally
-  warranted." For the 412 quantile-threshold stations, those thresholds are
-  calibrated to roughly 5% historical exceedance by construction, which makes
-  their alerts inherently more frequent than an NWS-designated stage would
-  produce. The `is_official` flag exists for exactly this reason.
+  warranted." At the 434 gauges without an NWS-designated stage the threshold
+  itself is an estimate that is right only loosely (HIGH+ F1 ≈ 0.39 against
+  real stages), so their alerts carry far less evidence than an official
+  gauge's. The `is_official` flag exists for exactly this reason.
 
 ---
 
@@ -267,5 +285,5 @@ python3 scripts/25_nws_baseline_comparison.py
 Output: `data/nws_baseline_comparison.json`, log at `logs/25_nws_baseline.log`.
 
 The model-side timings in `scripts/25`'s `MODEL_RESULTS` are copied from
-script 18's v4 run. **They go stale on retrain** — re-run script 18 and update
+script 18's v5 run (`logs/18_backtest_v5.log`). **They go stale on retrain** — re-run script 18 and update
 them, or this comparison will silently describe an old model.

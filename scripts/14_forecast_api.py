@@ -379,14 +379,15 @@ class ForecastResponse(BaseModel):
     peak_height_ft:      float
     model_name:          str
     shap_top_features:   Optional[List[Dict[str, Any]]]
-    threshold_source:    str   # nws / nws_spatial / quantile / default / default_degenerate_quantile
+    threshold_source:    str   # nws / nws_spatial / calibrated / calibrated_recent / default /
+                                # default_degenerate_quantile — see scripts/11
     threshold_confidence: str  # "official" (real NWS AHPS stage) or "estimated" (no official
-                                # threshold exists for this gauge; derived from its own reading
-                                # history). Estimated thresholds are calibrated to roughly a 5%
-                                # historical exceedance rate by construction, so an "estimated"
-                                # WARNING/EMERGENCY is much more likely to be routine variation
-                                # than an "official" one — surfaced explicitly so this isn't
-                                # mistaken for an NWS-grade alert during an actual event.
+                                # threshold exists for this gauge; estimated from its own reading
+                                # history, calibrated against NWS gauges). Tested against real
+                                # stages at NWS gauges (scripts/26), estimates catch ~6 in 10
+                                # real HIGH+ hours and ~1 in 4 of their HIGH+ calls is right —
+                                # wrong in both directions, so surfaced explicitly and never
+                                # to be mistaken for an NWS-grade alert.
     data_quality:        Dict[str, Any]  # gauge freshness/outage — see assess_data_quality().
                                           # status is NOT_ASSESSED for caller-supplied readings
                                           # (POST /forecast), which are not required to be live.
@@ -744,7 +745,7 @@ def run_forecast(
             # under-warning is not, and it guarantees severity is never
             # milder than the published thresholds say the reported height
             # is. Note this makes severity depend on threshold quality, so
-            # it bites hardest on the 412 quantile-threshold stations —
+            # it bites hardest on the stations with estimated thresholds —
             # which is exactly why threshold_confidence is in the response.
             #
             # An older comment here claimed height and severity "never
@@ -1958,10 +1959,9 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
 
     Returns {station_id: {"severity_code": int, "is_official": bool,
     "current_height_ft": float}} — is_official distinguishes a real
-    NWS-designated threshold from a quantile/default estimate, since the
-    latter is calibrated to roughly a 5% historical exceedance rate by
-    construction and will flag WARNING/EMERGENCY under routine conditions
-    far more often than an official one. current_height_ft is exposed so
+    NWS-designated threshold from an estimate, which is right about which
+    level a flood reaches far less often than an official stage (see
+    scripts/26 for how much less). current_height_ft is exposed so
     the map's time slider can interpolate smoothly between "now" and the
     first modeled hour, rather than jump-cutting.
     """
@@ -2232,13 +2232,11 @@ def counties_geojson():
 
     Each feature includes both an overall worst-case severity across every
     gauge in the county AND an "official-only" worst-case computed from just
-    the NWS-designated-threshold gauges. Quantile/default-estimated
-    thresholds are calibrated to roughly a 5% historical exceedance rate by
-    construction, so a county with many small, official-threshold-less
-    creeks will often show elevated *overall* severity under totally
-    routine conditions — official_severity is the more trustworthy signal
-    where it's available (see /alerts/dallas for the same distinction
-    applied to a full forecast, not just current height).
+    the NWS-designated-threshold gauges. Estimated thresholds are much
+    less reliable than official ones (scripts/26), so official_severity is
+    the more trustworthy signal where it's available (see /alerts/dallas
+    for the same distinction applied to a full forecast, not just current
+    height).
     """
     county_stations: Dict[str, list] = {}
     for sid, meta in STAGES.items():
@@ -2324,12 +2322,11 @@ def dallas_alerts(
     next 6 hours) — the first-customer pitch target from day one.
 
     Alerts are split by threshold_confidence. "official" alerts are backed
-    by a real NWS-designated flood stage; "estimated" ones come from a
-    quantile fallback (no official threshold exists for that gauge) that's
-    calibrated to roughly a 5% historical-exceedance rate by construction —
-    i.e. an "estimated" WARNING is expected to fire under routine conditions
-    far more often than an "official" one, and shouldn't be read as
-    equivalent severity of evidence.
+    by a real NWS-designated flood stage; "estimated" ones come from
+    thresholds script 11 estimates from the gauge's own history (no official
+    threshold exists for it). Those are wrong in both directions far more
+    often than an official stage (scripts/26), so an "estimated" WARNING
+    shouldn't be read as equivalent severity of evidence.
     """
     station_ids = [sid for sid, meta in STAGES.items()
                    if meta.get("county_code") == DALLAS_COUNTY_FIPS]

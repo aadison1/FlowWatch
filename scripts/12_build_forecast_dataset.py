@@ -524,10 +524,15 @@ def run():
         # parquet stem (e.g. "07227420") — normalize before lookup or every
         # station silently falls back to the generic default stage thresholds.
         lookup_id = sid.lstrip("0") or sid
-        stages = stages_lookup.get(lookup_id, {}) or {
-            "action_stage": 5.0, "minor_stage": 10.0,
-            "moderate_stage": 15.0, "major_stage": 20.0,
-        }
+        stages = stages_lookup.get(lookup_id)
+        if not stages:
+            # This used to fall back to generic 5/10/15/20 ft stages without a
+            # word, which labels a gauge whose normal level is 20+ ft as
+            # permanently CRITICAL. A station script 11 never saw gets no
+            # labels at all rather than invented ones.
+            print(f"  ⚠  {sid}: not in {STAGES_FILE.name} — skipped (no thresholds)")
+            n_skip += 1
+            continue
         meta   = meta_lookup.get(lookup_id, {})
         meta["station_id"] = sid
 

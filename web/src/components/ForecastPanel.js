@@ -208,8 +208,8 @@ function HourRow({ hour }) {
         }}>
           {/* An escalated call came from this station's flood stages, not
               from the classifier, which read it milder. Worth marking: it's
-              a threshold decision, and on the 412 quantile-threshold gauges
-              the thresholds are estimates. */}
+              a threshold decision, and on gauges without NWS stages the
+              thresholds are estimates. */}
           {escalated && (
             <span
               title="Called from this gauge's flood stages — the model's classifier read it milder, and the more severe reading wins."
@@ -270,11 +270,12 @@ function SHAPPanel({ features }) {
 }
 
 /**
- * Where this station's flood stages came from. 412 of 800 stations have no
- * NWS-designated stage and use thresholds derived from their own history,
- * calibrated to roughly 5% historical exceedance — so they cross into
- * WARNING far more readily than an official gauge. Saying so is the
- * difference between an estimate and an NWS-grade alert.
+ * Where this station's flood stages came from. About 430 of 800 stations
+ * have no NWS-designated stage and use thresholds estimated from their own
+ * history (scripts/11). Scored against real stages at NWS gauges, those
+ * estimates catch roughly 6 in 10 real HIGH+ hours and about 1 in 4 of
+ * their HIGH+ calls is right (scripts/26) — errors run both ways. Saying so
+ * is the difference between an estimate and an NWS-grade alert.
  */
 function ThresholdProvenance({ forecast }) {
   const official = forecast.threshold_confidence === 'official';
@@ -290,7 +291,7 @@ function ThresholdProvenance({ forecast }) {
         {' · '}
         {official
           ? 'Thresholds are NWS-designated for this gauge.'
-          : 'No NWS stage exists here; thresholds come from this gauge’s own history and trip more readily than an official one.'}
+          : 'No NWS stage exists here. Thresholds are estimated from this gauge’s own history, calibrated against NWS gauges, and can sit too high or too low — treat severity here as approximate.'}
       </div>
     </Section>
   );

@@ -23,6 +23,13 @@ Flood Warning was earlier on all three, so this system's case rests on
 gauge-level specificity — predicted height, severity class, and confidence
 interval per station — rather than on beating NWS to the alert.
 
+Only 366 of the 800 gauges have flood stages designated by the NWS. The rest
+use stages estimated from the gauge's own history, which are far less
+reliable and are flagged as `estimated` everywhere they surface — see
+[`docs/fallback_threshold_calibration.md`](docs/fallback_threshold_calibration.md),
+which also covers why those estimates were recalibrated in September 2026 and
+what the old ones got wrong.
+
 ## Quick start
 
 Requires the external data drive ("NONAME") mounted at `/Volumes/NO NAME/FlashfloodSpread/`

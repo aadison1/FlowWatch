@@ -1,11 +1,13 @@
 # Historical Flood Event Validation
 
-Backtest of the trained model (v4, `models/forecast_model_xgb.pkl`) against three
+Backtest of the trained model (v5, `models/forecast_model_xgb.pkl`) against three
 real, well-documented Texas flash floods, using only data the model would
 actually have had available at each point in time (no future leakage — see
 `scripts/18_backtest_historical_events.py`).
 
-Run: 2026-07-29.
+Run: 2026-09-20 (`logs/18_backtest_v5.log`). Lead times are unchanged from the
+v4 run of 2026-07-29: all three gauges carry official NWS flood stages, so the
+September 2026 threshold recalibration did not touch their labels.
 
 ## Summary
 
@@ -27,7 +29,7 @@ deliberately hard case, not a favorable one.
 
 - Model first predicted HIGH/CRITICAL at **2015-05-24 04:00**; actual peak at
   **2015-05-24 06:00** → **2.0 hours lead time**.
-- Height MAE grows from 1.14ft (T+1h) to ~2.6ft (T+5h/T+6h) during the event
+- Height MAE grows from 1.22ft (T+1h) to ~2.6ft (T+5h/T+6h) during the event
   window. Given the river rose from 5ft to 40ft in hours, some longer-horizon
   error during the most extreme, least-precedented part of the rise is
   expected — the model is extrapolating far outside its typical training
@@ -41,7 +43,7 @@ full history back to 2007, and clearly captures the same event.
 
 - Model first predicted HIGH/CRITICAL at **2013-10-31 05:00**; actual peak at
   **2013-10-31 09:00** → **4.0 hours lead time**.
-- Height MAE stays low even at longer horizons: 0.20ft (T+1h) up to 1.02ft
+- Height MAE stays low even at longer horizons: 0.21ft (T+1h) up to 1.07ft
   (T+6h), against a 21ft peak.
 - The strongest result of the three — a genuinely useful multi-hour warning
   window with tight height accuracy throughout.
@@ -73,7 +75,7 @@ This is the one that needs honest framing in any pitch, not a footnote.
   sitting in a field nobody ingests. Detection, not mitigation: the forecast
   is still blind, but an operator is now told so instead of being shown a
   confident number computed from a 13-hour-old reading.
-- Height MAE elsewhere in the event window is otherwise strong: 0.50ft (T+1h)
+- Height MAE elsewhere in the event window is otherwise strong: 0.49ft (T+1h)
   to 1.68ft (T+6h) against a 41.9ft peak.
 
 ## What this means for an operational pitch

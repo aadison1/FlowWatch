@@ -10,24 +10,36 @@ Two-source approach (best available wins per station):
      Dallas County Emergency Management uses these exact thresholds.
      Source: api.water.noaa.gov/nwps/v1/gauges
 
-  2. IV data quantile thresholds (fallback for gauges without NWS stages)
-     Uses the last 5 years of hourly readings to compute percentile cutoffs:
-       NONE:     < 60th percentile (normal conditions)
-       LOW:      60th–75th percentile (elevated, watch conditions)
-       MODERATE: 75th–88th percentile (minor flooding likely)
-       HIGH:     88th–95th percentile (significant flooding)
-       CRITICAL: > 95th percentile (major flood event)
+  2. NWS-calibrated estimates (fallback for gauges without NWS stages)
+     Each stage is placed near the relative position within the gauge's
+     own record that real NWS stages occupy at real NWS gauges:
+       stage = median + RANGE_SCALE * position * (max - median)
+     where `position` per stage is the median over every NWS gauge that has
+     both official stages and enough history (see calibrate_range_positions).
+     Fit only on readings before THRESHOLD_FIT_END — see that constant.
+
+     This replaced a 60/75/88/95th-percentile rule that put "action stage"
+     at a level real gauges sit above ~40% of the time. Scored against real
+     stages at ~300 NWS gauges on held-out hours, that rule's HIGH+ calls
+     were ~98% false alarms (~900 false HIGH+ hours per gauge-year, median).
+     This one's median is ~0. It still recovers real stages only loosely
+     (HIGH+ F1 ~0.37) — where a river floods depends on channel geometry a
+     stage record can't show — so these stay "estimated", never official.
+     Validation and the RANGE_SCALE tuning curve:
+     scripts/26_validate_fallback_stages.py.
 
 Output:
   data/raw/flood_stages.csv
-    station_id, action_stage, minor_stage, moderate_stage, major_stage,
-    severity_none_max, severity_low_max, severity_moderate_max,
-    severity_high_max, source (nws/quantile), station_name, lat, lon
+    station_id, station_name, latitude, longitude, action_stage,
+    minor_stage, moderate_stage, major_stage, source, county_code, county_name
 
 Usage:
-  python3 scripts/11_compute_flood_stages.py
+  python3 scripts/11_compute_flood_stages.py                  # full run (refetches NWS)
+  python3 scripts/11_compute_flood_stages.py --fallback-only  # keep existing NWS rows,
+                                                              # recompute everything else
 """
 
+import argparse
 import sys
 import time
 import warnings
@@ -47,7 +59,9 @@ warnings.filterwarnings("ignore")
 IV_DIR          = Path("data/raw/usgs_iv")
 OUTPUT_FILE     = Path("data/raw/flood_stages.csv")
 COUNTIES_FILE   = Path("data/raw/boundaries/tx_counties.geojson")
-OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+# Output dir is created in run(), not here: scripts/26 and the tests import
+# this module, and mkdir on a dangling `data` symlink (drive unplugged)
+# raises a baffling FileExistsError — the same trap scripts/13 hit.
 
 
 def assign_counties(df: pd.DataFrame) -> pd.DataFrame:
@@ -101,15 +115,38 @@ def assign_counties(df: pd.DataFrame) -> pd.DataFrame:
 NWS_API_BASE  = "https://api.water.noaa.gov/nwps/v1"
 REQUEST_DELAY = 0.3   # Be polite to NWS servers
 
-# Quantile thresholds for each severity class (used when NWS stages unavailable)
-# Based on NOAA AHPS terminology mapped to percentiles of historical readings
-SEVERITY_QUANTILES = {
-    "NONE":     (0.00, 0.60),   # Below 60th pct — normal
-    "LOW":      (0.60, 0.75),   # 60–75th pct — watch
-    "MODERATE": (0.75, 0.88),   # 75–88th pct — minor flood
-    "HIGH":     (0.88, 0.95),   # 88–95th pct — moderate flood
-    "CRITICAL": (0.95, 1.00),   # Above 95th pct — major flood
-}
+STAGE_COLS = ["action_stage", "minor_stage", "moderate_stage", "major_stage"]
+
+# Fallback thresholds are fit only on readings before this instant. The
+# range rule anchors on a gauge's record max, and a max falling inside
+# script 13's chronological test period would carry that period's biggest
+# flood into both the features and the labels the model is scored on.
+# Deliberately a constant rather than read from script 13: that cutoff is
+# derived from the sampled dataset and shifts between builds (2023-11-18
+# 13:00 for v4, 2023-11-17 15:00 for v5), so pinning a date is what keeps
+# this side of the split stable. Note v5's cutoff landed 9 hours BEFORE this
+# constant — checked directly rather than assumed: 0 of 363 fallback gauges
+# have their fit-window max inside that 9-hour overlap, so no threshold
+# carries test-period information. Re-check if the cutoff moves much
+# earlier, or just move this date back.
+THRESHOLD_FIT_END = pd.Timestamp("2023-11-18", tz="UTC")
+MIN_FIT_HOURS     = 8766   # one year of hourly readings
+
+# Calibrated positions are scaled by this before use. Median-unbiased stage
+# estimates are not label-unbiased: an estimate too high misses every hour
+# of a flood, and long records whose max is a once-in-decades flood push
+# estimates high. At 1.0 the estimates caught only ~28% of real HIGH+ hours.
+# 0.9 maximizes HIGH+ F1 on a tuning window entirely before the test cutoff
+# (fit < 2019, tune 2019 → THRESHOLD_FIT_END), doubling recall to ~0.63 for
+# a small precision cost; 0.8 trades to recall ~0.77 at ~4x the false-alarm
+# tail. scripts/26_validate_fallback_stages.py reproduces the whole curve.
+RANGE_SCALE = 0.9
+
+# Gauges whose pre-cutoff record is shorter than MIN_FIT_HOURS fall back to
+# their full record and get this source instead, so every backtest breaks
+# them out separately — their thresholds have seen the test period.
+SOURCE_CALIBRATED        = "calibrated"
+SOURCE_CALIBRATED_RECENT = "calibrated_recent"
 
 # Map NWS 4-class to our 5-class system
 # NWS: action → minor → moderate → major
@@ -318,10 +355,8 @@ def _spatial_match_is_plausible(station_id: str, major_stage) -> bool:
     if major_stage is None or (isinstance(major_stage, float) and np.isnan(major_stage)):
         return False
     try:
-        pq_path = IV_DIR / f"{station_id}.parquet"
-        if not pq_path.exists():
-            pq_path = IV_DIR / f"{station_id.zfill(8)}.parquet"
-        if not pq_path.exists():
+        pq_path = iv_path(station_id)
+        if pq_path is None:
             return True  # no data to check against — allow it through
         heights = pd.read_parquet(pq_path, columns=["gage_height_ft"])["gage_height_ft"].dropna()
         heights = heights[(heights > -900000) & (heights.abs() <= 200)]
@@ -336,35 +371,99 @@ def _spatial_match_is_plausible(station_id: str, major_stage) -> bool:
         return True  # fail open — don't let a read error silently drop a station
 
 
-# ─── Quantile-Based Stages ────────────────────────────────────────────────────
+# ─── NWS-Calibrated Fallback Stages ──────────────────────────────────────────
 
-def compute_quantile_stages(station_id: str) -> Optional[dict]:
+def iv_path(station_id: str) -> Optional[Path]:
     """
-    Compute gage-height thresholds from historical IV data.
-    Uses non-zero, non-missing readings only.
-    Returns dict with threshold per severity class, or None if no data.
+    The IV parquet for a station ID that may have lost its leading zero.
+    _station_index.csv is read with inferred dtypes, so "07227420" arrives
+    as "7227420" and "0810464660" as "810464660". zfill(8) restores only the
+    first: before this helper, the five 10-digit gauges looked like they had
+    no data and silently got the generic 5/10/15/20 ft "default" thresholds
+    — against everyday levels above 20 ft, i.e. permanently CRITICAL.
     """
-    # Station IDs may lack leading zeros in the index — try both forms
-    pq_path = IV_DIR / f"{station_id}.parquet"
-    if not pq_path.exists():
-        pq_path = IV_DIR / f"{station_id.zfill(8)}.parquet"
-    if not pq_path.exists():
+    for cand in (station_id, station_id.zfill(8), "0" + station_id):
+        p = IV_DIR / f"{cand}.parquet"
+        if p.exists():
+            return p
+    return None
+
+
+def load_fit_heights(station_id: str) -> Optional[tuple]:
+    """
+    (heights, used_full_record) for fitting fallback thresholds: positive
+    readings before THRESHOLD_FIT_END, or the full record when there's less
+    than a year of those. None if the gauge has no usable data.
+    """
+    pq_path = iv_path(station_id)
+    if pq_path is None:
         return None
 
     try:
-        df = pd.read_parquet(pq_path, columns=["gage_height_ft"])
-        heights = df["gage_height_ft"].dropna()
-        heights = heights[heights > 0]
-        if len(heights) < 100:
+        df = pd.read_parquet(pq_path, columns=["datetime", "gage_height_ft"]).dropna()
+        df = df[df["gage_height_ft"] > 0]
+        if len(df) < 100:
             return None
+        before = df[pd.to_datetime(df["datetime"], utc=True) < THRESHOLD_FIT_END]
     except Exception:
         return None
 
-    # Compute percentile thresholds
-    q60  = float(np.percentile(heights, 60))
-    q75  = float(np.percentile(heights, 75))
-    q88  = float(np.percentile(heights, 88))
-    q95  = float(np.percentile(heights, 95))
+    if len(before) >= MIN_FIT_HOURS:
+        return before["gage_height_ft"].to_numpy(), False
+    return df["gage_height_ft"].to_numpy(), True
+
+
+def calibrate_range_positions(nws_dict: dict) -> np.ndarray:
+    """
+    Where real NWS stages sit within their own gauge's record, as
+    (stage - median) / (max - median), one median position per stage.
+
+    Measured on direct-matched NWS gauges only (nws_spatial matches can be
+    on a different datum), with monotone stages and a full year of history
+    before THRESHOLD_FIT_END — the same window fallback stations are fit on,
+    so the positions transfer. On the 2026-07 stage set, 307 gauges gave
+    action 0.541 / minor 0.717 / moderate 0.896 / major 1.068: real major
+    flood stage typically sits just above the highest reading on record.
+    RANGE_SCALE is applied on top of these, in compute_fallback_stages.
+    """
+    positions = []
+    for sid, st in nws_dict.items():
+        if st.get("source") != "nws":
+            continue
+        stages = np.array([st.get(c) for c in STAGE_COLS], dtype=float)
+        if np.isnan(stages).any() or (np.diff(stages) < 0).any():
+            continue
+        fit = load_fit_heights(sid)
+        if fit is None or fit[1]:
+            continue
+        heights = fit[0]
+        p50, hmax = float(np.median(heights)), float(heights.max())
+        if hmax - p50 <= 0:
+            continue
+        positions.append((stages - p50) / (hmax - p50))
+
+    if len(positions) < 30:
+        raise RuntimeError(
+            f"Only {len(positions)} NWS gauges usable for calibration — too few to "
+            "trust. Is the drive mounted and data/raw/usgs_iv populated?")
+    result = np.median(np.vstack(positions), axis=0)
+    print(f"  Calibrated on {len(positions)} NWS gauges: " + "  ".join(
+        f"{c.split('_')[0]}={p:.3f}" for c, p in zip(STAGE_COLS, result)))
+    return result
+
+
+def compute_fallback_stages(station_id: str, positions: np.ndarray) -> Optional[dict]:
+    """
+    Estimated thresholds for a gauge without official NWS stages, placed at
+    the calibrated `positions` within its own record. None if no data.
+    """
+    fit = load_fit_heights(station_id)
+    if fit is None:
+        return None
+    heights, used_full_record = fit
+
+    q60 = float(np.percentile(heights, 60))
+    q95 = float(np.percentile(heights, 95))
 
     # A handful of stations have a heavily discretized/plateaued reading
     # history (e.g. a sensor parked at one value for most of its record)
@@ -389,7 +488,7 @@ def compute_quantile_stages(station_id: str) -> Optional[dict]:
     # this station's own observed baseline/spread instead, so thresholds
     # scale to whatever elevation or datum this particular gauge uses.
     if (q95 - q60) < 0.05:
-        baseline = float(heights.median())
+        baseline = float(np.median(heights))
         # Backtest evidence: an earlier version of this fallback used
         # max(std, 0.1), which for a truly flat station (std ~0.08-0.1,
         # its entire recorded history spanning under 1.2ft) produced an
@@ -414,15 +513,12 @@ def compute_quantile_stages(station_id: str) -> Optional[dict]:
             "source":         "default_degenerate_quantile",
         }
 
-    # Map to NWS-compatible stage names
-    # action ~ 60th pct, minor ~ 75th, moderate ~ 88th, major ~ 95th
-    return {
-        "action_stage":   round(q60, 2),
-        "minor_stage":    round(q75, 2),
-        "moderate_stage": round(q88, 2),
-        "major_stage":    round(q95, 2),
-        "source":         "quantile",
-    }
+    p50  = float(np.median(heights))
+    hmax = float(heights.max())
+    stages = {c: round(p50 + RANGE_SCALE * p * (hmax - p50), 2)
+              for c, p in zip(STAGE_COLS, positions)}
+    stages["source"] = SOURCE_CALIBRATED_RECENT if used_full_record else SOURCE_CALIBRATED
+    return stages
 
 
 # ─── Severity Classification Logic ───────────────────────────────────────────
@@ -461,9 +557,34 @@ def depth_above_action_stage(height: float, stages: dict) -> float:
 
 # ─── Main ─────────────────────────────────────────────────────────────────────
 
+def load_existing_nws_stages() -> dict:
+    """
+    NWS rows from the current flood_stages.csv, keyed like match_nws_to_usgs.
+    --fallback-only uses these instead of refetching, so recomputing the
+    estimates can't also silently shift official stages (NWS revises them)
+    and confound any before/after comparison.
+    """
+    if not OUTPUT_FILE.exists():
+        print(f"✗ {OUTPUT_FILE} not found — --fallback-only needs a previous full run.")
+        sys.exit(1)
+    prev = pd.read_csv(OUTPUT_FILE, dtype={"station_id": str})
+    prev = prev[prev["source"].isin(["nws", "nws_spatial"])]
+    return {
+        r["station_id"].strip(): {**{c: r[c] for c in STAGE_COLS}, "source": r["source"]}
+        for _, r in prev.iterrows()
+    }
+
+
 def run():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--fallback-only", action="store_true",
+                        help="Keep the NWS rows already in flood_stages.csv and only "
+                             "recompute stations without official stages")
+    args = parser.parse_args()
+    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+
     print("=" * 70)
-    print("FLOOD SEVERITY THRESHOLDS — NWS AHPS + Quantile Fallback")
+    print("FLOOD SEVERITY THRESHOLDS — NWS AHPS + NWS-Calibrated Fallback")
     print("=" * 70)
     print()
 
@@ -485,20 +606,26 @@ def run():
             print("✗ No station data found. Run script 10 first.")
             sys.exit(1)
 
-    # ── Step 1: Try NWS AHPS ────────────────────────────────────
-    session  = make_session()
+    # ── Step 1: NWS AHPS official stages ────────────────────────
     nws_dict = {}
+    if args.fallback_only:
+        print("\n[1/3] Reusing NWS stages from the existing flood_stages.csv...")
+        nws_dict = load_existing_nws_stages()
+        print(f"  {len(nws_dict)} stations with NWS stages")
+    else:
+        print("\n[1/3] Fetching NWS AHPS official flood stages...")
+        session = make_session()
+        try:
+            nws_df = fetch_nws_stages_for_state(session)
+            if nws_df is not None and len(nws_df) > 0:
+                nws_dict = match_nws_to_usgs(nws_df, stations_df)
+        except Exception as e:
+            print(f"  ⚠  NWS fetch failed: {e}")
 
-    print("\n[1/3] Fetching NWS AHPS official flood stages...")
-    try:
-        nws_df = fetch_nws_stages_for_state(session)
-        if nws_df is not None and len(nws_df) > 0:
-            nws_dict = match_nws_to_usgs(nws_df, stations_df)
-    except Exception as e:
-        print(f"  ⚠  NWS fetch failed: {e}")
-
-    # ── Step 2: Quantile thresholds for remaining stations ───────
-    print(f"\n[2/3] Computing quantile thresholds from IV data...")
+    # ── Step 2: NWS-calibrated estimates for remaining stations ──
+    print(f"\n[2/3] Calibrating fallback thresholds against NWS stages "
+          f"(fit on readings before {THRESHOLD_FIT_END.date()})...")
+    positions = calibrate_range_positions(nws_dict)
     n_nws = len(nws_dict)
     n_quantile = 0
     n_no_data  = 0
@@ -511,7 +638,7 @@ def run():
         if sid in nws_dict:
             stages = nws_dict[sid]
         else:
-            stages = compute_quantile_stages(sid)
+            stages = compute_fallback_stages(sid, positions)
             if stages is not None:
                 n_quantile += 1
             else:
@@ -560,7 +687,9 @@ def run():
     print(f"✓ FLOOD STAGES COMPLETE — {len(out_df)} stations")
     print(f"{'=' * 70}")
     print(f"  NWS AHPS official:  {n_nws} stations")
-    print(f"  Quantile computed:  {n_quantile} stations")
+    print(f"  Estimated from IV:  {n_quantile} stations")
+    for src, n in out_df["source"].value_counts().items():
+        print(f"    {src:28s} {n}")
     print(f"  Default fallback:   {n_no_data} stations")
     print(f"  Output: {OUTPUT_FILE}")
 

@@ -6,6 +6,10 @@
 # reproducible to install.
 
 pandas==2.3.3
+# Every data file in this project is parquet, and pandas has no parquet
+# engine of its own — this was missing and only ever worked because the
+# local conda env happened to ship it.
+pyarrow==24.0.0
 numpy==2.4.6
 joblib==1.5.3
 requests==2.33.1
