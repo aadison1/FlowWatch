@@ -244,6 +244,41 @@ if summary_path.exists():
         TRAINING_SUMMARY = json.load(f)
 
 
+def _load_official_validation() -> dict:
+    """
+    HIGH/CRITICAL F1 at T+1h on gauges with real NWS flood stages, from the
+    last scripts/20 run.
+
+    `mean_severity_f1` averages every gauge together, including the ~434
+    whose flood stages this project estimates — it is not the number to put
+    in front of anyone (see docs/fallback_threshold_calibration.md §7), and
+    the dashboard badge was showing exactly that. Served here so the UI can
+    state a real-flood number with the population it applies to, and so it
+    stays empty rather than stale if the backtest hasn't been re-run.
+    """
+    path = DATA_DIR / "backtest_results.json"
+    if not path.exists():
+        return {}
+    try:
+        with open(path) as f:
+            by_source = json.load(f).get("by_threshold_source", {})
+        h1 = (by_source.get("nws") or {}).get("1")
+        if not h1:
+            return {}
+        return {
+            "population": "gauges with official NWS flood stages",
+            "horizon_h":  1,
+            "high_f1":     round(h1["HIGH"]["f1"], 3),
+            "critical_f1": round(h1["CRITICAL"]["f1"], 3),
+            "rows":        h1.get("n"),
+        }
+    except (json.JSONDecodeError, KeyError, TypeError, OSError):
+        return {}
+
+
+OFFICIAL_VALIDATION = _load_official_validation()
+
+
 # ─── FastAPI Setup ────────────────────────────────────────────────────────────
 
 try:
@@ -1808,7 +1843,11 @@ def health():
         "model_type":   BUNDLE["model_type"] if BUNDLE else "none",
         "stations_with_stages": len(STAGES),
         "mean_height_mae_ft":   TRAINING_SUMMARY.get("mean_height_mae_ft", "N/A"),
+        # All-gauge classifier F1. Averages real NWS flood stages together
+        # with estimated ones — use official_validation below for anything
+        # user-facing.
         "mean_severity_f1":     TRAINING_SUMMARY.get("mean_severity_f1",   "N/A"),
+        "official_validation":  OFFICIAL_VALIDATION,
         "version": "1.0.0",
     }
 
@@ -2171,8 +2210,20 @@ def run_statewide_forecast_refresh() -> None:
     with _STATEWIDE_CACHE_LOCK:
         _STATEWIDE_CACHE = result
 
-    STATEWIDE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATEWIDE_CACHE_FILE.write_text(json.dumps(result))
+    # Persisting the cache is a nice-to-have (it survives a restart); the
+    # in-memory copy above is what actually serves /forecast/statewide. This
+    # used to be unguarded, so when the external drive holding data/ went
+    # away mid-session the whole refresh cycle aborted — and did it with
+    # "[Errno 17] File exists: 'data'", because mkdir on a *dangling
+    # symlink* raises FileExistsError about a path that doesn't exist. The
+    # map went stale on an error that named neither the drive nor the cache.
+    try:
+        STATEWIDE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATEWIDE_CACHE_FILE.write_text(json.dumps(result))
+    except OSError as e:
+        detail = "" if DATA_DIR.exists() else f" — {DATA_DIR} is not readable (drive unmounted?)"
+        print(f"[statewide] cache not persisted ({e}){detail}; "
+              f"serving {len(snapshot)} stations from memory")
 
 
 def _statewide_refresh_loop() -> None:

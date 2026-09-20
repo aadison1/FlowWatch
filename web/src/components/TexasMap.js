@@ -4,8 +4,19 @@ import 'leaflet/dist/leaflet.css';
 import { NO_DATA_COLOR } from '../constants/severity';
 import { getInterpolatedStationState } from '../utils/interpolateSeverity';
 
-const TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-const TILE_ATTR = '&copy; <a href="https://carto.com">CARTO</a>';
+// Esri's dark canvas, which is keyless. CARTO's dark_all was the basemap
+// until 2026-09-20, when it turned out every tile now arrives stamped
+// "API KEY REQUIRED · carto.com/basemaps/apikey" in repeating diagonal
+// watermarks — the tiles still return 200, so nothing errored and no test
+// caught it; the map just silently became unusable to show anyone. Base
+// and labels are separate services here, so the reference layer goes on
+// top of the gauge markers' pane would hide them — it's added beneath.
+const TILE_URL = 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+const LABEL_URL = 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+const TILE_ATTR = 'Tiles &copy; <a href="https://www.esri.com">Esri</a> — Esri, HERE, Garmin, &copy; OpenStreetMap contributors';
+
+// Texas, a little loose: [SW, NE].
+const TEXAS_BOUNDS = [[25.5, -107.0], [36.8, -93.2]];
 
 // Restyling ~30-40k canvas features on every animation-frame tick of a
 // smooth slider drag would jank badly — throttle actual Leaflet restyles
@@ -83,7 +94,20 @@ export default function TexasMap({
       zoomControl: false,
       preferCanvas: true,
     });
-    L.tileLayer(TILE_URL, { attribution: TILE_ATTR, subdomains: 'abcd', maxZoom: 19 }).addTo(map);
+    // Esri's canvas is a light grey by default, which reads as washed out
+    // against this app's near-black palette. The filter (see .tile-dark in
+    // index.css) pushes it back down to roughly --abyss; the severity
+    // markers are drawn in a separate canvas pane and are not affected.
+    L.tileLayer(TILE_URL, {
+      attribution: TILE_ATTR, maxZoom: 16, className: 'tile-dark',
+    }).addTo(map);
+    L.tileLayer(LABEL_URL, {
+      maxZoom: 16, pane: 'tilePane', opacity: 0.7, className: 'tile-dark',
+    }).addTo(map);
+
+    // Open on Texas rather than a fixed center/zoom, which at desktop width
+    // spent about half the viewport on Oklahoma, Louisiana and the Gulf.
+    map.fitBounds(TEXAS_BOUNDS, { padding: [12, 12] });
     // Leaflet's control pane renders above all of this app's own absolutely-
     // positioned overlays (z-index 1000 vs. this app's 700-900), so a +/-
     // control in ANY corner ends up sitting on top of something on mobile
