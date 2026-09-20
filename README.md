@@ -23,10 +23,32 @@ Flood Warning was earlier on all three, so this system's case rests on
 gauge-level specificity — predicted height, severity class, and confidence
 interval per station — rather than on beating NWS to the alert.
 
+Only 366 of the 800 gauges have flood stages designated by the NWS. The rest
+use stages estimated from the gauge's own history, which are far less
+reliable and are flagged as `estimated` everywhere they surface — see
+[`docs/fallback_threshold_calibration.md`](docs/fallback_threshold_calibration.md),
+which also covers why those estimates were recalibrated in September 2026 and
+what the old ones got wrong.
+
 ## Quick start
 
-Requires the external data drive ("NONAME") mounted at `/Volumes/NO NAME/FlashfloodSpread/`
-— `data/` and `models/` in this repo are symlinks to it and are not tracked in git.
+Rebuilding the dataset or retraining requires the external data drive ("NONAME")
+mounted at `/Volumes/NO NAME/FlashfloodSpread/` — `data/` and `models/` in this repo
+are symlinks to it and are not tracked in git.
+
+**Running the API and dashboard does not.** Serving forecasts reads ~142 MB of model
+and lookup files, which `scripts/27_export_runtime_bundle.py` copies into a
+self-contained directory:
+
+```bash
+python3 scripts/27_export_runtime_bundle.py ~/flowwatch-runtime
+FLOODWATCH_DATA_DIR=~/flowwatch-runtime/data \
+FLOODWATCH_MODELS_DIR=~/flowwatch-runtime/models python3 scripts/14_forecast_api.py
+```
+
+Live forecasts still need network access to USGS NWIS (and Iowa State IEM for
+precipitation). Re-export the bundle after any retrain — a stale one serves the old
+model without saying so.
 
 ```bash
 # Python deps

@@ -91,7 +91,7 @@ PHENOMENA = {"FF": "Flash Flood Warning", "FL": "Flood Warning"}
 #
 # Coordinates are from the USGS site service, not the project's own
 # flood_stages.csv, so this script runs without the external drive mounted.
-MODEL_VERSION = "v4 (trained 2026-07-28, logs/18_backtest.log)"
+MODEL_VERSION = "v5 (trained 2026-09-20, logs/18_backtest_v5.log)"
 
 EVENTS = [
     {

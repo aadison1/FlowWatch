@@ -6,6 +6,8 @@ touch the real internet — the caching/batching wrappers above them still
 run their real logic against the stub.
 """
 
+import json
+
 import pytest
 
 
@@ -24,6 +26,52 @@ def test_health(client, api_module):
     assert body["status"] == "ok"
     assert body["model_loaded"] is True
     assert body["stations_with_stages"] == len(api_module.STAGES)
+    # Always present, even with no backtest file to read — the dashboard
+    # badge keys off it and must be able to tell "no number available"
+    # from a number.
+    assert "official_validation" in body
+
+
+def test_official_validation_reports_only_nws_stage_gauges(api_module, tmp_path, monkeypatch):
+    """
+    /health's headline F1 has to be the one measured on gauges with real NWS
+    flood stages, not the all-gauge mean. The all-gauge figure averages in
+    the ~434 gauges whose stages this project estimates, and the dashboard
+    badge showed exactly that until 2026-09-20 — a number the project's own
+    docs say not to quote (docs/fallback_threshold_calibration.md §7).
+    """
+    backtest = {
+        "by_threshold_source": {
+            "nws": {"1": {"n": 15_524_283,
+                          "HIGH":     {"f1": 0.866, "precision": 0.85, "recall": 0.89},
+                          "CRITICAL": {"f1": 0.851, "precision": 0.89, "recall": 0.81}}},
+            # deliberately stronger, to catch a regression that reads the
+            # wrong source or the aggregate
+            "calibrated": {"1": {"n": 14_641_775,
+                                 "HIGH":     {"f1": 0.999, "precision": 1.0, "recall": 1.0},
+                                 "CRITICAL": {"f1": 0.999, "precision": 1.0, "recall": 1.0}}},
+        }
+    }
+    (tmp_path / "backtest_results.json").write_text(json.dumps(backtest))
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+
+    got = api_module._load_official_validation()
+    assert got["high_f1"] == 0.866
+    assert got["critical_f1"] == 0.851
+    assert "NWS" in got["population"]
+
+
+def test_official_validation_is_empty_without_a_backtest(api_module, tmp_path, monkeypatch):
+    # Missing or unreadable file must yield no number rather than a stale or
+    # invented one — the badge renders nothing instead.
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+    assert api_module._load_official_validation() == {}
+
+    (tmp_path / "backtest_results.json").write_text("{ not json")
+    assert api_module._load_official_validation() == {}
+
+    (tmp_path / "backtest_results.json").write_text(json.dumps({"by_threshold_source": {}}))
+    assert api_module._load_official_validation() == {}
 
 
 def test_stations_list_includes_moderate_stage(client):

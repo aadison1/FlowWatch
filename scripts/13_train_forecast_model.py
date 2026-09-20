@@ -188,6 +188,7 @@ def load_dataset(sample_fraction: float = SAMPLE_FRACTION):
     print(f"  Features: {len(feature_cols)}")
     print(f"  Targets:  {len(target_cols)}")
     print(f"  Date range: {df['datetime'].min().date()} → {df['datetime'].max().date()}")
+    print(f"  Frame in memory: {df.memory_usage(deep=True).sum() / 1e9:.2f}GB — peak RSS {_rss_mb()}MB")
 
     # Fill remaining NaNs with 0 (already handled by build step, but safety net)
     df[feature_cols] = df[feature_cols].fillna(0)
@@ -201,7 +202,10 @@ def temporal_train_test_splits(df: pd.DataFrame, n_folds: int = N_CV_FOLDS):
     """
     Walk-forward temporal CV splits.
     Each fold: train on past, test on next chunk.
-    Returns list of (train_idx, test_idx) tuples.
+    Returns list of (train_idx, test_idx) tuples of positional np.int32
+    indices — `list(range(...))` here cost ~36 bytes per row (a boxed int
+    plus its pointer), so the four folds' indices alone held ~0.5GB of the
+    8GB before anything was trained.
     """
     n = len(df)
     fold_size = n // (n_folds + 1)
@@ -210,11 +214,29 @@ def temporal_train_test_splits(df: pd.DataFrame, n_folds: int = N_CV_FOLDS):
     for i in range(n_folds):
         train_end = fold_size * (i + 1)
         test_end  = min(train_end + fold_size, n)
-        train_idx = list(range(0, train_end))
-        test_idx  = list(range(train_end, test_end))
+        train_idx = np.arange(0, train_end, dtype=np.int32)
+        test_idx  = np.arange(train_end, test_end, dtype=np.int32)
         splits.append((train_idx, test_idx))
 
     return splits
+
+
+def _rss_mb() -> int:
+    """
+    Peak resident set size so far, in MB (ru_maxrss high-water mark).
+
+    Printed at each memory high-water point because this script's failure
+    mode is a silent SIGKILL — without a trajectory in the log, an OOM death
+    leaves nothing at all to diagnose. macOS-specific unit handling: ru_maxrss
+    is bytes on Darwin and kilobytes on Linux, and this only ever runs on the
+    MacBook, so it's not worth branching on.
+    """
+    try:
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(rss / (1024 * 1024))
+    except Exception:
+        return -1
 
 
 # ─── XGBoost Model ────────────────────────────────────────────────────────────
@@ -249,12 +271,21 @@ def train_xgboost(
     train_df  = df.iloc[:split_idx]
     test_df   = df.iloc[split_idx:]
 
-    X_train = train_df[feature_cols].values.astype(np.float32)
-    X_test  = test_df[feature_cols].values.astype(np.float32)
+    # copy=False scales in place, so X_*_sc IS the array that was just built
+    # from the frame rather than a second one. Keeping both the unscaled and
+    # scaled train+test matrices alive cost ~2.5GB of the 8GB for the whole
+    # function, and the unscaled ones are never read again — that duplication
+    # is what SIGKILLed the first run on the recalibrated labels, in CV.
+    # It also makes every scaler.transform() below in-place on its own
+    # freshly-built temporary.
+    scaler = StandardScaler(copy=False)
 
-    scaler     = StandardScaler()
-    X_train_sc = scaler.fit_transform(X_train)
-    X_test_sc  = scaler.transform(X_test)
+    X_train_sc = scaler.fit_transform(train_df[feature_cols].values.astype(np.float32))
+    gc.collect()
+    X_test_sc  = scaler.transform(test_df[feature_cols].values.astype(np.float32))
+    gc.collect()
+    print(f"  Train {X_train_sc.shape[0]:,} rows / test {X_test_sc.shape[0]:,} rows scaled — "
+          f"peak RSS {_rss_mb()}MB")
 
     # Walk-forward CV — genuinely: cv_splits was computed here before but never
     # actually used anywhere in this function. Every "CV" metric printed was
@@ -308,21 +339,31 @@ def train_xgboost(
         if height_col not in df.columns:
             continue
 
+        # Fold rows are taken straight out of the already-scaled training
+        # matrix. Materializing fold_train = train_df.iloc[tr_idx] instead
+        # copied all 102 columns of up to 4.6M rows (~1.9GB), then copied the
+        # features out of it twice more (.loc -> .values -> astype) — several
+        # GB per fold on an 8GB machine, and the reason this loop, not the
+        # final training, is where the recalibrated run was SIGKILLed twice.
+        # X_train_sc rows correspond 1:1 and in order to train_df rows, so
+        # positional fold indices address it directly.
+        heights_col_vals = train_df[height_col].to_numpy(dtype=np.float32)
+        sev_col_vals     = train_df[severity_col].to_numpy(dtype=np.float32)
+
         fold_maes, fold_rmses, fold_f1s = [], [], []
         for fold_i, (tr_idx, te_idx) in enumerate(cv_splits):
-            fold_train = train_df.iloc[tr_idx]
-            fold_test  = train_df.iloc[te_idx]
-            mask_tr = fold_train[height_col].notna() & fold_train[severity_col].notna()
-            mask_te = fold_test[height_col].notna() & fold_test[severity_col].notna()
+            mask_tr = np.isfinite(heights_col_vals[tr_idx]) & np.isfinite(sev_col_vals[tr_idx])
+            mask_te = np.isfinite(heights_col_vals[te_idx]) & np.isfinite(sev_col_vals[te_idx])
             if mask_tr.sum() < 100 or mask_te.sum() < 20:
                 continue  # fold too small to be meaningful (e.g. sparse early history)
 
-            Xtr_fold = scaler.transform(fold_train.loc[mask_tr, feature_cols].values.astype(np.float32))
-            Xte_fold = scaler.transform(fold_test.loc[mask_te, feature_cols].values.astype(np.float32))
-            ytr_h_fold = fold_train.loc[mask_tr, height_col].values.astype(np.float32)
-            yte_h_fold = fold_test.loc[mask_te, height_col].values.astype(np.float32)
-            ytr_s_fold = fold_train.loc[mask_tr, severity_col].values.astype(np.int32)
-            yte_s_fold = fold_test.loc[mask_te, severity_col].values.astype(np.int32)
+            rows_tr, rows_te = tr_idx[mask_tr], te_idx[mask_te]
+            Xtr_fold = X_train_sc[rows_tr]
+            Xte_fold = X_train_sc[rows_te]
+            ytr_h_fold = heights_col_vals[rows_tr]
+            yte_h_fold = heights_col_vals[rows_te]
+            ytr_s_fold = sev_col_vals[rows_tr].astype(np.int32)
+            yte_s_fold = sev_col_vals[rows_te].astype(np.int32)
 
             fold_reg = xgb.XGBRegressor(**cv_params_reg)
             fold_reg.fit(Xtr_fold, ytr_h_fold, verbose=False)
@@ -336,7 +377,10 @@ def train_xgboost(
             fold_maes.append(float(mean_absolute_error(yte_h_fold, fold_pred_h)))
             fold_rmses.append(float(np.sqrt(mean_squared_error(yte_h_fold, fold_pred_h))))
             fold_f1s.append(float(f1_score(yte_s_fold, fold_pred_s, average="macro", zero_division=0)))
-            del fold_reg, fold_cls
+            print(f"    fold {fold_i + 1}/{len(cv_splits)}: {len(rows_tr):,} train rows, "
+                  f"peak RSS {_rss_mb()}MB")
+            del (fold_reg, fold_cls, Xtr_fold, Xte_fold, ytr_h_fold, yte_h_fold,
+                 ytr_s_fold, yte_s_fold, fold_pred_h, fold_pred_s)
             gc.collect()
 
         print(f"\n  Horizon T+{h}h — walk-forward CV across {len(fold_maes)} folds:")
@@ -525,6 +569,12 @@ def train_xgboost(
         ))
 
     # ── Save bundle ───────────────────────────────────────────────
+    # Undo the in-place scaling used during training before this scaler goes
+    # into the bundle: script 14 and script 20 both call transform() on arrays
+    # they keep using afterwards, and an in-place scaler would overwrite them
+    # with z-scores. Training is the only place the copy is worth saving.
+    scaler.copy = True
+
     bundle = {
         "model_type":          "XGBoost_MultiHorizon",
         "feature_cols":        feature_cols,

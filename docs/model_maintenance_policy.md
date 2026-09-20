@@ -54,7 +54,18 @@ succeeding). Until an automated pipeline exists:
 1. Confirm NONAME (or whatever storage the data/models symlinks point to)
    is connected and stable.
 2. Run script 12 (dataset rebuild) if the station roster or thresholds
-   changed; otherwise skip straight to training.
+   changed; otherwise skip straight to training. Thresholds define both the
+   severity labels and several features, so a change to `scripts/11` always
+   means a full rebuild — and script 12 **resumes** by skipping stations that
+   already have an output file, so the output directory has to be emptied
+   first or the rebuild silently does nothing. Back up first: the convention
+   is `_v4`-style suffixed copies of `flood_stages.csv`, the model bundle,
+   `backtest_results.json`, and the dataset directory (~6 GB, ~4 min on the
+   external drive) — that's what makes a bad retrain revertible without
+   another 5-hour rebuild.
+   If `scripts/11`'s estimation rule itself changed, re-run
+   `scripts/26_validate_fallback_stages.py` and update
+   `docs/fallback_threshold_calibration.md` with its numbers.
 3. Run script 13 with `--no-lstm` unless GPU/MPS training is specifically
    needed — the per-horizon checkpointing (`.local_checkpoints/`, added
    after 5 silent OOM kills) means a crash mid-run no longer loses all
@@ -88,11 +99,61 @@ Two consequences worth keeping straight:
   as severe as those numbers imply, never milder, so treat published F1 as a
   lower bound on recall and an upper bound on precision for HIGH/CRITICAL.
   Measuring the reconciled rule end-to-end is unfinished work.
-- **Reported severity now depends on threshold quality.** For the 412
-  quantile-threshold and 22 default-fallback stations the stages are
-  estimates calibrated to roughly 5% historical exceedance, so escalation
-  fires more readily there. `threshold_confidence` and the per-hour
-  `severity_source` field exist to disclose this; don't strip them.
+- **Reported severity now depends on threshold quality.** For the 434
+  stations without an NWS-designated stage, the stages are estimated from
+  the gauge's own history (`scripts/11`, recalibrated 2026-09-20). Measured
+  against real stages at NWS gauges they're right only loosely — HIGH+ F1
+  ≈ 0.39 — so escalation there carries much weaker evidence.
+  `threshold_confidence` and the per-hour `severity_source` field exist to
+  disclose this; don't strip them. Full analysis:
+  `docs/fallback_threshold_calibration.md`.
+
+## Retrain log
+
+**v5 — 2026-09-20.** Triggered by the fallback-threshold recalibration
+(`docs/fallback_threshold_calibration.md`), which changed both the severity
+labels and several features, so scripts 11 → 12 → 13 all had to re-run.
+
+| Metric | v4 | v5 |
+|---|---|---|
+| Height MAE (mean of 6 horizons) | 0.152 ft | 0.150 ft |
+| Severity macro F1 (classifier, all gauges) | 0.879 | 0.788 |
+| HIGH F1 @T+1h, **official-stage gauges** | 0.769 | **0.866** |
+| CRITICAL F1 @T+1h, **official-stage gauges** | 0.700 | **0.851** |
+| CRITICAL false-alarm rate, official-stage gauges | 37.4% | **10.6%** |
+
+**The drop in headline F1 is an improvement.** v4's 0.879 was dominated by
+gauges whose "CRITICAL" label only meant "above this gauge's 95th
+percentile" — 93% of all CRITICAL hours in the v4 backtest came from those
+gauges. v5 is measured against labels that mean flooding, and it is better at
+every real-flood metric. When quoting a single number, quote the
+official-stage figures and say so.
+
+Weak categories in v5, all disclosed rather than averaged away:
+
+- `calibrated_recent` (70 gauges with under a year of pre-cutoff history):
+  HIGH F1 0.52 at T+1h, CRITICAL F1 0.22. Worst category in the model.
+- `nws_spatial` (15 gauges, `scripts/23`): HIGH F1 0.59 at T+1h falling to
+  0.21 at T+6h, on 184 HIGH hours — small-sample and noisy.
+- CRITICAL recall at estimated-threshold gauges is ~0.47 at T+1h, i.e. about
+  half of near-record events are missed there.
+
+Two memory fixes in `scripts/13` were needed before this run would complete
+at all — the first two attempts were SIGKILLed during CV after ~30 minutes:
+
+1. `StandardScaler(copy=False)` plus dropping the unscaled matrices. Keeping
+   both unscaled and scaled train/test arrays alive cost ~2.5 GB of 8 GB, and
+   the unscaled ones were never read again. `scaler.copy` is restored to True
+   before the bundle is saved — scripts 14 and 20 call `transform()` on
+   arrays they keep using.
+2. CV folds now index the already-scaled matrix instead of materializing
+   `train_df.iloc[fold_idx]` (all 102 columns, ~1.9 GB per fold) and copying
+   the features out of it twice more. Fold indices are `np.int32` arrays, not
+   Python lists (~0.5 GB saved).
+
+Peak RSS went from hitting the 8 GB ceiling to **3.67 GB**, and the run took
+10.5 hours. The log now prints peak RSS at each high-water mark, because the
+failure mode here is a silent SIGKILL with nothing in the log.
 
 ## Known standing limitations (don't re-discover these by accident)
 

@@ -244,6 +244,41 @@ if summary_path.exists():
         TRAINING_SUMMARY = json.load(f)
 
 
+def _load_official_validation() -> dict:
+    """
+    HIGH/CRITICAL F1 at T+1h on gauges with real NWS flood stages, from the
+    last scripts/20 run.
+
+    `mean_severity_f1` averages every gauge together, including the ~434
+    whose flood stages this project estimates — it is not the number to put
+    in front of anyone (see docs/fallback_threshold_calibration.md §7), and
+    the dashboard badge was showing exactly that. Served here so the UI can
+    state a real-flood number with the population it applies to, and so it
+    stays empty rather than stale if the backtest hasn't been re-run.
+    """
+    path = DATA_DIR / "backtest_results.json"
+    if not path.exists():
+        return {}
+    try:
+        with open(path) as f:
+            by_source = json.load(f).get("by_threshold_source", {})
+        h1 = (by_source.get("nws") or {}).get("1")
+        if not h1:
+            return {}
+        return {
+            "population": "gauges with official NWS flood stages",
+            "horizon_h":  1,
+            "high_f1":     round(h1["HIGH"]["f1"], 3),
+            "critical_f1": round(h1["CRITICAL"]["f1"], 3),
+            "rows":        h1.get("n"),
+        }
+    except (json.JSONDecodeError, KeyError, TypeError, OSError):
+        return {}
+
+
+OFFICIAL_VALIDATION = _load_official_validation()
+
+
 # ─── FastAPI Setup ────────────────────────────────────────────────────────────
 
 try:
@@ -379,14 +414,15 @@ class ForecastResponse(BaseModel):
     peak_height_ft:      float
     model_name:          str
     shap_top_features:   Optional[List[Dict[str, Any]]]
-    threshold_source:    str   # nws / nws_spatial / quantile / default / default_degenerate_quantile
+    threshold_source:    str   # nws / nws_spatial / calibrated / calibrated_recent / default /
+                                # default_degenerate_quantile — see scripts/11
     threshold_confidence: str  # "official" (real NWS AHPS stage) or "estimated" (no official
-                                # threshold exists for this gauge; derived from its own reading
-                                # history). Estimated thresholds are calibrated to roughly a 5%
-                                # historical exceedance rate by construction, so an "estimated"
-                                # WARNING/EMERGENCY is much more likely to be routine variation
-                                # than an "official" one — surfaced explicitly so this isn't
-                                # mistaken for an NWS-grade alert during an actual event.
+                                # threshold exists for this gauge; estimated from its own reading
+                                # history, calibrated against NWS gauges). Tested against real
+                                # stages at NWS gauges (scripts/26), estimates catch ~6 in 10
+                                # real HIGH+ hours and ~1 in 4 of their HIGH+ calls is right —
+                                # wrong in both directions, so surfaced explicitly and never
+                                # to be mistaken for an NWS-grade alert.
     data_quality:        Dict[str, Any]  # gauge freshness/outage — see assess_data_quality().
                                           # status is NOT_ASSESSED for caller-supplied readings
                                           # (POST /forecast), which are not required to be live.
@@ -744,7 +780,7 @@ def run_forecast(
             # under-warning is not, and it guarantees severity is never
             # milder than the published thresholds say the reported height
             # is. Note this makes severity depend on threshold quality, so
-            # it bites hardest on the 412 quantile-threshold stations —
+            # it bites hardest on the stations with estimated thresholds —
             # which is exactly why threshold_confidence is in the response.
             #
             # An older comment here claimed height and severity "never
@@ -1807,7 +1843,11 @@ def health():
         "model_type":   BUNDLE["model_type"] if BUNDLE else "none",
         "stations_with_stages": len(STAGES),
         "mean_height_mae_ft":   TRAINING_SUMMARY.get("mean_height_mae_ft", "N/A"),
+        # All-gauge classifier F1. Averages real NWS flood stages together
+        # with estimated ones — use official_validation below for anything
+        # user-facing.
         "mean_severity_f1":     TRAINING_SUMMARY.get("mean_severity_f1",   "N/A"),
+        "official_validation":  OFFICIAL_VALIDATION,
         "version": "1.0.0",
     }
 
@@ -1958,10 +1998,9 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
 
     Returns {station_id: {"severity_code": int, "is_official": bool,
     "current_height_ft": float}} — is_official distinguishes a real
-    NWS-designated threshold from a quantile/default estimate, since the
-    latter is calibrated to roughly a 5% historical exceedance rate by
-    construction and will flag WARNING/EMERGENCY under routine conditions
-    far more often than an official one. current_height_ft is exposed so
+    NWS-designated threshold from an estimate, which is right about which
+    level a flood reaches far less often than an official stage (see
+    scripts/26 for how much less). current_height_ft is exposed so
     the map's time slider can interpolate smoothly between "now" and the
     first modeled hour, rather than jump-cutting.
     """
@@ -2171,8 +2210,20 @@ def run_statewide_forecast_refresh() -> None:
     with _STATEWIDE_CACHE_LOCK:
         _STATEWIDE_CACHE = result
 
-    STATEWIDE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATEWIDE_CACHE_FILE.write_text(json.dumps(result))
+    # Persisting the cache is a nice-to-have (it survives a restart); the
+    # in-memory copy above is what actually serves /forecast/statewide. This
+    # used to be unguarded, so when the external drive holding data/ went
+    # away mid-session the whole refresh cycle aborted — and did it with
+    # "[Errno 17] File exists: 'data'", because mkdir on a *dangling
+    # symlink* raises FileExistsError about a path that doesn't exist. The
+    # map went stale on an error that named neither the drive nor the cache.
+    try:
+        STATEWIDE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        STATEWIDE_CACHE_FILE.write_text(json.dumps(result))
+    except OSError as e:
+        detail = "" if DATA_DIR.exists() else f" — {DATA_DIR} is not readable (drive unmounted?)"
+        print(f"[statewide] cache not persisted ({e}){detail}; "
+              f"serving {len(snapshot)} stations from memory")
 
 
 def _statewide_refresh_loop() -> None:
@@ -2232,13 +2283,11 @@ def counties_geojson():
 
     Each feature includes both an overall worst-case severity across every
     gauge in the county AND an "official-only" worst-case computed from just
-    the NWS-designated-threshold gauges. Quantile/default-estimated
-    thresholds are calibrated to roughly a 5% historical exceedance rate by
-    construction, so a county with many small, official-threshold-less
-    creeks will often show elevated *overall* severity under totally
-    routine conditions — official_severity is the more trustworthy signal
-    where it's available (see /alerts/dallas for the same distinction
-    applied to a full forecast, not just current height).
+    the NWS-designated-threshold gauges. Estimated thresholds are much
+    less reliable than official ones (scripts/26), so official_severity is
+    the more trustworthy signal where it's available (see /alerts/dallas
+    for the same distinction applied to a full forecast, not just current
+    height).
     """
     county_stations: Dict[str, list] = {}
     for sid, meta in STAGES.items():
@@ -2324,12 +2373,11 @@ def dallas_alerts(
     next 6 hours) — the first-customer pitch target from day one.
 
     Alerts are split by threshold_confidence. "official" alerts are backed
-    by a real NWS-designated flood stage; "estimated" ones come from a
-    quantile fallback (no official threshold exists for that gauge) that's
-    calibrated to roughly a 5% historical-exceedance rate by construction —
-    i.e. an "estimated" WARNING is expected to fire under routine conditions
-    far more often than an "official" one, and shouldn't be read as
-    equivalent severity of evidence.
+    by a real NWS-designated flood stage; "estimated" ones come from
+    thresholds script 11 estimates from the gauge's own history (no official
+    threshold exists for it). Those are wrong in both directions far more
+    often than an official stage (scripts/26), so an "estimated" WARNING
+    shouldn't be read as equivalent severity of evidence.
     """
     station_ids = [sid for sid, meta in STAGES.items()
                    if meta.get("county_code") == DALLAS_COUNTY_FIPS]
@@ -2402,10 +2450,15 @@ if __name__ == "__main__":
     print("=" * 70)
     print(f"\nModel:    {BUNDLE['model_type'] if BUNDLE else 'not loaded — run script 13'}")
     print(f"Stages:   {len(STAGES)} stations")
-    print(f"\nServer:   http://localhost:8001")
-    print(f"Docs:     http://localhost:8001/docs")
-    print(f"Example:  http://localhost:8001/example")
-    print(f"Live:     http://localhost:8001/live/08158000")
+    # 8001 is the default the dashboard expects. PORT is what nearly every
+    # host (Render, Railway, Fly, Heroku) injects, so honour it rather than
+    # needing a patch at deploy time; FLOODWATCH_PORT wins if both are set.
+    port = int(os.environ.get("FLOODWATCH_PORT") or os.environ.get("PORT") or 8001)
+
+    print(f"\nServer:   http://localhost:{port}")
+    print(f"Docs:     http://localhost:{port}/docs")
+    print(f"Example:  http://localhost:{port}/example")
+    print(f"Live:     http://localhost:{port}/live/08158000")
     print("\n" + "=" * 70)
 
-    uvicorn.run(app, host="0.0.0.0", port=8001, log_level="info")
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")

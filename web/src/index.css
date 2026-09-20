@@ -102,7 +102,24 @@ button { font-family: inherit; color: inherit; }
 
 /* Leaflet overrides — dark tiles, no attribution bar competing with UI */
 .leaflet-container { background: #0B1520; font-family: var(--font-ui); }
-.leaflet-control-attribution { display: none; }
+
+/* Esri's dark canvas is a light grey out of the box; pull it down to sit
+   with --abyss instead of glowing against it. Applied per tile layer via
+   className so the marker canvas pane is untouched. */
+.tile-dark {
+  filter: brightness(0.5) sepia(0.55) hue-rotate(172deg) saturate(1.5) contrast(1.06);
+}
+
+/* Attribution is required by both Esri's and OpenStreetMap's terms — it
+   used to be display:none here, which is not ours to switch off. Kept
+   quiet instead: small, muted, and out of the way of the time slider. */
+.leaflet-control-attribution {
+  background: rgba(7, 13, 20, 0.72) !important;
+  color: var(--silt-dim) !important;
+  font-size: 9px !important;
+  padding: 2px 6px !important;
+}
+.leaflet-control-attribution a { color: var(--silt-dim) !important; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

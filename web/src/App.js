@@ -95,19 +95,25 @@ export default function App() {
           isMobile={isMobile}
         />
 
-        <SearchToggle
-          open={searchOpen}
-          onToggle={() => setSearchOpen(o => !o)}
-          stationsLoading={stationsLoading}
-        >
-          <StationSearch
-            stations={stations}
-            onSelect={handleStationSelect}
-            selected={selectedStation}
-          />
-        </SearchToggle>
+        {/* On a phone the drawer is the whole screen, so the search toggle
+            would be a floating button on top of the forecast it just
+            opened — it sat over the station ID. Desktop keeps it: there
+            the drawer is a 380px panel and the map is still visible. */}
+        {!(isMobile && selectedStation) && (
+          <SearchToggle
+            open={searchOpen}
+            onToggle={() => setSearchOpen(o => !o)}
+            stationsLoading={stationsLoading}
+          >
+            <StationSearch
+              stations={stations}
+              onSelect={handleStationSelect}
+              selected={selectedStation}
+            />
+          </SearchToggle>
+        )}
 
-        <ForecastDrawer open={!!selectedStation} onClose={closeDrawer}>
+        <ForecastDrawer open={!!selectedStation} onClose={closeDrawer} isMobile={isMobile}>
           <ForecastPanel
             forecast={forecast}
             loading={forecastLoading}
@@ -163,15 +169,18 @@ function SearchToggle({ open, onToggle, stationsLoading, children }) {
   );
 }
 
-function ForecastDrawer({ open, onClose, children }) {
+function ForecastDrawer({ open, onClose, isMobile, children }) {
   return (
     <div style={{
       position: 'absolute',
       top: 0,
       right: 0,
       bottom: 0,
-      width: 380,
-      maxWidth: '90vw',
+      // Full width on a phone. 90vw left a ~40px strip of live map down the
+      // left edge — too narrow to read or tap, wide enough to leak the time
+      // slider out from behind the drawer and look like a rendering fault.
+      width: isMobile ? '100%' : 380,
+      maxWidth: '100%',
       background: 'var(--hull)',
       borderLeft: '1px solid var(--rule)',
       boxShadow: open ? 'var(--shadow-panel)' : 'none',
@@ -180,7 +189,11 @@ function ForecastDrawer({ open, onClose, children }) {
       display: 'flex',
       flexDirection: 'column',
       overflow: 'hidden',
-      zIndex: 800,
+      // Above Leaflet's own control pane (1000) on a phone, where the drawer
+      // covers the whole map: the attribution control otherwise printed
+      // itself across the bottom of the forecast. On desktop it stays below,
+      // so map controls keep working next to the open panel.
+      zIndex: isMobile ? 1100 : 800,
     }}>
       <div style={{
         display: 'flex', justifyContent: 'flex-end', padding: '8px 10px',
@@ -324,14 +337,23 @@ function ModelBadge({ health }) {
   if (!health?.model_loaded) return null;
 
   const family = String(health.model_type || '').split('_')[0] || 'Model';
-  const f1 = typeof health.mean_severity_f1 === 'number'
-    ? health.mean_severity_f1.toFixed(3) : null;
+
+  // Prefer HIGH F1 on gauges with real NWS flood stages. This badge used to
+  // show mean_severity_f1, which averages those together with the ~434
+  // gauges whose stages this project estimates — a number our own docs say
+  // not to quote (docs/fallback_threshold_calibration.md §7). If the API
+  // can't supply the official figure, the badge shows the model family
+  // alone rather than falling back to the misleading one.
+  const v = health.official_validation;
+  const f1 = typeof v?.high_f1 === 'number' ? v.high_f1.toFixed(2) : null;
 
   return (
     <span
       title={
         `${health.model_type} · ${health.stations_with_stages} stations` +
-        (health.mean_height_mae_ft ? ` · height MAE ${health.mean_height_mae_ft} ft` : '')
+        (health.mean_height_mae_ft ? ` · height MAE ${health.mean_height_mae_ft} ft` : '') +
+        (f1 ? `\nHIGH F1 ${f1} / CRITICAL F1 ${v.critical_f1.toFixed(2)} at T+1h, on ${v.population}`
+            : '')
       }
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 'var(--s2)',
@@ -343,7 +365,12 @@ function ModelBadge({ health }) {
       <span style={{ fontFamily: 'var(--font-label)', letterSpacing: '0.08em' }}>
         {family.toUpperCase()}
       </span>
-      {f1 && <span className="num" style={{ color: 'var(--silt-dim)' }}>F1 {f1}</span>}
+      {f1 && (
+        <span className="num" style={{ color: 'var(--silt-dim)' }}>
+          HIGH F1 {f1}
+          <span style={{ opacity: 0.7 }}> · NWS-stage gauges</span>
+        </span>
+      )}
     </span>
   );
 }
