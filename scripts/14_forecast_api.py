@@ -2450,10 +2450,15 @@ if __name__ == "__main__":
     print("=" * 70)
     print(f"\nModel:    {BUNDLE['model_type'] if BUNDLE else 'not loaded — run script 13'}")
     print(f"Stages:   {len(STAGES)} stations")
-    print(f"\nServer:   http://localhost:8001")
-    print(f"Docs:     http://localhost:8001/docs")
-    print(f"Example:  http://localhost:8001/example")
-    print(f"Live:     http://localhost:8001/live/08158000")
+    # 8001 is the default the dashboard expects. PORT is what nearly every
+    # host (Render, Railway, Fly, Heroku) injects, so honour it rather than
+    # needing a patch at deploy time; FLOODWATCH_PORT wins if both are set.
+    port = int(os.environ.get("FLOODWATCH_PORT") or os.environ.get("PORT") or 8001)
+
+    print(f"\nServer:   http://localhost:{port}")
+    print(f"Docs:     http://localhost:{port}/docs")
+    print(f"Example:  http://localhost:{port}/example")
+    print(f"Live:     http://localhost:{port}/live/08158000")
     print("\n" + "=" * 70)
 
-    uvicorn.run(app, host="0.0.0.0", port=8001, log_level="info")
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")

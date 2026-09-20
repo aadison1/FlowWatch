@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+Copy everything the API needs to serve forecasts into one self-contained
+directory, so it can run without the external drive.
+
+`data/` and `models/` are symlinks to NO NAME, but serving forecasts only
+touches a handful of files — the model bundle, the flood stages, two small
+lookup tables and the backtest summary. Roughly 137 MB, against ~7 GB of
+training data on the drive. Everything else there (the forecast dataset,
+raw gauge history, boundary geometry) exists for scripts 12/13/18/20/23/26
+and is never read at request time.
+
+The API resolves its paths through FLOODWATCH_DATA_DIR / FLOODWATCH_MODELS_DIR,
+so pointing those at the exported bundle is all that's needed. This is also
+the artifact to deploy when the system gets hosted: it is the whole runtime.
+
+Usage:
+  python3 scripts/27_export_runtime_bundle.py [DEST]     # default ./runtime_bundle
+  python3 scripts/27_export_runtime_bundle.py --check DEST
+"""
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+DATA_DIR   = Path("data")
+MODELS_DIR = Path("models")
+
+# (source, path inside the bundle, required?) — mirrors the DATA_DIR /
+# MODELS_DIR constants at the top of scripts/14_forecast_api.py. If that
+# file learns to read something new at request time, add it here too or the
+# bundle silently serves a degraded API.
+FILES = [
+    (MODELS_DIR / "forecast_model_xgb.pkl",                    "models/forecast_model_xgb.pkl",                    True),
+    (MODELS_DIR / "forecast_training_summary.json",            "models/forecast_training_summary.json",            True),
+    (DATA_DIR / "raw/flood_stages.csv",                        "data/raw/flood_stages.csv",                        True),
+    (DATA_DIR / "raw/nhd/upstream_pairs.json",                 "data/raw/nhd/upstream_pairs.json",                 False),
+    (DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv", "data/raw/precipitation/asos/_usgs_to_asos_map.csv", False),
+    (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
+]
+
+OPTIONAL_NOTE = {
+    "data/raw/nhd/upstream_pairs.json":
+        "upstream-gauge features fall back to null without it",
+    "data/raw/precipitation/asos/_usgs_to_asos_map.csv":
+        "live precipitation features fall back to null without it",
+    "data/backtest_results.json":
+        "the dashboard's HIGH F1 badge renders nothing without it",
+}
+
+
+def human(n: int) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} KB"
+
+
+def check(dest: Path) -> int:
+    """Verify a bundle is complete and parseable. Returns an exit code."""
+    print(f"Checking {dest}...")
+    missing, total = [], 0
+    for _, rel, required in FILES:
+        p = dest / rel
+        if p.exists():
+            total += p.stat().st_size
+            print(f"  ✓ {rel}  ({human(p.stat().st_size)})")
+        elif required:
+            missing.append(rel)
+            print(f"  ✗ {rel}  MISSING — required")
+        else:
+            print(f"  ·  {rel}  absent — {OPTIONAL_NOTE.get(rel, 'optional')}")
+
+    stages = dest / "data/raw/flood_stages.csv"
+    if stages.exists():
+        n = sum(1 for _ in stages.open()) - 1
+        print(f"  ✓ flood stages parse: {n} stations")
+    backtest = dest / "data/backtest_results.json"
+    if backtest.exists():
+        try:
+            srcs = json.loads(backtest.read_text()).get("by_threshold_source", {})
+            print(f"  ✓ backtest parse: {', '.join(sorted(srcs)) or 'no sources'}")
+        except json.JSONDecodeError as e:
+            print(f"  ✗ backtest is not valid JSON ({e})")
+            missing.append("data/backtest_results.json")
+
+    print(f"\n  total {human(total)}")
+    if missing:
+        print(f"\n✗ incomplete: {len(missing)} required file(s) missing")
+        return 1
+    print("\n✓ bundle is complete")
+    return 0
+
+
+def export(dest: Path) -> int:
+    if not DATA_DIR.exists() or not MODELS_DIR.exists():
+        print("✗ data/ or models/ is not readable — is the NO NAME drive mounted?")
+        return 1
+
+    print(f"Exporting runtime bundle to {dest}...\n")
+    total = 0
+    for src, rel, required in FILES:
+        out = dest / rel
+        if not src.exists():
+            if required:
+                print(f"  ✗ {src} missing — required, aborting")
+                return 1
+            print(f"  ·  skipped {rel} — {OPTIONAL_NOTE.get(rel, 'optional')}")
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, out)
+        total += out.stat().st_size
+        print(f"  ✓ {rel}  ({human(out.stat().st_size)})")
+
+    # The API writes its statewide snapshot here; without it the first
+    # refresh cycle logs a failed write on every run.
+    (dest / "data/cache").mkdir(parents=True, exist_ok=True)
+
+    print(f"\n✓ {human(total)} exported. Run the API against it with:\n")
+    print(f'  FLOODWATCH_DATA_DIR="{(dest / "data").resolve()}" \\')
+    print(f'  FLOODWATCH_MODELS_DIR="{(dest / "models").resolve()}" \\')
+    print(f'  python3 scripts/14_forecast_api.py\n')
+    print("Live forecasts still need network access (USGS NWIS, and IEM for")
+    print("precipitation) — the bundle replaces the drive, not the internet.")
+    print("Re-export after any retrain: a stale bundle serves the old model")
+    print("with no warning.")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("dest", nargs="?", default="runtime_bundle")
+    ap.add_argument("--check", action="store_true",
+                    help="verify an existing bundle instead of writing one")
+    args = ap.parse_args()
+    dest = Path(args.dest)
+    return check(dest) if args.check else export(dest)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

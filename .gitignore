@@ -42,3 +42,6 @@ CLAUDE.md
 
 # Local task/scratch artifacts
 *.output
+
+# Runtime bundles exported by scripts/27 (~142MB of model + lookups)
+runtime_bundle/
