@@ -11,6 +11,7 @@ caught here rather than at a demo.
 
 import json
 from importlib import import_module
+from pathlib import Path
 
 import pytest
 
@@ -76,7 +77,31 @@ def test_bundle_file_list_covers_every_api_runtime_path():
     """
     api = import_module("14_forecast_api")
     bundled = {rel for _, rel, _ in bundle_mod.FILES}
-    for attr in ("STAGES_FILE", "ASOS_MAP_FILE", "UPSTREAM_FILE"):
+
+    # Discovered rather than listed. The previous version named three
+    # attributes by hand and so was subject to exactly the drift it exists to
+    # catch: HORIZON_FILE was added to the API in 2026-09 and this test would
+    # have stayed green with it missing from the bundle, which presents as
+    # every gauge silently reporting horizon UNKNOWN in production.
+    WRITE_ONLY = {
+        # a cache the API writes and can rebuild; not a runtime input
+        "STATEWIDE_CACHE_FILE",
+    }
+    checked = []
+    for attr in dir(api):
+        if not attr.endswith("_FILE") or attr in WRITE_ONLY:
+            continue
         path = getattr(api, attr)
-        rel = "data/" + str(path).split("data/", 1)[-1] if "data/" in str(path) else str(path)
-        assert rel in bundled, f"{attr} ({path}) is read at runtime but not exported by scripts/27"
+        if not isinstance(path, Path):
+            continue
+        s = str(path)
+        if "data/" not in s and "models/" not in s:
+            continue
+        key = "data/" if "data/" in s else "models/"
+        rel = key + s.split(key, 1)[-1]
+        checked.append(attr)
+        assert rel in bundled, (
+            f"{attr} ({path}) is read at runtime but not exported by scripts/27 — "
+            f"the bundle would be quietly incomplete and only fail once the "
+            f"drive is gone")
+    assert len(checked) >= 4, f"expected to discover several runtime paths, got {checked}"
