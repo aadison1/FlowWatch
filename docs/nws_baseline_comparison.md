@@ -458,12 +458,40 @@ above a creek whose middle 99% of readings span 0.76 ft. It observed NONE for
 17,471 of 17,485 test hours. The stages are essentially noise thresholds, and
 the model crosses them on noise.
 
-This is a screenable class, not a mystery: **71 of 792 gauges have an
-action→major span under 3 ft, and 65 of those 71 have estimated stages.** The
-extremes are self-evidently broken — Stoneledge Div nr Manchaca spans 0.12 ft
-between action and major, S Fk Guadalupe nr Hunt 0.15 ft. A width screen on the
-stage band would suppress the worst of them without touching a single official
-gauge, and is the cheapest available improvement to the false alarm rate.
+**A stage-band width screen looked like the obvious fix and it is not.**
+71 of 792 gauges have an action→major span under 3 ft and 65 of those are
+estimated, so screening on width is tempting — Stoneledge Div nr Manchaca
+spans 0.12 ft between action and major. Tested against the cached episodes it
+is a bad trade: a `span < 3 ft` screen removes 89.1% of unsupported alerts but
+also **23.6% of all real flood episodes**, and it catches six official gauges,
+two of which have real events. A narrow band means the river's range is
+compressed, not that its thresholds are meaningless.
+
+What actually distinguishes the bad gauges is **headroom** — how far the action
+stage sits above anything the river ever does, measured in river-widths:
+`(action_stage − median height) / (p99 − p1 of height)`. Alligator Ck scores
+3.74: its action stage is nearly four full operating ranges above the creek's
+median. Screening on that is a far better trade:
+
+| Screen | Gauges | Unsupported alerts removed | **Real events lost** |
+|---|---|---|---|
+| span < 3 ft | 64 | 89.1% | **23.6%** |
+| headroom > 3 river-widths | 161 | 75.5% | 4.1% |
+| <0.1% of record above action, estimated only | 132 | 77.3% | **2.7%** |
+
+But the honest headline is smaller than any screen: **Alligator Ck alone is 83
+of the 110 unsupported alerts (75.5%), and it has 4 real events out of 1,316
+statewide (0.3%).** There is no class to screen so much as one station to fix.
+Suppressing or re-deriving that single gauge buys three quarters of the
+available improvement at a cost of 0.3% of real episodes, and needs no
+threshold rebuild.
+
+Note that all three of these *suppress*, which runs against this project's
+standing preference that under-warning is the worse failure. The defensible
+default is to mark these gauges unreliable (`threshold_confidence`) and let the
+UI de-emphasise them, rather than silently dropping their alerts. Actually
+fixing the thresholds is a `scripts/11` change and costs a dataset rebuild plus
+a retrain (~16 h), which is why it has not been done here.
 
 ### Caveats
 
@@ -520,10 +548,11 @@ specifically:**
    next to "none of them were raised on a quiet river, and 90% were raised
    with the river one class below — including nine on the Trinity at Dallas
    when it topped out 0.95 ft short."
-3. **Suppress the degenerate estimated gauges before any demo.** One gauge
-   with a 2.76 ft stage band generates 75% of the system's unsupported alerts
-   statewide. That is a five-line fix and it removes the only category of
-   alert that cannot be defended in a room.
+3. **Deal with Alligator Ck before any demo.** That one gauge generates 75%
+   of the system's unsupported alerts statewide and holds 0.3% of its real
+   events. It is the only category of alert that cannot be defended in a room,
+   and it is one station, not a class — a stage-band screen was tested and
+   costs 23.6% of real episodes, so don't reach for one.
 
 ---
 
@@ -549,10 +578,13 @@ specifically:**
 4. **Expand beyond n=3.** Any gauge-year with an NWS FL.W and a real crest is
    a candidate event; this could be automated into dozens or hundreds of
    comparisons instead of three.
-4a. **Screen gauges by stage-band width** (opened by §5c). 71 of 792 gauges
-   have an action→major span under 3 ft and 65 of those are estimated; the
-   worst spans 0.12 ft. Suppressing or re-deriving them removes most of the
-   system's unsupported alerts. Cheapest available FAR improvement.
+4a. **Re-derive the high-headroom estimated gauges** (opened by §5c). Not by
+   stage-band width — that was tested and loses 23.6% of real episodes. By
+   headroom: gauges whose action stage sits >3 river-widths above their median,
+   where 75-77% of unsupported alerts live for 2.7-4.1% of real events, and
+   where one station (Alligator Ck, Conroe) is three quarters of the problem on
+   its own. Marking them via `threshold_confidence` is the no-rebuild version;
+   a real fix is a `scripts/11` change plus rebuild and retrain.
 4b. **Diagnose Dallas at long horizons** (opened by §5c). T+1h POD 1.00 →
    T+6h POD 0.11 at official Dallas gauges is a far steeper decay than the
    statewide official population (0.98 → 0.86). Urban flashy response versus

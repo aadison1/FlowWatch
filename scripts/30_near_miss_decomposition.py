@@ -28,6 +28,13 @@ came, using the observed severity during the episode window:
 `quiet` is the number that should worry anyone. `near_miss` is a calibration
 problem, not a credibility problem.
 
+It then evaluates candidate screens for suppressing the gauges that produce
+unsupported alerts, scored on what they would cost: the useful axis is not how
+many bad alerts a screen removes but how many real flood episodes it removes
+along with them. Screening on stage-band width fails that test badly; screening
+on "headroom" -- how far the action stage sits above anything the river
+actually does -- does not.
+
 Reads the episode intervals `scripts/29` cached, so it does not re-run the
 model and needs no GPU-scale time -- a couple of minutes over the parquets.
 
@@ -93,7 +100,7 @@ def main():
 
     # [scope][horizon][label] -> count
     counts = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
-    worst = defaultdict(list)   # per-station quiet-alert counts, for naming names
+    per_station = {}            # sid -> counts + the stats screens are built on
 
     files = sorted(f for f in DATASET_DIR.glob("*.parquet") if not f.name.startswith("."))
     for i, f in enumerate(files):
@@ -102,7 +109,8 @@ def main():
         if not needed:
             continue
         official = sources.get(sid) in ("nws", "nws_spatial")
-        cols = ["datetime"] + [f"target_severity_{h}h" for h in horizons]
+        cols = (["datetime", "target_height_1h"]
+                + [f"target_severity_{h}h" for h in horizons])
         try:
             df = pd.read_parquet(f, columns=cols)
         except Exception as e:
@@ -114,6 +122,23 @@ def main():
             continue
         hours_all = ((df["datetime"] - cl.EPOCH).dt.total_seconds() // 3600).to_numpy()
 
+        # Screen statistics, all from the gauge's own post-cutoff record.
+        obs = df["target_height_1h"].dropna()
+        row = sdf.loc[sdf.station_id.isin({sid, f.stem})]
+        stat = None
+        if len(obs) and len(row):
+            r = row.iloc[0]
+            spread = max(obs.quantile(.99) - obs.quantile(.01), 1e-6)
+            stat = {
+                "official": bool(official),
+                "source": r["source"],
+                "span_ft": float(r["major_stage"] - r["action_stage"]),
+                # how far the action stage sits above normal, in river-widths
+                "headroom": float((r["action_stage"] - obs.median()) / spread),
+                "frac_above_action": float((obs >= r["action_stage"]).mean()),
+                "alerts": 0, "events": 0, "quiet": 0, "near_miss": 0, "low": 0,
+            }
+
         for h in horizons:
             entry = cache.get(f"{args.rule}|{h}", {}).get(sid)
             if not entry:
@@ -122,6 +147,9 @@ def main():
             valid = np.isfinite(y)
             hours, sev = hours_all[valid], y[valid]
             events = [tuple(e) for e in entry["events"]]
+            if stat is not None and h == horizons[0]:
+                stat["alerts"] = len(entry["alerts"])
+                stat["events"] = len(events)
 
             tol = ep.MATCH_TOLERANCE_H
             for a0, a1 in entry["alerts"]:
@@ -136,8 +164,12 @@ def main():
                     counts["official"][h][label] += 1
                 if counties.get(sid) == cl.DALLAS_FIPS:
                     counts["dallas"][h][label] += 1
-                if label == "quiet" and h == horizons[0]:
-                    worst[sid] += [1]
+                if stat is not None and h == horizons[0]:
+                    stat[label] += 1
+
+        if stat is not None:
+            stat["name"] = str(names.get(sid, ""))[:40]
+            per_station[sid] = stat
 
         if (i + 1) % 200 == 0:
             print(f"  [{i+1:4d}/{len(files)}]")
@@ -147,6 +179,7 @@ def main():
         "cutoff_utc": str(cutoff),
         "definition": {k: v for k, v in LABELS.items()},
         "counts": {s: {str(h): dict(d) for h, d in hs.items()} for s, hs in counts.items()},
+        "per_station": per_station,
     }
     Path(args.out).write_text(json.dumps(result, indent=2))
 
@@ -168,13 +201,51 @@ def main():
                   f"low {lo:5d} ({lo/tot:5.1%})   "
                   f"quiet {q:5d} ({q/tot:5.1%})")
 
-    print("\n" + "=" * 70)
-    print(f"GAUGES WITH THE MOST UNSUPPORTED (quiet) ALERTS — T+{horizons[0]}h")
-    print("=" * 70)
-    top = sorted(((sum(v), k) for k, v in worst.items()), reverse=True)[:12]
-    for n, sid in top:
-        print(f"  {sid:11s} {str(names.get(sid,''))[:40]:40s} "
-              f"{sources.get(sid,'?'):18s} {n:4d}")
+    ps = pd.DataFrame(per_station).T
+    if len(ps):
+        for c in ("quiet", "alerts", "events", "span_ft", "headroom",
+                  "frac_above_action"):
+            ps[c] = pd.to_numeric(ps[c])
+
+        print("\n" + "=" * 70)
+        print(f"GAUGES WITH THE MOST UNSUPPORTED (quiet) ALERTS — T+{horizons[0]}h")
+        print("=" * 70)
+        top = ps.nlargest(10, "quiet")
+        print(f"  {'station':11s} {'name':34s} {'source':18s} "
+              f"{'span':>6s} {'headrm':>7s} {'alerts':>6s} {'events':>6s} {'quiet':>5s}")
+        for sid, r in top.iterrows():
+            print(f"  {sid:11s} {str(r['name'])[:34]:34s} {str(r['source']):18s} "
+                  f"{r.span_ft:6.2f} {r.headroom:7.2f} {int(r.alerts):6d} "
+                  f"{int(r.events):6d} {int(r.quiet):5d}")
+
+        print("\n" + "=" * 70)
+        print("CANDIDATE SCREENS — what each would cost")
+        print("=" * 70)
+        print("  A screen is only worth it if it removes unsupported alerts")
+        print("  much faster than it removes real floods.\n")
+        tq, te, ta = ps.quiet.sum(), ps.events.sum(), ps.alerts.sum()
+        print(f"  {'screen':>44s} {'n':>4s} {'quiet cut':>10s} "
+              f"{'EVENTS LOST':>12s} {'alerts cut':>11s}")
+        est = ~ps.official.astype(bool)
+        for lab, m in [
+            ("stage-band span < 3 ft",              ps.span_ft < 3),
+            ("stage-band span < 1 ft",              ps.span_ft < 1),
+            ("headroom > 1 river-width",            ps.headroom > 1),
+            ("headroom > 2 river-widths",           ps.headroom > 2),
+            ("headroom > 3 river-widths",           ps.headroom > 3),
+            ("headroom > 3, estimated only",        (ps.headroom > 3) & est),
+            ("<0.1% of record above action, est.",  (ps.frac_above_action < 0.001) & est),
+        ]:
+            s = ps[m]
+            print(f"  {lab:>44s} {len(s):4d} {100*s.quiet.sum()/tq:9.1f}% "
+                  f"{100*s.events.sum()/te:11.1f}% {100*s.alerts.sum()/ta:10.1f}%")
+
+        worst_sid = ps.quiet.idxmax()
+        w = ps.loc[worst_sid]
+        print(f"\n  For comparison, suppressing the single worst gauge "
+              f"({worst_sid}, {str(w['name'])[:26]}):")
+        print(f"  {'':>44s} {1:4d} {100*w.quiet/tq:9.1f}% "
+              f"{100*w.events/te:11.1f}% {100*w.alerts/ta:10.1f}%")
 
     print(f"\n✓ Saved {args.out}")
 
