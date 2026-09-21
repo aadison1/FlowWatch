@@ -3,12 +3,14 @@ import TexasMap from './components/TexasMap';
 import ForecastPanel from './components/ForecastPanel';
 import AlertBanner from './components/AlertBanner';
 import StationSearch from './components/StationSearch';
+import CountyPanel from './components/CountyPanel';
 import TimeSlider from './components/TimeSlider';
 import { useForecast } from './hooks/useForecast';
 import { useStations } from './hooks/useStations';
 import { useSeverityCurrent } from './hooks/useSeverityCurrent';
 import { useStatewideForecast } from './hooks/useStatewideForecast';
 import { useIsMobile } from './hooks/useIsMobile';
+import { useCounties } from './hooks/useCounties';
 import { useHealth } from './hooks/useHealth';
 import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR } from './constants/severity';
 
@@ -18,6 +20,8 @@ export default function App() {
   const [selectedStation, setSelectedStation] = useState(null);
   const [alertBanner, setAlertBanner] = useState(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [countyOpen, setCountyOpen] = useState(false);
+  const [selectedFips, setSelectedFips] = useState(null);
   const [activeHour, setActiveHour] = useState(0);
   const [sliderPlaying, setSliderPlaying] = useState(false);
 
@@ -25,6 +29,7 @@ export default function App() {
   const { severityData } = useSeverityCurrent(API_BASE);
   const { statewideData } = useStatewideForecast(API_BASE);
   const { health, connected } = useHealth(API_BASE);
+  const { counties } = useCounties(statewideData);
   const { forecast, loading: forecastLoading, error: forecastError } =
     useForecast(API_BASE, selectedStation);
 
@@ -47,6 +52,7 @@ export default function App() {
   const handleStationSelect = useCallback((station) => {
     setSelectedStation(station);
     setSearchOpen(false);
+    setCountyOpen(false);
   }, []);
 
   const closeDrawer = useCallback(() => setSelectedStation(null), []);
@@ -56,6 +62,7 @@ export default function App() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       <Header
         severityData={severityData}
+        statewideData={statewideData}
         isMobile={isMobile}
         health={health}
         connected={connected}
@@ -100,9 +107,27 @@ export default function App() {
             opened — it sat over the station ID. Desktop keeps it: there
             the drawer is a 380px panel and the map is still visible. */}
         {!(isMobile && selectedStation) && (
+          <CountyToggle
+            open={countyOpen}
+            onToggle={() => { setCountyOpen(o => !o); setSearchOpen(false); }}
+            label={selectedFips
+              ? (counties.find(c => c.fips === selectedFips)?.name || 'County')
+              : 'Counties'}
+          >
+            <CountyPanel
+              counties={counties}
+              selectedFips={selectedFips}
+              onSelectCounty={setSelectedFips}
+              onStationSelect={handleStationSelect}
+              isMobile={isMobile}
+            />
+          </CountyToggle>
+        )}
+
+        {!(isMobile && selectedStation) && (
           <SearchToggle
             open={searchOpen}
-            onToggle={() => setSearchOpen(o => !o)}
+            onToggle={() => { setSearchOpen(o => !o); setCountyOpen(false); }}
             stationsLoading={stationsLoading}
           >
             <StationSearch
@@ -126,6 +151,39 @@ export default function App() {
     </div>
   );
 }
+
+/**
+ * Sits beside the search control. Deliberately a peer of search rather than a
+ * mode: an EM opens "my county" the same way they'd open "find a gauge".
+ */
+function CountyToggle({ open, onToggle, label, children }) {
+  return (
+    <div style={{ position: 'absolute', top: 16, left: 150, zIndex: 900 }}>
+      <button onClick={onToggle} style={toggleButtonStyle}>
+        ⬓ {label}
+      </button>
+      {open && (
+        <div style={{
+          marginTop: 8, background: 'rgba(15, 25, 38, 0.97)',
+          border: '1px solid var(--rule)', borderRadius: 10,
+          padding: 'var(--s3)', backdropFilter: 'blur(8px)',
+        }}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const toggleButtonStyle = {
+  background: 'rgba(15, 25, 38, 0.92)',
+  border: '1px solid var(--rule)',
+  borderRadius: 10,
+  padding: '10px 14px',
+  color: 'var(--datum)',
+  fontSize: 13,
+  cursor: 'pointer',
+};
 
 function SearchToggle({ open, onToggle, stationsLoading, children }) {
   return (
@@ -217,7 +275,7 @@ function ForecastDrawer({ open, onClose, isMobile, children }) {
   );
 }
 
-function Header({ severityData, isMobile, health, connected }) {
+function Header({ severityData, statewideData, isMobile, health, connected }) {
   const [time, setTime] = useState(new Date());
   useEffect(() => {
     const t = setInterval(() => setTime(new Date()), 1000);
@@ -236,7 +294,7 @@ function Header({ severityData, isMobile, health, connected }) {
           <span style={wordmark}>FlowWatch</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s3)' }}>
-          <MapFreshness severityData={severityData} compact />
+          <MapFreshness severityData={severityData} statewideData={statewideData} compact />
           <StatusDot connected={connected} compact />
         </div>
       </header>
@@ -257,7 +315,7 @@ function Header({ severityData, isMobile, health, connected }) {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--s5)' }}>
         <ModelBadge health={health} />
-        <MapFreshness severityData={severityData} />
+        <MapFreshness severityData={severityData} statewideData={statewideData} />
         <span className="num" style={{ fontSize: 12, color: 'var(--silt-dim)' }}>
           {time.toISOString().slice(11, 19)} UTC
         </span>
@@ -305,21 +363,45 @@ function Mark({ size }) {
   );
 }
 
-function MapFreshness({ severityData, compact }) {
+/**
+ * Reports the OLDER of the map's two layers.
+ *
+ * Hour 0 colouring comes from /severity/current, which is cheap and fresh.
+ * Hours 1-6 come from the cached statewide forecast sweep, whose full refresh
+ * over 800 live stations can take longer than its own 15-minute interval — so
+ * a freshly started API genuinely serves an old forecast layer for a while.
+ * This used to read only the fresh one and announced "Map updated just now"
+ * while the slider, two inches below, said "1d ago". Reporting the worse of
+ * the two is the only version of this that is true at both ends of the
+ * slider.
+ */
+function MapFreshness({ severityData, statewideData, compact }) {
   const [, forceTick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => forceTick(x => x + 1), 30000);
     return () => clearInterval(t);
   }, []);
 
-  if (!severityData?.generated_utc) return null;
-  const ageMs = Date.now() - new Date(severityData.generated_utc).getTime();
-  const ageMin = Math.max(0, Math.round(ageMs / 60000));
-  const ageText = ageMin < 1 ? 'just now' : `${ageMin}m ago`;
+  const ages = [];
+  if (severityData?.generated_utc) {
+    ages.push((Date.now() - new Date(severityData.generated_utc).getTime()) / 60000);
+  }
+  if (statewideData?.age_seconds != null) ages.push(statewideData.age_seconds / 60);
+  if (!ages.length) return null;
+
+  const ageMin = Math.max(0, Math.round(Math.max(...ages)));
+  const stale = ageMin > 30;
+  const ageText = ageMin < 1 ? 'just now'
+    : ageMin < 90 ? `${ageMin}m ago`
+    : ageMin < 60 * 48 ? `${Math.round(ageMin / 60)}h ago`
+    : `${Math.round(ageMin / 1440)}d ago`;
 
   return (
-    <div style={{ fontSize: 11, color: 'var(--silt-dim)' }} title="Map coloring reflects a periodic statewide snapshot — clicking a gauge always fetches its live, current-moment forecast.">
-      {compact ? ageText : `Map updated ${ageText}`}
+    <div
+      style={{ fontSize: 11, color: stale ? 'var(--warn)' : 'var(--silt-dim)' }}
+      title="Oldest of the map's two layers: live severity for hour 0, and the periodic statewide sweep for hours 1-6. Clicking a gauge always fetches its live, current-moment forecast."
+    >
+      {stale && '⚠ '}{compact ? ageText : `Map updated ${ageText}`}
     </div>
   );
 }

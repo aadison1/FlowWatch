@@ -1,0 +1,99 @@
+import { rollupCounties } from './useCounties';
+
+/**
+ * County rollups. An emergency manager is responsible for a county, not for
+ * Texas, so this is the unit the dashboard has to get right.
+ */
+
+const st = (fips, name, cur, peak, extra = {}) => ({
+  station_id: `s${Math.random()}`,
+  county_code: fips,
+  county_name: name,
+  current_severity: cur,
+  peak_severity: peak,
+  data_status: 'OK',
+  ...extra,
+});
+
+function asMap(list) {
+  const out = {};
+  list.forEach((s, i) => { out[`id${i}`] = s; });
+  return out;
+}
+
+test('no statewide data yields no counties rather than throwing', () => {
+  expect(rollupCounties(undefined).counties).toEqual([]);
+  expect(rollupCounties(null).counties).toEqual([]);
+});
+
+test('groups stations by county', () => {
+  const { counties } = rollupCounties(asMap([
+    st('48113', 'Dallas County', 'NONE', 'NONE'),
+    st('48113', 'Dallas County', 'NONE', 'NONE'),
+    st('48201', 'Harris County', 'NONE', 'NONE'),
+  ]));
+  expect(counties).toHaveLength(2);
+  expect(counties.find(c => c.fips === '48113').stations).toHaveLength(2);
+});
+
+test('county severity is the worst of its gauges, not the first or the average', () => {
+  const { byFips } = rollupCounties(asMap([
+    st('48113', 'Dallas County', 'NONE', 'NONE'),
+    st('48113', 'Dallas County', 'LOW', 'CRITICAL'),
+    st('48113', 'Dallas County', 'NONE', 'MODERATE'),
+  ]));
+  expect(byFips['48113'].worstPeak).toBe('CRITICAL');
+  expect(byFips['48113'].worstNow).toBe('LOW');
+});
+
+test('worst counties sort first so trouble is never below the fold', () => {
+  const { counties } = rollupCounties(asMap([
+    st('48001', 'Anderson County', 'NONE', 'NONE'),
+    st('48201', 'Harris County', 'NONE', 'HIGH'),
+    st('48113', 'Dallas County', 'NONE', 'MODERATE'),
+  ]));
+  expect(counties.map(c => c.name)).toEqual([
+    'Harris County', 'Dallas County', 'Anderson County',
+  ]);
+});
+
+test('counties at equal severity sort alphabetically', () => {
+  const { counties } = rollupCounties(asMap([
+    st('48201', 'Harris County', 'NONE', 'NONE'),
+    st('48113', 'Dallas County', 'NONE', 'NONE'),
+  ]));
+  expect(counties.map(c => c.name)).toEqual(['Dallas County', 'Harris County']);
+});
+
+test('stations with no county are skipped, not grouped under a blank county', () => {
+  const { counties } = rollupCounties(asMap([
+    st('', '', 'NONE', 'CRITICAL'),
+    st('48113', 'Dallas County', 'NONE', 'NONE'),
+  ]));
+  expect(counties).toHaveLength(1);
+  expect(counties[0].fips).toBe('48113');
+});
+
+test('a dark gauge still counts as a gauge but not as reporting', () => {
+  const { byFips } = rollupCounties(asMap([
+    st('48113', 'Dallas County', 'NONE', 'NONE'),
+    st('48113', 'Dallas County', 'NONE', 'NONE', { data_status: 'OUTAGE' }),
+  ]));
+  expect(byFips['48113'].stations).toHaveLength(2);
+  expect(byFips['48113'].reporting).toBe(1);
+});
+
+test('an unknown severity string does not outrank a real one', () => {
+  const { byFips } = rollupCounties(asMap([
+    st('48113', 'Dallas County', 'NONE', 'HIGH'),
+    st('48113', 'Dallas County', 'NONE', 'WAT'),
+  ]));
+  expect(byFips['48113'].worstPeak).toBe('HIGH');
+});
+
+test('a snapshot without county_code produces nothing rather than a fake county', () => {
+  // The pre-schema-2 statewide cache had no county fields at all. Showing
+  // one giant unnamed county would have been worse than showing none.
+  const legacy = asMap([{ station_id: 'a', current_severity: 'NONE', peak_severity: 'NONE' }]);
+  expect(rollupCounties(legacy).counties).toEqual([]);
+});

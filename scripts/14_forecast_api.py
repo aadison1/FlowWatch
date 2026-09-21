@@ -2289,6 +2289,16 @@ def severity_current():
 STATEWIDE_CACHE_FILE = DATA_DIR / "cache" / "statewide_snapshot.json"
 STATEWIDE_REFRESH_INTERVAL_S = 900   # 15 min — see timed dry-run note below
 
+# Bump whenever a field is added to or changed in a per-station snapshot entry.
+# The cache is persisted to disk and reloaded at startup, so without this an
+# API that has learned to emit a new field happily serves a snapshot written
+# by an older build that lacks it — which is not a crash, it is a feature
+# silently missing. That is exactly what happened when county_code was added:
+# the county panel rendered "0 counties" against a day-old cache and looked
+# like a frontend bug.
+#   2 — added county_code, county_name, station_name, max_reliable_horizon_h
+STATEWIDE_SNAPSHOT_SCHEMA = 2
+
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
 
@@ -2342,6 +2352,8 @@ def run_statewide_forecast_refresh() -> None:
                 # --counties filter matches nothing at all — which presents as
                 # silence during a flood, not as an error.
                 "county_code": (STAGES.get(sid) or {}).get("county_code", ""),
+                "county_name": (STAGES.get(sid) or {}).get("county_name", ""),
+                "station_name": (STAGES.get(sid) or {}).get("station_name", ""),
                 "max_reliable_horizon_h": fc.max_reliable_horizon_h,
                 # Slim enough for an 800-station payload, but enough for the
                 # map to mark a station as reporting on a dead gauge rather
@@ -2363,6 +2375,7 @@ def run_statewide_forecast_refresh() -> None:
             continue
 
     result = {
+        "snapshot_schema": STATEWIDE_SNAPSHOT_SCHEMA,
         "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "station_count": len(station_ids),
         "forecast_count": len(snapshot),
@@ -2403,7 +2416,23 @@ def _run_startup_tasks() -> None:
     global _STATEWIDE_CACHE
     if STATEWIDE_CACHE_FILE.exists():
         try:
-            _STATEWIDE_CACHE = json.loads(STATEWIDE_CACHE_FILE.read_text())
+            cached = json.loads(STATEWIDE_CACHE_FILE.read_text())
+            if cached.get("snapshot_schema") != STATEWIDE_SNAPSHOT_SCHEMA:
+                # Serve it anyway, but say so. Discarding was the first
+                # instinct and it is worse: a full refresh across 800 live
+                # gauges takes on the order of the refresh interval itself
+                # (IEM rate-limits the precipitation prefetch), so refusing
+                # the cache costs the user the entire forecast layer for
+                # minutes after every restart in order to avoid one panel
+                # being empty. Consumers of the newer fields already degrade
+                # gracefully — the county panel says "no county data yet"
+                # rather than inventing one.
+                print(f"[statewide] cache was written for schema "
+                      f"{cached.get('snapshot_schema')}, this build expects "
+                      f"{STATEWIDE_SNAPSHOT_SCHEMA}; serving it as "
+                      f"schema_outdated until the next refresh")
+                cached["schema_outdated"] = True
+            _STATEWIDE_CACHE = cached
         except Exception:
             _STATEWIDE_CACHE = None
     threading.Thread(target=_statewide_refresh_loop, daemon=True).start()
@@ -2430,6 +2459,9 @@ def forecast_statewide():
     return {
         **cache,
         "age_seconds": int(age_s),
+        # True when this snapshot predates a field the current build emits.
+        # Consumers that need a newer field should degrade, not guess.
+        "schema_outdated": bool(cache.get("schema_outdated", False)),
         # Past ~2.5x the refresh interval, something's wrong with the
         # background loop (or it's mid-cycle on a slow run) — keep serving
         # the last-good snapshot rather than blanking the map, but flag it.

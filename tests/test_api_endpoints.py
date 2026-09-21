@@ -345,3 +345,64 @@ def test_severity_current_forwards_gauge_data_quality(client, api_module, monkey
     assert entry["data_status"] == "OUTAGE", "a 13h-old reading must not read as healthy"
     assert entry["gauge_dark_while_rising"] is True, "rising + offline is the Harvey case"
     assert entry["reading_age_minutes"] > stale_hours * 60 - 5
+
+
+# ── statewide snapshot schema ─────────────────────────────────────
+
+def test_statewide_snapshot_schema_is_versioned():
+    """
+    The statewide sweep is persisted to disk and reloaded at startup, so an
+    API that has learned to emit a new per-station field will happily serve a
+    snapshot written by an older build that lacks it. That is not a crash —
+    it is a feature silently missing. It happened when county_code was added:
+    the county panel rendered "0 counties" and looked like a frontend bug.
+    """
+    from importlib import import_module
+    api = import_module("14_forecast_api")
+    assert isinstance(api.STATEWIDE_SNAPSHOT_SCHEMA, int)
+    assert api.STATEWIDE_SNAPSHOT_SCHEMA >= 2
+
+
+def test_outdated_cache_is_served_but_flagged(tmp_path, monkeypatch):
+    from importlib import import_module
+    import json as _json
+    api = import_module("14_forecast_api")
+
+    cache = tmp_path / "statewide_snapshot.json"
+    cache.write_text(_json.dumps({
+        "snapshot_schema": api.STATEWIDE_SNAPSHOT_SCHEMA - 1,
+        "stations": {"1": {"station_id": "1"}},
+    }))
+    monkeypatch.setattr(api, "STATEWIDE_CACHE_FILE", cache)
+    monkeypatch.setattr(api, "_STATEWIDE_CACHE", None)
+    monkeypatch.setattr(api.threading, "Thread", lambda *a, **k:
+                        type("T", (), {"start": lambda self: None})())
+
+    api._run_startup_tasks()
+    # Serving it is the right call: a full refresh takes on the order of the
+    # refresh interval, so discarding costs the whole forecast layer for
+    # minutes after every restart to avoid one panel being empty. Consumers
+    # of newer fields degrade on their own.
+    assert api._STATEWIDE_CACHE is not None
+    assert api._STATEWIDE_CACHE["schema_outdated"] is True
+
+
+def test_current_schema_cache_is_loaded(tmp_path, monkeypatch):
+    from importlib import import_module
+    import json as _json
+    api = import_module("14_forecast_api")
+
+    cache = tmp_path / "statewide_snapshot.json"
+    cache.write_text(_json.dumps({
+        "snapshot_schema": api.STATEWIDE_SNAPSHOT_SCHEMA,
+        "stations": {"1": {"station_id": "1"}},
+    }))
+    monkeypatch.setattr(api, "STATEWIDE_CACHE_FILE", cache)
+    monkeypatch.setattr(api, "_STATEWIDE_CACHE", None)
+    monkeypatch.setattr(api.threading, "Thread", lambda *a, **k:
+                        type("T", (), {"start": lambda self: None})())
+
+    api._run_startup_tasks()
+    assert api._STATEWIDE_CACHE is not None
+    assert "1" in api._STATEWIDE_CACHE["stations"]
+    assert not api._STATEWIDE_CACHE.get("schema_outdated")
