@@ -90,6 +90,13 @@ succeeding). Until an automated pipeline exists:
    pitch quotes, so a retrain that moves it should be known about before the
    model goes live. Full sweep is ~20 min; the default run alone is enough
    for a regression check.
+8. **Re-run scripts 29 and 30** (county alert load, false-alarm
+   decomposition) and refresh §5c. Script 29 re-runs the model (~20 min) and
+   rewrites `data/episode_intervals.json`; script 30 reads that cache and
+   takes ~2 min, so run them in that order. These carry the Dallas County
+   numbers the pitch quotes, including the finding that T+6h is currently
+   unusable there — if a retrain moves that, it changes what can be claimed
+   in a room, which is the highest-stakes number this project produces.
 
 ## Reported severity is not purely the classifier's output
 

@@ -350,9 +350,138 @@ neither is miscounting.
   warning is natively an episode with an issuance and an expiry, whereas
   matching it to station-hours never had an obvious denominator.
 - **Per-gauge, not per-operator.** A county EM watching 12 gauges sees the sum
-  of 12 gauges' alert streams, and correlated false alarms across a basin
-  during one storm may feel like one event rather than twelve. Statewide and
-  per-county episode counts are a natural extension and are not computed here.
+  of 12 gauges' alert streams. Measured 2026-09-21 in §5c: the correlation is
+  weaker than expected (median clustering factor 1.00), so the per-gauge sum is
+  close to the real notification load, and Dallas County specifically runs five
+  times the statewide official-gauge alert rate. §5c also decomposes these
+  false alarms by how high the river actually got — which is the context this
+  section's percentage lacks.
+
+---
+
+## 5c. County-level alert load, and what the false alarms were wrong by
+
+§5b measures a gauge. Nobody is assigned a gauge. Dallas County has 18 USGS
+gauges (5 with official NWS flood stages) and Harris County has 55, and what a
+county EM experiences is their summed alert stream. `scripts/29` rebuilds the
+§5b episodes with hours indexed from a common epoch so intervals from different
+gauges can be unioned, then reports per county both the raw stream (one page
+per gauge) and the unioned one (a storm lighting five gauges is one county
+alert). `scripts/30` then asks what the false alerts were actually wrong by.
+
+**The county numbers are worse than §5b, and Dallas is worse than the state.**
+That has to be said first, because it is the number the pitch target will
+experience.
+
+### Dallas County — shipped rule, post-cutoff, genuinely unseen
+
+| Scope | Horizon | County alerts/yr | False/yr | County FAR | County POD | Events |
+|---|---|---|---|---|---|---|
+| 5 official gauges | T+1h | 14.1 | 10.7 | **75.7%** | **100%** (9/9) | 9 |
+| 5 official gauges | T+3h | 13.8 | 11.8 | 86.1% | 66.7% | 9 |
+| 5 official gauges | T+6h | 7.6 | 7.3 | 95.0% | 11.1% | 9 |
+| all 17 gauges | T+1h | 18.7 | 11.5 | 61.2% | 100% (19/19) | 19 |
+| all 17 gauges | T+6h | 13.8 | 9.9 | 72.2% | 52.6% | 19 |
+
+Dallas's official gauges produce **2.9 alerts per gauge-year against a
+statewide official-gauge average of 0.59** — five times the rate — at 75.7%
+false rather than §5b's 36.7%. At T+1h the county caught every one of its nine
+real HIGH+ episodes; at T+6h it caught one of nine. **A 6-hour Dallas forecast
+is, on this evidence, not usable: 19 of 20 alerts wrong and 8 of 9 floods
+missed.** The README's promise of "6 hours of advance warning" is carried by
+the statewide official-gauge population; it does not hold in Dallas County on
+this evidence, and a pitch that leads with six hours there will not survive
+the first backtest an emergency manager asks for.
+
+Statewide, across 185 counties: the median county sees 0.8 county alerts/yr
+(0.4 false) at T+1h. Dallas is an outlier at the busy end, behind Montgomery
+(33/yr, 93% false), Harris (25/yr, 67%), Cameron and Liberty.
+
+### Clustering barely helps, which was not the expected answer
+
+The hypothesis behind unioning was that basin-wide storms would collapse many
+gauge alerts into few county alerts. They mostly don't. Median clustering
+factor is **1.00** and the mean 1.35; Dallas's official gauges run 1.03. Only
+where many gauges sit on one reach does it bite — Brazoria 3.38, Orange 2.17,
+Hunt 2.12. **Alerts arrive as separate interruptions, so the raw per-gauge sum
+is close to the real notification load.** Collapsing them in the UI is
+therefore a product decision worth making deliberately, not a property the
+data hands over for free.
+
+### The reframe: almost none of these false alarms are fabrications
+
+A 75.7% false alarm rate reads like a system crying wolf at a dry riverbed.
+That is not what is happening, and `scripts/30` separates the two by asking how
+high the river actually got during each false alert:
+
+| Scope | Horizon | near-miss (reached MODERATE) | low | **quiet (never left NONE)** |
+|---|---|---|---|---|
+| official | T+1h | 83.2% | 16.8% | **0.0%** (0 of 185) |
+| official | T+3h | 80.4% | 17.4% | **2.2%** |
+| official | T+6h | 78.8% | 16.7% | **4.5%** |
+| Dallas | T+1h | 90.2% | 9.8% | **0.0%** (0 of 41) |
+| Dallas | T+6h | 76.3% | 18.4% | 5.3% |
+| all gauges | T+1h | 70.6% | 14.3% | 15.0% |
+| all gauges | T+6h | 58.7% | 19.4% | 21.9% |
+
+**Not one of the 185 false alarms at official-stage gauges at T+1h was raised
+while the river was at baseline.** Every one happened with the river genuinely
+elevated, and 83% of them with it one severity class below the alert. In
+Dallas, 0 of 41.
+
+The clearest case is the gauge that matters most for this pitch. **Trinity Rv
+at Dallas (08057000) contributes 9 of the county's 37 official-gauge alerts and
+every one scores false — a 100% false alarm rate on the flagship gauge. The
+river peaked at 37.05 ft against a 38.0 ft moderate stage.** It missed HIGH by
+0.95 ft on a gauge that ranged 11.5–37.1 ft over the test period. These are
+classifier calls, not threshold escalation (`classifier` and `shipped` agree at
+all three horizons there), so this is not an artifact of the §5a reconciliation
+rule.
+
+That is a calibration problem, not a credibility problem, and the distinction
+survives contact with an emergency manager in a way the raw percentage does
+not: *"it warned while the Trinity was a foot under moderate flood stage"* is a
+defensible miss. **Quote §5c's decomposition alongside the FAR, never the FAR
+alone** — and never the reverse either, because the near-miss framing is only
+honest while the `quiet` column stays near zero.
+
+### Where the fabrications actually live
+
+The `quiet` alerts — 15% of all-gauge false alarms at T+1h — are concentrated
+almost entirely in estimated-threshold gauges, and overwhelmingly in one:
+
+**Alligator Ck at TX 105, Conroe (08067656) produced 83 of the 110 statewide
+unsupported alerts at T+1h — 75% of them, from one gauge.** It is
+`calibrated_recent`, the weakest threshold category. Its four flood stages are
+packed into a **2.76 ft band** (action 167.23, major 169.99) sitting 2.83 ft
+above a creek whose middle 99% of readings span 0.76 ft. It observed NONE for
+17,471 of 17,485 test hours. The stages are essentially noise thresholds, and
+the model crosses them on noise.
+
+This is a screenable class, not a mystery: **71 of 792 gauges have an
+action→major span under 3 ft, and 65 of those 71 have estimated stages.** The
+extremes are self-evidently broken — Stoneledge Div nr Manchaca spans 0.12 ft
+between action and major, S Fk Guadalupe nr Hunt 0.15 ft. A width screen on the
+stage band would suppress the worst of them without touching a single official
+gauge, and is the cheapest available improvement to the false alarm rate.
+
+### Caveats
+
+- **County POD is lenient.** A county alert is a hit if it overlaps any county
+  event, so one gauge alerting falsely while a *different* gauge in the county
+  floods scores as a hit. The county was correctly told something was
+  happening; the wrong gauge was named. County POD therefore reads better than
+  per-gauge POD by construction, and per-gauge §5b is the stricter number.
+- **Dallas's POD rests on 9 events** over 2.6 years. The FAR (n=37 alerts) is
+  adequately sampled; the POD is not, and the T+6h 1-of-9 could move a lot on
+  another wet year. The FAR is the load-bearing Dallas number here.
+- **The near-miss decomposition uses the same estimated thresholds it is
+  judging.** At official gauges "MODERATE" is an NWS-designated stage and the
+  near-miss reading is solid; at estimated gauges the whole ladder is a guess,
+  which is part of why `quiet` is 15% there and 0% at official gauges.
+- **797 of 800 gauges**; three have no county code and are absent from §5c
+  (they are present in §5b, which is why official false-alert counts differ by
+  three between the sections).
 
 ---
 
@@ -378,6 +507,24 @@ The defensible framing is **specificity, not speed**:
 Leading with that, and disclosing §5 unprompted, is far stronger than a lead
 time claim that collapses under one question.
 
+**Three things §5c changes about how this gets pitched to Dallas County
+specifically:**
+
+1. **Do not lead with the 6-hour horizon in Dallas.** At T+6h the county's
+   official gauges caught 1 of 9 real episodes at 95% false alarms. T+1h
+   caught 9 of 9. The honest pitch is a short-horizon, high-recall product
+   that degrades with lead time, and saying so first is better than having it
+   found.
+2. **Bring the near-miss decomposition, not just the FAR.** "76% of our Dallas
+   alerts don't reach flood stage" is indefensible alone and fully defensible
+   next to "none of them were raised on a quiet river, and 90% were raised
+   with the river one class below — including nine on the Trinity at Dallas
+   when it topped out 0.95 ft short."
+3. **Suppress the degenerate estimated gauges before any demo.** One gauge
+   with a 2.76 ft stage band generates 75% of the system's unsupported alerts
+   statewide. That is a five-line fix and it removes the only category of
+   alert that cannot be defended in a room.
+
 ---
 
 ## 7. Next steps this opens up
@@ -402,6 +549,18 @@ time claim that collapses under one question.
 4. **Expand beyond n=3.** Any gauge-year with an NWS FL.W and a real crest is
    a candidate event; this could be automated into dozens or hundreds of
    comparisons instead of three.
+4a. **Screen gauges by stage-band width** (opened by §5c). 71 of 792 gauges
+   have an action→major span under 3 ft and 65 of those are estimated; the
+   worst spans 0.12 ft. Suppressing or re-deriving them removes most of the
+   system's unsupported alerts. Cheapest available FAR improvement.
+4b. **Diagnose Dallas at long horizons** (opened by §5c). T+1h POD 1.00 →
+   T+6h POD 0.11 at official Dallas gauges is a far steeper decay than the
+   statewide official population (0.98 → 0.86). Urban flashy response versus
+   the 48-hour lookback is the obvious hypothesis and it is testable.
+4c. **Test horizon-dependent severity escalation** (opened by §5b). The
+   `max(classifier, threshold)` rule pays +4.0 pp FAR for +8.2 pp POD at T+1h
+   and +12.1 pp for +9.2 pp at T+6h. Applying it only at short horizons is a
+   one-line experiment.
 5. ~~**Treat gauge outage as a first-class failure mode.**~~ **Detection done
    2026-08-11.** Live forecasts now carry a `data_quality` status, cap
    confidence on stale gauges, and raise `gauge_dark_while_rising` for the
@@ -434,6 +593,19 @@ python3 scripts/28_episode_false_alarms.py --merge-gap 4 --match-tolerance 2 \
 Output: `data/episode_false_alarms.json`, logs at `logs/28_episode_far*.log`.
 Takes ~20 min for the full sweep. Like script 20 it re-runs the model, so it
 reflects whatever bundle is in `models/` — **re-run it after any retrain.**
+
+§5c is scripts 29 and 30, and both need the drive:
+
+```bash
+python3 scripts/29_county_alert_load.py --horizons 1,3,6   # ~20 min, re-runs the model
+python3 scripts/30_near_miss_decomposition.py              # ~2 min, reads 29's cache
+```
+
+Script 29 writes `data/county_alert_load.json` plus
+`data/episode_intervals.json`, a cache of every station's episode intervals
+that exists so a rollup doesn't have to re-run the model — script 30 is its
+first consumer. Script 30 writes `data/false_alarm_decomposition.json`. Logs at
+`logs/29_county_alert_load.log` and `logs/30_false_alarm_decomposition.log`.
 
 The model-side timings in `scripts/25`'s `MODEL_RESULTS` are copied from
 script 18's v5 run (`logs/18_backtest_v5.log`). **They go stale on retrain** — re-run script 18 and update

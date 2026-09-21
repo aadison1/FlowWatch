@@ -129,14 +129,27 @@ def episodes(flag: np.ndarray, hours: np.ndarray) -> list:
     return runs
 
 
+def overlaps(alert: tuple, event: tuple) -> bool:
+    """
+    Whether an alert episode covers an event episode, allowing
+    MATCH_TOLERANCE_H of slack on either side. Factored out because scripts/30
+    needs the same predicate per-alert, and this project has already been
+    bitten once by logic that was hand-copied between scripts and then drifted
+    (SAMPLE_FRACTION, 2026-08-11).
+    """
+    a0, a1 = alert
+    e0, e1 = event
+    return a0 <= e1 + MATCH_TOLERANCE_H and e0 <= a1 + MATCH_TOLERANCE_H
+
+
 def match(alerts: list, events: list) -> tuple:
     """(hit alerts, matched events) by interval overlap with slack."""
     hits = 0
     matched = set()
-    for a0, a1 in alerts:
+    for a in alerts:
         found = False
-        for i, (e0, e1) in enumerate(events):
-            if a0 <= e1 + MATCH_TOLERANCE_H and e0 <= a1 + MATCH_TOLERANCE_H:
+        for i, e in enumerate(events):
+            if overlaps(a, e):
                 matched.add(i)
                 found = True
         hits += int(found)

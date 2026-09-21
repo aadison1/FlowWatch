@@ -18,6 +18,7 @@ Neither needs the external drive: the cutoff comes from the training summary
 and the episode helpers are pure array logic.
 """
 
+import ast
 import json
 import re
 from importlib import import_module
@@ -59,19 +60,46 @@ def test_missing_cutoff_falls_back_rather_than_assuming_one(tmp_path, monkeypatc
         ep.train_test_cutoff()
 
 
-def test_no_hardcoded_cutoff_date_in_the_source():
-    """The v4->v5 shift is exactly the drift this guards against."""
-    src = Path(__file__).parent.parent / "scripts" / "28_episode_false_alarms.py"
-    body = "\n".join(
-        line for line in src.read_text().splitlines()
-        if not line.lstrip().startswith("#")
+@pytest.mark.parametrize("script", [
+    "28_episode_false_alarms.py",
+    "29_county_alert_load.py",
+    "30_near_miss_decomposition.py",
+])
+def test_no_hardcoded_cutoff_date_in_the_source(script):
+    """
+    The v4->v5 shift is exactly the drift this guards against.
+
+    Scans string *values* rather than raw text, so that discussing a date in a
+    docstring is fine and baking one into a constant is not -- the risk is a
+    date the code uses, not a date it mentions. scripts/29's EPOCH is exempt:
+    it is a fixed indexing origin, not a cutoff, and a test below pins it.
+    """
+    src = Path(__file__).parent.parent / "scripts" / script
+    tree = ast.parse(src.read_text())
+
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            d = ast.get_docstring(node, clean=False)
+            if d is not None:
+                docstrings.add(d)
+
+    offenders = [
+        n.value for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        and n.value not in docstrings
+        and re.search(r"\b20\d{2}-\d{2}-\d{2}\b", n.value)
+        and n.value != cl_epoch_literal()
+    ]
+    assert not offenders, (
+        f"literal date(s) in {script}: {offenders} -- the cutoff can now drift "
+        "from the model with no error"
     )
-    # Strip the module docstring, where dates are legitimate prose.
-    body = body.split('"""', 2)[-1]
-    assert not re.search(r"\b20\d{2}-\d{2}-\d{2}\b", body), (
-        "a literal date in scripts/28 means the cutoff can drift from the "
-        "model without any error"
-    )
+
+
+def cl_epoch_literal():
+    """scripts/29's deliberate indexing origin, which is not a cutoff."""
+    return "2000-01-01"
 
 
 # ── episode construction ──────────────────────────────────────────
