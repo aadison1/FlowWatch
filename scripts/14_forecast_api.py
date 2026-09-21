@@ -2337,6 +2337,12 @@ def run_statewide_forecast_refresh() -> None:
                 "peak_severity": fc.peak_severity,
                 "peak_hour": fc.peak_hour,
                 "threshold_confidence": fc.threshold_confidence,
+                # Carried so consumers can filter by county without a second
+                # lookup. scripts/33 alerts per county, and without this its
+                # --counties filter matches nothing at all — which presents as
+                # silence during a flood, not as an error.
+                "county_code": (STAGES.get(sid) or {}).get("county_code", ""),
+                "max_reliable_horizon_h": fc.max_reliable_horizon_h,
                 # Slim enough for an 800-station payload, but enough for the
                 # map to mark a station as reporting on a dead gauge rather
                 # than drawing it in confident green.

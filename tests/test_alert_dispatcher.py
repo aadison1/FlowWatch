@@ -1,0 +1,278 @@
+"""
+Alert dispatcher (scripts/33) — the part that decides whether a phone rings.
+
+Two failure modes matter here and they pull in opposite directions. Paging an
+EOC every fifteen minutes through a fourteen-hour flood gets the system muted,
+which is how a warning system dies. Staying silent through a real one is worse.
+So the state machine below is tested directly rather than inferred from a dry
+run, and the two asymmetries this project has already committed to are pinned:
+
+  - a CRITICAL is never suppressed for low confidence (a wide prediction
+    interval is uncertainty about magnitude, not about direction)
+  - a stale statewide sweep must stop dispatch loudly rather than quietly
+    report yesterday's quiet rivers
+
+Expected volume, from docs 5b/5c: ~0.59 alert episodes per official gauge per
+year. Roughly 14/year across Dallas County's five official gauges.
+"""
+
+import json
+from datetime import datetime, timedelta, timezone
+from importlib import import_module
+
+import pytest
+
+d = import_module("33_alert_dispatcher")
+
+T0 = datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc)
+HIGH, CRIT = d.SEV_CODE["HIGH"], d.SEV_CODE["CRITICAL"]
+
+
+def episode(sev="HIGH", notified=T0, quiet=0):
+    return {"severity": sev, "peak_severity": sev,
+            "started_utc": d.iso(T0), "last_seen_utc": d.iso(T0),
+            "last_notified_utc": d.iso(notified), "notify_count": 1,
+            "quiet_polls": quiet}
+
+
+# ── the state machine ─────────────────────────────────────────────
+
+def test_a_quiet_station_going_high_is_a_new_alert():
+    assert d.decide(None, HIGH, T0, 6.0) == "NEW"
+
+
+def test_an_ongoing_episode_is_silent():
+    """The anti-fatigue core: a flood that is already known about does not re-page."""
+    assert d.decide(episode(), HIGH, T0 + timedelta(minutes=15), 6.0) == "SILENT"
+
+
+def test_fifteen_minute_polling_through_a_long_flood_pages_once():
+    """
+    A 14-hour HIGH episode polled every 15 minutes is 56 polls. With a 6-hour
+    reminder that must be 1 page plus 2 reminders, not 56.
+    """
+    ep = episode()
+    kinds = []
+    for i in range(1, 57):
+        now = T0 + timedelta(minutes=15 * i)
+        k = d.decide(ep, HIGH, now, 6.0)
+        kinds.append(k)
+        if k != "SILENT":
+            ep["last_notified_utc"] = d.iso(now)
+    assert kinds.count("SILENT") == 54
+    assert kinds.count("REMINDER") == 2
+
+
+def test_worsening_escalates_immediately():
+    """An escalation does not wait for the reminder window."""
+    assert d.decide(episode("HIGH"), CRIT, T0 + timedelta(minutes=15), 6.0) == "ESCALATION"
+
+
+def test_improving_within_an_episode_does_not_re_page():
+    assert d.decide(episode("CRITICAL"), HIGH, T0 + timedelta(minutes=15), 6.0) == "SILENT"
+
+
+def test_reminder_fires_only_after_the_window():
+    assert d.decide(episode(), HIGH, T0 + timedelta(hours=5, minutes=59), 6.0) == "SILENT"
+    assert d.decide(episode(), HIGH, T0 + timedelta(hours=6), 6.0) == "REMINDER"
+
+
+def test_an_unparseable_timestamp_reminds_rather_than_going_silent():
+    """Corrupt state must fail toward warning, never toward silence."""
+    ep = episode()
+    ep["last_notified_utc"] = "not-a-time"
+    assert d.decide(ep, HIGH, T0, 6.0) == "REMINDER"
+    del ep["last_notified_utc"]
+    assert d.decide(ep, HIGH, T0, 6.0) == "REMINDER"
+
+
+# ── clearing ──────────────────────────────────────────────────────
+
+def test_one_quiet_poll_does_not_clear():
+    """A river hovering at threshold would otherwise flap CLEAR/NEW forever."""
+    assert d.decide_clear(episode(quiet=1), clear_polls=2) is False
+
+
+def test_two_quiet_polls_clear():
+    assert d.decide_clear(episode(quiet=2), clear_polls=2) is True
+
+
+# ── what trips an alert ───────────────────────────────────────────
+
+def station(current="NONE", hourly=None, official=True, county="48113"):
+    return {
+        "current_severity": current,
+        "threshold_confidence": "official" if official else "estimated",
+        "county_code": county,
+        "hourly": [{"h": h, "severity_code": c} for h, c in (hourly or [])],
+    }
+
+
+def test_earliest_qualifying_horizon_wins():
+    """Lead time is the product, so the alert is stamped with the earliest hour."""
+    h, peak = d.triggering_horizon(
+        station(hourly=[(1, 0), (2, 0), (3, 3), (4, 4)]), HIGH, 6)
+    assert h == 3
+    assert peak == CRIT
+
+
+def test_current_severity_alone_can_trigger_at_horizon_zero():
+    h, _ = d.triggering_horizon(station(current="CRITICAL"), HIGH, 6)
+    assert h == 0
+
+
+def test_horizons_beyond_the_window_are_ignored():
+    h, _ = d.triggering_horizon(station(hourly=[(6, 4)]), HIGH, max_horizon=3)
+    assert h is None
+
+
+def test_nothing_above_threshold_does_not_trigger():
+    h, peak = d.triggering_horizon(station(hourly=[(1, 2), (2, 2)]), HIGH, 6)
+    assert h is None and peak == d.SEV_CODE["MODERATE"]
+
+
+class Args:
+    official_only = True
+    counties = set()
+    max_horizon = 6
+
+
+def test_estimated_gauges_are_excluded_by_default():
+    """
+    docs 5c: estimated-threshold gauges produce the overwhelming majority of
+    alerts raised on rivers that never left their banks.
+    """
+    sweep = {"stations": {"1": station(current="CRITICAL", official=False)}}
+    assert d.candidates(sweep, Args(), HIGH) == []
+
+
+def test_estimated_gauges_can_be_opted_back_in():
+    a = Args(); a.official_only = False
+    sweep = {"stations": {"1": station(current="CRITICAL", official=False)}}
+    assert len(d.candidates(sweep, a, HIGH)) == 1
+
+
+def test_county_filter_needs_the_field_the_api_actually_sends():
+    """
+    Regression: the statewide snapshot did not carry county_code, so this
+    filter matched nothing and an operator configuring Dallas-only alerting
+    would have received silence during a flood. The synthetic fixture here had
+    the field when the real payload did not, which is how it went unnoticed —
+    so this asserts against the API's real snapshot keys.
+    """
+    import sys
+    sys.path.insert(0, "scripts")
+    src = (__import__("pathlib").Path("scripts/14_forecast_api.py")).read_text()
+    snap = src.split('snapshot[sid] = {')[1].split('}')[0]
+    assert '"county_code"' in snap, "statewide snapshot must carry county_code"
+
+
+def test_county_filter_selects_only_that_county():
+    a = Args(); a.counties = {"48113"}
+    sweep = {"stations": {
+        "1": station(current="CRITICAL", county="48113"),
+        "2": station(current="CRITICAL", county="48201"),
+    }}
+    got = d.candidates(sweep, a, HIGH)
+    assert [c["station_id"] for c in got] == ["1"]
+
+
+# ── state persistence ─────────────────────────────────────────────
+
+def test_state_round_trips(tmp_path):
+    p = tmp_path / "state.json"
+    d.save_state(p, {"episodes": {"1": episode()}, "version": 1})
+    assert d.load_state(p)["episodes"]["1"]["severity"] == "HIGH"
+
+
+def test_state_is_written_atomically(tmp_path):
+    """A kill mid-write must not leave a truncated state file behind."""
+    p = tmp_path / "state.json"
+    d.save_state(p, {"episodes": {}, "version": 1})
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_corrupt_state_starts_fresh_rather_than_crashing(tmp_path):
+    """
+    Re-alerting open episodes once is noisy but safe. Refusing to run because
+    a state file is corrupt means not warning at all, which is not.
+    """
+    p = tmp_path / "state.json"
+    p.write_text("{ this is not json")
+    assert d.load_state(p) == {"episodes": {}, "version": 1}
+
+
+def test_missing_state_is_not_an_error(tmp_path):
+    assert d.load_state(tmp_path / "nope.json")["episodes"] == {}
+
+
+# ── message construction ──────────────────────────────────────────
+
+def test_limited_horizon_alerts_say_so_in_the_message():
+    e = d.build_event("NEW", "1", {"station_name": "White Rk Ck"}, 6, "HIGH", 40.0,
+                      {"status": "LIMITED"})
+    assert "watch signal" in e["message"]
+
+
+def test_low_confidence_critical_is_marked_not_hidden():
+    e = d.build_event("NEW", "1", {"station_name": "Cedar Bayou"}, 1, "CRITICAL",
+                      10.0, {}, low_confidence=True)
+    assert e["low_confidence"] is True
+    assert "uncertain in magnitude, not in direction" in e["message"]
+
+
+def test_event_carries_the_em_payload():
+    """A CAD/EOC ingests this and nothing else."""
+    detail = {"station_name": "X", "emergency_services_payload": {"schema_version": "TX-FloodForecast-1.0"}}
+    e = d.build_event("NEW", "1", detail, 1, "HIGH", 80.0, {})
+    assert e["payload"]["schema_version"] == "TX-FloodForecast-1.0"
+
+
+def test_audit_sink_appends_one_json_object_per_line(tmp_path):
+    log = tmp_path / "alerts.jsonl"
+    for i in range(3):
+        d.sink_audit({"kind": "NEW", "n": i}, log)
+    lines = log.read_text().strip().splitlines()
+    assert len(lines) == 3
+    assert [json.loads(x)["n"] for x in lines] == [0, 1, 2]
+
+
+# ── a county that was not checked is not a quiet county ───────────
+
+def test_an_unpolled_county_does_not_count_toward_all_clear():
+    """
+    Regression, found live: Harris County (55 gauges) timed out against the
+    original 30s limit, the dispatcher reported "0 stations at/above HIGH" and
+    exited 0. Two of those in a row would have declared an active CRITICAL
+    episode over because the network was slow.
+    """
+    ep = episode()
+    ep["county"] = "48201"
+    assert d.was_checked(ep, {"48113"}) is False       # Harris not polled
+    assert d.was_checked(ep, {"48201", "48113"}) is True
+
+
+def test_statewide_mode_treats_everything_as_checked():
+    """None means the sweep covered every station, so clears are legitimate."""
+    assert d.was_checked(episode(), None) is True
+
+
+def test_an_episode_with_no_recorded_county_is_not_cleared_by_a_county_poll():
+    """State written before counties were recorded must fail safe, not clear."""
+    assert d.was_checked(episode(), {"48113"}) is False
+
+
+# ── exit codes are the operator's only signal ─────────────────────
+
+def test_exit_codes_are_distinct_and_documented():
+    """
+    Every non-zero exit means alerts are not being delivered, and cron is the
+    only thing watching. 2 unreachable API, 3 stale sweep, 4 empty county
+    filter, 5 bad flags, 6 a county that could not be polled.
+    """
+    src = (__import__("pathlib").Path("scripts/33_alert_dispatcher.py")).read_text()
+    for code in ("return 2", "return 3", "return 4", "return 5", "return 6"):
+        assert code in src, f"missing {code}"
+    doc = (__import__("pathlib").Path("docs/alerting.md")).read_text()
+    for code in ("2", "3", "4"):
+        assert code in doc

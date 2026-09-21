@@ -1,0 +1,157 @@
+# Alerting
+
+`scripts/33_alert_dispatcher.py` is the piece that tells somebody. Until
+2026-09-21 this project computed forecasts and notified no one: `scripts/24`
+pings dependencies and exits, and the dashboard requires a human to already be
+looking at it. A flood warning nobody receives is not a warning.
+
+## The design decision that matters
+
+**The unit of alerting is an episode, not a reading.**
+
+`docs/nws_baseline_comparison.md` §5b measured what an operator actually
+experiences: a gauge goes HIGH, stays a while, and comes back down, and that is
+*one* alert whether it lasted two hours or fourteen. A dispatcher that pages on
+every poll turns a 14-hour flood into 56 pages, and a system that does that
+once gets muted — permanently, and usually before the flood that mattered.
+
+So the dispatcher keeps per-station state and sends only transitions:
+
+| Event | When |
+|---|---|
+| `NEW` | a quiet station reaches the alert threshold |
+| `ESCALATION` | an open episode worsens (HIGH → CRITICAL) |
+| `REMINDER` | an open episode is still open after `--renotify-hours` (default 6) |
+| `ALL_CLEAR` | below threshold for `--clear-polls` consecutive polls (default 2) |
+
+Everything else is silence. Polled every 15 minutes through a 14-hour HIGH
+episode, that is **1 page and 2 reminders, not 56** — pinned by a test.
+
+`--clear-polls` is hysteresis. A river hovering at the threshold would
+otherwise emit an `ALL_CLEAR`/`NEW` pair every poll, which is worse than never
+clearing.
+
+## Expected volume — measured, not guessed
+
+From §5b/§5c, on official-stage gauges:
+
+- **0.59 alert episodes per gauge per year**, of which ~0.22 are false
+- **~14 alerts/year across Dallas County's five official gauges**
+- median episode duration 13 h at T+1h
+
+If the dispatcher is producing dramatically more than this, something is
+wrong. `--stats` shows open episodes and the audit-log histogram.
+
+## Gating defaults come from the measurements
+
+| Default | Why |
+|---|---|
+| `--official-only` **on** | §5c: estimated-threshold gauges produce the overwhelming majority of unsupported alerts. One gauge with estimated stages (Alligator Ck, Conroe) generated 75% of every alert the model raised on a river that never left its banks. `--include-estimated` opts back in. |
+| `--min-severity HIGH` | below that is not a callout |
+| `--min-confidence 25` | interacts with the horizon-reliability caps (§5d): a T+6h call at a creek that floods in two hours is served at ~30% confidence and will not page |
+| `--max-horizon 6` | alert on the earliest qualifying horizon, because lead time is the product |
+
+### Two asymmetries, deliberately
+
+1. **A CRITICAL is never suppressed for low confidence.** Low confidence there
+   means a wide prediction interval — uncertainty about *magnitude*, not about
+   *direction*. Cedar Bayou nr Crosby reads CRITICAL at 10% confidence on a
+   perfectly healthy gauge. It is marked `low_confidence` in the payload and
+   says so in the message, but it pages. Over-warning is recoverable.
+2. **A stale sweep stops dispatch loudly.** The statewide cache survives
+   restarts on disk and a full refresh takes minutes across 800 live stations,
+   so a freshly started API genuinely serves an old snapshot for a while.
+   Alerting from it would report *yesterday's quiet rivers during a live
+   flood*, and silence is indistinguishable from all-clear. The dispatcher
+   exits **3** rather than dispatching (`--max-sweep-age-s`, default 1800).
+
+Similarly, a `--counties` filter matching no station exits **4**. An operator
+who configured Dallas-only alerting and receives nothing needs to know it is a
+misconfiguration, not a calm night.
+
+3. **A county that could not be polled is not a quiet county.** Found live:
+   Harris County is 55 gauges and timed out against the original 30-second
+   limit, whereupon the dispatcher cheerfully reported "0 stations at/above
+   HIGH" and exited 0. Two of those in a row would have declared an active
+   CRITICAL episode over *because the network was slow*. Now a failed poll
+   holds its episodes open and exits **6**, and `--timeout-s` defaults to 180.
+
+## Polling mode
+
+| Mode | When | Freshness |
+|---|---|---|
+| direct (`--counties`) | default whenever counties are given | computed on demand, always fresh |
+| statewide (`--statewide`) | no county filter | cached sweep, subject to the staleness guard |
+
+Direct mode is preferred for any real deployment. `/forecast/statewide` is a
+cache whose full refresh across 800 live stations takes **longer than its own
+15-minute interval** — IEM rate-limits the precipitation prefetch hard — so for
+a county-scoped deployment it is both staler and less complete than simply
+asking for the county. Dallas (18 gauges) returns in ~12 s; Harris (55) needs
+well over a minute.
+
+## Sinks
+
+Opt-in except the audit log, so a first run cannot page anyone by accident.
+
+| Sink | Flag | Notes |
+|---|---|---|
+| audit log | always on | `logs/alerts.jsonl`, one JSON object per line. An alerting system with no record of what it sent is unauditable. |
+| stdout | `--stdout` | |
+| webhook | `--webhook URL` | POSTs the event JSON |
+| email | `--email addr` | SMTP config from env only (`FLOODWATCH_SMTP_HOST/PORT/USER/PASS/FROM`), never flags, so credentials stay out of shell history and cron tables |
+
+Every event carries the full `TX-FloodForecast-1.0`
+`emergency_services_payload`, including `data_quality` and
+`horizon_reliability` — a CAD/EOC ingests that object and nothing around it.
+
+## Running it
+
+```bash
+python3 scripts/33_alert_dispatcher.py --dry-run --stdout   # decide, send nothing
+python3 scripts/33_alert_dispatcher.py --counties 48113     # Dallas only
+python3 scripts/33_alert_dispatcher.py --stats              # open episodes + history
+```
+
+Needs the API reachable at `FLOODWATCH_API` (default `http://localhost:8001`).
+
+### Every 15 minutes with launchd (macOS)
+
+`~/Library/LaunchAgents/com.flowwatch.alerts.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.flowwatch.alerts</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/python3</string>
+    <string>/Users/aadisoni/Downloads/Flashflood Spread (CNN)/scripts/33_alert_dispatcher.py</string>
+    <string>--counties</string><string>48113</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/aadisoni/Downloads/Flashflood Spread (CNN)</string>
+  <key>StartInterval</key><integer>900</integer>
+  <key>StandardErrorPath</key><string>/tmp/flowwatch-alerts.err</string>
+</dict></plist>
+```
+
+`launchctl load ~/Library/LaunchAgents/com.flowwatch.alerts.plist`
+
+Watch `/tmp/flowwatch-alerts.err`: exits 2 (API unreachable), 3 (stale sweep)
+and 4 (county filter matches nothing) all land there, and all of them mean
+**alerts are not being delivered**.
+
+## What this still is not
+
+- **No hosting.** It runs where the API runs. A laptop that sleeps does not
+  warn anyone, and nothing here changes that.
+- **No escalation policy** — no on-call rotation, no acknowledgement, no retry
+  on a failed webhook beyond logging it. A dropped page is currently a line in
+  a log file.
+- **No SMS.** Email and webhook only. SMS means a paid gateway and a phone
+  number, which is a decision about money rather than code.
+- **Never tested against a real flood.** Every number above is backtested. The
+  dispatcher has not yet run through a live Texas flood event, and until it
+  has, the failure modes that matter are the ones nobody has thought of.

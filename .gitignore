@@ -47,3 +47,8 @@ AGENTS.md
 
 # Runtime bundles exported by scripts/27 (~142MB of model + lookups)
 runtime_bundle/
+
+# Alert dispatcher runtime state (scripts/33). Local and machine-specific;
+# committing it would replay one machine's open episodes onto another.
+.alert_state.json
+.alert_state.json.tmp

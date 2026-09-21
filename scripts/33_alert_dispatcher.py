@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""
+Alert dispatcher — the part that actually tells somebody.
+
+Until now this system computed forecasts and told nobody. `scripts/24` pings
+dependencies and exits; the dashboard requires a human to already be looking at
+it. An emergency-management tool that needs a browser tab open is not an
+alerting system, and a flood warning nobody receives is not a warning.
+
+**The unit of alerting here is an episode, not a reading.** That choice comes
+straight out of docs/nws_baseline_comparison.md 5b: an operator experiences a
+gauge going HIGH, staying a while, and coming back down as ONE alert, and a
+system that re-pages every poll for the same flood is how alerting gets turned
+off. So state is tracked per station and only transitions are dispatched:
+
+  NEW         a station that was quiet reaches the alert threshold
+  ESCALATION  an open episode gets worse (HIGH -> CRITICAL)
+  REMINDER    an open episode is still open after --renotify-hours
+  ALL_CLEAR   it has been below threshold for --clear-polls consecutive polls
+
+Everything else is silence, which is the point.
+
+Gating defaults are set from this project's own measurements rather than taste:
+
+  --official-only   ON. 5c found estimated-threshold gauges produce the
+                    overwhelming majority of unsupported alerts -- one gauge
+                    with estimated stages generated 75% of every alert the
+                    model raised on a river that never left its banks.
+  --min-severity    HIGH. Below that is not a callout.
+  --min-confidence  25%. Interacts with the horizon-reliability caps added
+                    2026-09-21: a T+6h call at a creek that floods in two
+                    hours is served at ~30% confidence and will not page.
+
+Expected volume, measured not guessed (5b/5c): about 0.59 alert episodes per
+official gauge per year, of which ~0.22 are false. Across Dallas County's five
+official gauges that is roughly 14 alerts/year. If this dispatcher is producing
+dramatically more than that, something is wrong -- check --stats.
+
+Sinks are opt-in except the audit log. Nothing leaves this machine unless a
+webhook or SMTP target is explicitly configured, so a first run cannot
+accidentally page anyone.
+
+Usage:
+  python3 scripts/33_alert_dispatcher.py --dry-run          # see what would fire
+  python3 scripts/33_alert_dispatcher.py                    # file audit log only
+  python3 scripts/33_alert_dispatcher.py --webhook URL
+  python3 scripts/33_alert_dispatcher.py --counties 48113   # Dallas only
+  python3 scripts/33_alert_dispatcher.py --stats            # episode history
+
+Intended to run on a short interval (cron / launchd, every 15 min).
+"""
+
+import argparse
+import json
+import os
+import smtplib
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from pathlib import Path
+
+API_BASE     = os.environ.get("FLOODWATCH_API", "http://localhost:8001")
+STATE_FILE   = Path(os.environ.get("FLOODWATCH_ALERT_STATE", ".alert_state.json"))
+AUDIT_LOG    = Path(os.environ.get("FLOODWATCH_ALERT_LOG", "logs/alerts.jsonl"))
+
+SEVERITY_ORDER = ["NONE", "LOW", "MODERATE", "HIGH", "CRITICAL"]
+SEV_CODE = {s: i for i, s in enumerate(SEVERITY_ORDER)}
+
+TIMEOUT_S = 30
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ── transport ─────────────────────────────────────────────────────
+
+def get_json(path: str, timeout: int = TIMEOUT_S) -> dict:
+    url = f"{API_BASE}{path}"
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+# ── state ─────────────────────────────────────────────────────────
+
+def load_state(path: Path) -> dict:
+    if not path.exists():
+        return {"episodes": {}, "version": 1}
+    try:
+        s = json.loads(path.read_text())
+        s.setdefault("episodes", {})
+        return s
+    except (json.JSONDecodeError, OSError) as e:
+        # Losing state means re-alerting every open episode once. That is
+        # noisy but safe; refusing to run because a state file is corrupt
+        # would mean not warning at all, which is not.
+        print(f"  ! state file unreadable ({e}); starting fresh", file=sys.stderr)
+        return {"episodes": {}, "version": 1}
+
+
+def save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    tmp.replace(path)          # atomic, so a kill mid-write can't corrupt it
+
+
+# ── detection ─────────────────────────────────────────────────────
+
+def hourly_codes(station: dict):
+    """
+    (horizon, severity_code) pairs, from either shape the API serves.
+
+    /forecast/statewide is a slim snapshot using "hourly"/"h"; /live/{id} and
+    /counties/{fips}/forecast return full ForecastResponses using
+    "hourly_forecast"/"horizon_hours". Both feed this dispatcher.
+    """
+    for hr in station.get("hourly", []) or []:
+        if hr.get("h") is not None:
+            yield hr["h"], hr.get("severity_code", 0)
+    for hr in station.get("hourly_forecast", []) or []:
+        if hr.get("horizon_hours") is not None:
+            yield hr["horizon_hours"], hr.get("severity_code", 0)
+
+
+def triggering_horizon(station: dict, min_code: int, max_horizon: int):
+    """
+    Earliest horizon at or above the alert threshold, and the peak severity
+    across the alerting window. Earliest, because lead time is the product.
+    """
+    best = None
+    peak = SEV_CODE[station.get("current_severity", "NONE")]
+    if peak >= min_code:
+        best = 0
+    for h, code in hourly_codes(station):
+        if h > max_horizon:
+            continue
+        peak = max(peak, code)
+        if code >= min_code and (best is None or h < best):
+            best = h
+    return best, peak
+
+
+def candidates(sweep: dict, args, min_code: int) -> list:
+    """Cheap statewide triage — full detail is fetched only for what trips."""
+    out = []
+    for sid, st in (sweep.get("stations") or {}).items():
+        if args.official_only and st.get("threshold_confidence") != "official":
+            continue
+        if args.counties and (st.get("county_code") or "") not in args.counties:
+            continue
+        h, peak = triggering_horizon(st, min_code, args.max_horizon)
+        if h is None:
+            continue
+        out.append({"station_id": sid, "horizon": h, "peak_code": peak, "summary": st})
+    return out
+
+
+def collect_direct(args, min_code: int) -> list:
+    """
+    Per-county live forecasts, computed on demand.
+
+    Preferred whenever --counties is given, because it is always fresh.
+    /forecast/statewide is a cache whose full refresh over 800 live stations
+    takes longer than its own 15-minute interval (IEM rate-limits the
+    precipitation prefetch hard), so for a county-scoped deployment it is both
+    staler and less complete than just asking for the county. Dallas is 18
+    gauges and comes back in about 12 seconds, with confidence, horizon
+    reliability and the EM payload already attached -- no second fetch.
+    """
+    out, polled, failed = [], set(), set()
+    for fips in sorted(args.counties):
+        try:
+            resp = get_json(f"/counties/{fips}/forecast", timeout=args.timeout_s)
+        except (urllib.error.URLError, urllib.error.HTTPError,
+                json.JSONDecodeError, OSError) as e:
+            # A county we could not poll is NOT a quiet county. Recorded so the
+            # caller can refuse to clear its episodes and can exit non-zero.
+            print(f"  ! county {fips}: {e}", file=sys.stderr)
+            failed.add(fips)
+            continue
+        polled.add(fips)
+        for st in resp.get("stations", []) or []:
+            sid = st.get("station_id")
+            if not sid:
+                continue
+            if args.official_only and st.get("threshold_confidence") != "official":
+                continue
+            h, peak = triggering_horizon(st, min_code, args.max_horizon)
+            if h is None:
+                continue
+            out.append({"station_id": sid, "horizon": h, "peak_code": peak,
+                        "detail": st, "county": fips})
+    return out, polled, failed
+
+
+def enrich(sid: str) -> dict | None:
+    """Full forecast for a tripped station: confidence, reliability, EM payload."""
+    try:
+        return get_json(f"/live/{sid}?include_shap=false")
+    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, OSError) as e:
+        print(f"  ! {sid}: could not fetch detail ({e})", file=sys.stderr)
+        return None
+
+
+def alert_confidence(detail: dict, horizon: int):
+    """Confidence and horizon-reliability of the triggering hour."""
+    if horizon == 0:
+        hrs = detail.get("hourly_forecast") or []
+        first = hrs[0] if hrs else {}
+        return first.get("confidence_pct"), (first.get("horizon_reliability") or {})
+    for f in detail.get("hourly_forecast") or []:
+        if f.get("horizon_hours") == horizon:
+            return f.get("confidence_pct"), (f.get("horizon_reliability") or {})
+    return None, {}
+
+
+# ── sinks ─────────────────────────────────────────────────────────
+
+def sink_audit(event: dict, path: Path) -> None:
+    """Always on. An alerting system with no record of what it sent is unauditable."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps(event) + "\n")
+
+
+def sink_webhook(event: dict, url: str) -> bool:
+    body = json.dumps(event).encode()
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            return 200 <= r.status < 300
+    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+        print(f"  ! webhook failed: {e}", file=sys.stderr)
+        return False
+
+
+def sink_email(event: dict, to_addr: str) -> bool:
+    """
+    SMTP settings come from the environment, never from flags, so credentials
+    do not end up in shell history or a cron table.
+    """
+    host = os.environ.get("FLOODWATCH_SMTP_HOST")
+    if not host:
+        print("  ! --email given but FLOODWATCH_SMTP_HOST is unset", file=sys.stderr)
+        return False
+    port = int(os.environ.get("FLOODWATCH_SMTP_PORT", "587"))
+    user = os.environ.get("FLOODWATCH_SMTP_USER")
+    pw   = os.environ.get("FLOODWATCH_SMTP_PASS")
+    sender = os.environ.get("FLOODWATCH_SMTP_FROM", user or "flowwatch@localhost")
+
+    m = EmailMessage()
+    m["Subject"] = f"[{event['kind']}] {event['severity']} — {event['station_name']}"
+    m["From"], m["To"] = sender, to_addr
+    m.set_content(event["message"] + "\n\n" + json.dumps(event["payload"], indent=2))
+    try:
+        with smtplib.SMTP(host, port, timeout=TIMEOUT_S) as s:
+            s.starttls()
+            if user and pw:
+                s.login(user, pw)
+            s.send_message(m)
+        return True
+    except (smtplib.SMTPException, OSError) as e:
+        print(f"  ! email failed: {e}", file=sys.stderr)
+        return False
+
+
+def dispatch(event: dict, args) -> None:
+    sink_audit(event, Path(args.audit_log))
+    if args.stdout or args.dry_run:
+        print(f"    -> {event['kind']:10s} {event['station_id']} "
+              f"{event['severity']:8s} {event['message']}")
+    if args.dry_run:
+        return
+    if args.webhook:
+        sink_webhook(event, args.webhook)
+    if args.email:
+        sink_email(event, args.email)
+
+
+# ── the episode state machine ─────────────────────────────────────
+#
+# Extracted from main() so it can be tested without an API, a network or a
+# clock. This is the logic that decides whether an EOC's phone rings, and
+# "does it re-page every 15 minutes during a 14-hour flood" is not a question
+# to answer by reading code.
+
+def decide(episode: dict | None, sev_code: int, now: datetime,
+           renotify_hours: float) -> str:
+    """
+    What to do about a station that is currently at/above threshold.
+
+    Returns NEW, ESCALATION, REMINDER or SILENT. SILENT is the common case
+    and the reason this dispatcher is usable: an open episode that has not
+    worsened and is not yet due a reminder produces nothing.
+    """
+    if episode is None:
+        return "NEW"
+    if sev_code > SEV_CODE.get(episode.get("severity", "NONE"), 0):
+        return "ESCALATION"
+    try:
+        last = datetime.strptime(
+            episode["last_notified_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, ValueError):
+        return "REMINDER"     # unparseable timestamp: remind rather than go quiet
+    if now - last >= timedelta(hours=renotify_hours):
+        return "REMINDER"
+    return "SILENT"
+
+
+def was_checked(episode: dict, polled_counties: set | None) -> bool:
+    """
+    Whether this episode's gauge was actually looked at this cycle.
+
+    A county that timed out is not a quiet county. Without this, one slow poll
+    starts counting an active flood toward ALL_CLEAR and two in a row declare
+    it over -- a flood called off by a network timeout. Harris County (55
+    gauges) really did time out at the original 30s limit, so this is a
+    observed failure, not a hypothetical one.
+
+    None means statewide mode, where every station was in the sweep.
+    """
+    if polled_counties is None:
+        return True
+    return episode.get("county") in polled_counties
+
+
+def decide_clear(episode: dict, clear_polls: int) -> bool:
+    """
+    Whether a station that has dropped below threshold should be closed out.
+
+    Hysteresis: a single quiet poll is not a clear. A river hovering at the
+    threshold would otherwise produce an ALL_CLEAR / NEW pair every poll,
+    which is worse than never clearing at all.
+    """
+    return episode.get("quiet_polls", 0) >= clear_polls
+
+
+# ── event construction ────────────────────────────────────────────
+
+def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="",
+                low_confidence=False):
+    name = (detail or {}).get("station_name") or sid
+    lead = "now" if horizon == 0 else f"in {horizon}h"
+    conf_txt = f"{conf:.0f}% confidence" if conf is not None else "confidence unknown"
+    caveat = ""
+    if (reliability or {}).get("status") == "LIMITED":
+        caveat = (" NOTE: this gauge's floods historically arrive faster than "
+                  f"{horizon}h, so treat this as a watch signal.")
+    if low_confidence:
+        caveat += (" NOTE: the model's height interval here is wide — the call "
+                   "is uncertain in magnitude, not in direction.")
+    msgs = {
+        "NEW":        f"{severity} flooding forecast {lead} at {name} ({conf_txt}).{caveat}",
+        "ESCALATION": f"Escalated to {severity} {lead} at {name} ({conf_txt}).{caveat}",
+        "REMINDER":   f"Still {severity} at {name} ({conf_txt}) — episode ongoing.{caveat}",
+        "ALL_CLEAR":  f"{name} has dropped below alert threshold.{extra}",
+    }
+    return {
+        "kind": kind,
+        "issued_utc": iso(utcnow()),
+        "station_id": sid,
+        "station_name": name,
+        "severity": severity,
+        "horizon_hours": horizon,
+        "confidence_pct": conf,
+        "horizon_reliability": reliability or {},
+        "message": msgs[kind],
+        "low_confidence": bool(low_confidence),
+        "payload": (detail or {}).get("emergency_services_payload", {}),
+    }
+
+
+# ── main ──────────────────────────────────────────────────────────
+
+def show_stats(state: dict, audit: Path) -> None:
+    eps = state.get("episodes", {})
+    print(f"open episodes: {len(eps)}")
+    for sid, e in sorted(eps.items()):
+        print(f"  {sid}  {e['severity']:8s} since {e['started_utc']}  "
+              f"peak {e.get('peak_severity')}  notified {e.get('notify_count', 0)}x")
+    if audit.exists():
+        lines = audit.read_text().strip().splitlines()
+        kinds = {}
+        for ln in lines:
+            try:
+                kinds[json.loads(ln)["kind"]] = kinds.get(json.loads(ln)["kind"], 0) + 1
+            except (json.JSONDecodeError, KeyError):
+                continue
+        print(f"\naudit log: {len(lines)} events  {kinds}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--min-severity", default="HIGH", choices=SEVERITY_ORDER[1:])
+    ap.add_argument("--max-horizon", type=int, default=6)
+    ap.add_argument("--min-confidence", type=float, default=25.0)
+    ap.add_argument("--official-only", dest="official_only", action="store_true", default=True)
+    ap.add_argument("--include-estimated", dest="official_only", action="store_false",
+                    help="also alert on estimated-threshold gauges (see docs 5c — "
+                         "they produce most unsupported alerts)")
+    ap.add_argument("--counties", default="", help="comma-separated FIPS, e.g. 48113")
+    ap.add_argument("--renotify-hours", type=float, default=6.0)
+    ap.add_argument("--clear-polls", type=int, default=2,
+                    help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
+    ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
+    ap.add_argument("--email", default=os.environ.get("FLOODWATCH_ALERT_EMAIL", ""))
+    ap.add_argument("--stdout", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="decide and print, send nothing")
+    ap.add_argument("--state", default=str(STATE_FILE))
+    ap.add_argument("--audit-log", default=str(AUDIT_LOG))
+    ap.add_argument("--timeout-s", type=int, default=180,
+                    help="per-county API timeout. Harris County is 55 gauges "
+                         "and takes well over the 30s default urllib would use")
+    ap.add_argument("--direct", dest="direct", action="store_true", default=None,
+                    help="poll each county live instead of the statewide cache "
+                         "(default when --counties is given)")
+    ap.add_argument("--statewide", dest="direct", action="store_false",
+                    help="force the cached statewide sweep")
+    ap.add_argument("--max-sweep-age-s", type=int, default=1800,
+                    help="refuse to dispatch if the statewide sweep is older "
+                         "than this (default 1800 = 2x the API refresh interval)")
+    ap.add_argument("--stats", action="store_true", help="show state and exit")
+    args = ap.parse_args()
+    args.counties = {c.strip() for c in args.counties.split(",") if c.strip()}
+
+    state = load_state(Path(args.state))
+    if args.stats:
+        show_stats(state, Path(args.audit_log))
+        return 0
+
+    min_code = SEV_CODE[args.min_severity]
+    now = utcnow()
+
+    print("=" * 66)
+    print(f"ALERT DISPATCHER  {iso(now)}{'  [DRY RUN]' if args.dry_run else ''}")
+    print("=" * 66)
+
+    # County-scoped deployments take the direct path: always fresh, complete in
+    # one call per county, and it sidesteps the statewide cache entirely.
+    direct = args.direct if args.direct is not None else bool(args.counties)
+    if direct and not args.counties:
+        print("FATAL: --direct needs --counties.", file=sys.stderr)
+        return 5
+
+    polled_counties, failed_counties = None, set()
+    if direct:
+        cands, polled_counties, failed_counties = collect_direct(args, min_code)
+        print(f"  {len(polled_counties)}/{len(args.counties)} county(ies) polled "
+              f"live, {len(cands)} station(s) at/above {args.min_severity}\n")
+    else:
+        try:
+            sweep = get_json("/forecast/statewide")
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+            print(f"FATAL: cannot reach API at {API_BASE}: {e}", file=sys.stderr)
+            return 2
+
+        # A dispatcher that happily alerts from a day-old sweep produces
+        # *silence* during a live flood -- it sees yesterday's quiet rivers and
+        # dispatches nothing -- and silence is indistinguishable from "all
+        # clear". The statewide cache survives restarts on disk and a full
+        # refresh over 800 live stations takes longer than its own 15-minute
+        # interval, so this is a real state, not a theoretical one. Exit
+        # non-zero so cron surfaces it rather than letting it fail quietly.
+        age = sweep.get("age_seconds")
+        if age is not None and age > args.max_sweep_age_s:
+            print(f"FATAL: statewide sweep is {age}s old (limit "
+                  f"{args.max_sweep_age_s}s). Refusing to dispatch: alerting "
+                  f"from a stale sweep would report quiet rivers during a live "
+                  f"flood. Use --counties for an always-fresh county poll.",
+                  file=sys.stderr)
+            return 3
+        if sweep.get("stale"):
+            print(f"  ! statewide sweep is stale ({age}s old) but within the "
+                  f"{args.max_sweep_age_s}s dispatch limit")
+
+        # A county filter matching nothing looks exactly like a quiet night.
+        if args.counties:
+            present = {(s.get("county_code") or "")
+                       for s in (sweep.get("stations") or {}).values()}
+            if not (args.counties & present):
+                print(f"FATAL: --counties {sorted(args.counties)} matches no "
+                      f"station in the sweep. Refusing to run: this would be "
+                      f"silent, not safe.", file=sys.stderr)
+                return 4
+
+        cands = candidates(sweep, args, min_code)
+        print(f"  {sweep.get('station_count', 0)} stations scanned, "
+              f"{len(cands)} at/above {args.min_severity}\n")
+
+
+    episodes = state["episodes"]
+    seen = set()
+    fired = 0
+
+    for c in cands:
+        sid = c["station_id"]
+        detail = c.get("detail") or enrich(sid)
+        if detail is None:
+            continue
+        horizon = c["horizon"]
+        conf, reliability = alert_confidence(detail, horizon)
+        severity = SEVERITY_ORDER[c["peak_code"]]
+
+        # The confidence floor exists to stop marginal HIGH calls paging an
+        # EOC at 3am. It must never silence a CRITICAL: low confidence there
+        # means a wide prediction interval, not a quiet river, and this
+        # project's whole stance is that over-warning is recoverable and
+        # under-warning is not. Cedar Bayou nr Crosby reads CRITICAL at 10%
+        # confidence on a healthy gauge — suppressing that would have been
+        # exactly the wrong failure.
+        if (conf is not None and conf < args.min_confidence
+                and severity != "CRITICAL"):
+            print(f"    .. {sid} {severity} held: {conf:.0f}% confidence "
+                  f"below floor ({args.min_confidence:.0f}%)")
+            continue
+        low_confidence = conf is not None and conf < args.min_confidence
+
+        seen.add(sid)
+        ep = episodes.get(sid)
+        kind = decide(ep, c["peak_code"], now, args.renotify_hours)
+
+        if ep is None:
+            episodes[sid] = {
+                "county": c.get("county", ""),
+                "severity": severity, "peak_severity": severity,
+                "started_utc": iso(now), "last_seen_utc": iso(now),
+                "last_notified_utc": iso(now), "notify_count": 1,
+                "quiet_polls": 0,
+            }
+        else:
+            ep["last_seen_utc"] = iso(now)
+            ep["quiet_polls"] = 0
+            if kind != "SILENT":
+                ep["severity"] = severity
+                ep["peak_severity"] = SEVERITY_ORDER[
+                    max(c["peak_code"], SEV_CODE.get(ep.get("peak_severity", "NONE"), 0))]
+                ep["last_notified_utc"] = iso(now)
+                ep["notify_count"] = ep.get("notify_count", 0) + 1
+
+        if kind == "SILENT":
+            continue
+        dispatch(build_event(kind, sid, detail, horizon, severity, conf,
+                             reliability, low_confidence=low_confidence), args)
+        fired += 1
+
+    # ── clears ────────────────────────────────────────────────
+    for sid in list(episodes):
+        if sid in seen:
+            continue
+        ep = episodes[sid]
+        # A station we did not actually look at this cycle has not gone quiet.
+        # Without this, one slow county poll starts counting an active flood
+        # toward ALL_CLEAR, and two in a row declare it over -- a flood called
+        # off by a network timeout. Absence of evidence, etc.
+        if not was_checked(ep, polled_counties):
+            print(f"    .. {sid} not polled this cycle (county "
+                  f"{ep.get('county') or '?'}); holding episode open")
+            continue
+        ep["quiet_polls"] = ep.get("quiet_polls", 0) + 1
+        if not decide_clear(ep, args.clear_polls):
+            continue
+        started = ep.get("started_utc", "?")
+        extra = f" Episode ran from {started}, peak {ep.get('peak_severity')}."
+        detail = enrich(sid) or {}
+        dispatch(build_event("ALL_CLEAR", sid, detail, 0,
+                             ep.get("peak_severity", "NONE"), None, {}, extra), args)
+        fired += 1
+        del episodes[sid]
+
+    if not args.dry_run:
+        save_state(Path(args.state), state)
+
+    print(f"\n  {fired} event(s) dispatched, {len(episodes)} episode(s) open")
+    if args.dry_run:
+        print("  (dry run — nothing sent, state not written)")
+    if failed_counties:
+        # Whatever we could poll has been dispatched, but exit non-zero: a
+        # county that silently failed to be checked is the failure mode this
+        # whole script exists to avoid.
+        print(f"FATAL: {len(failed_counties)} county(ies) could not be polled "
+              f"({sorted(failed_counties)}). Those gauges were NOT checked this "
+              f"cycle — this is not an all-clear.", file=sys.stderr)
+        return 6
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
