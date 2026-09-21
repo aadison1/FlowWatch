@@ -214,13 +214,145 @@ false-alarm rate is only as meaningful as the definition of the alarm.
   station-hour. An operator experiences *alert episodes*, not rows, and a
   model that flickers HIGH→NONE→HIGH generates one messy episode out of many
   rows. Episode-level false alarm rate — the one that actually predicts alert
-  fatigue — has not been measured and would likely differ.
+  fatigue — was measured 2026-09-20 and **is roughly 2.4× worse than the table
+  above**: 36.7% at T+1h on official gauges, against 15.2% here. See §5b,
+  which is the figure to quote externally.
 - **Ground truth is the gauge's own threshold exceedance**, so this measures
   "did the river do what we said," not "was an alert operationally
   warranted." At the 434 gauges without an NWS-designated stage the threshold
   itself is an estimate that is right only loosely (HIGH+ F1 ≈ 0.39 against
   real stages), so their alerts carry far less evidence than an official
   gauge's. The `is_official` flag exists for exactly this reason.
+
+---
+
+## 5b. Episode-level false alarm rate
+
+§5a measures precision per station-hour. Nobody experiences station-hours. An
+emergency manager experiences **alert episodes**: a gauge goes HIGH, stays
+there a while, and comes back down, and that is *one* alert whether it lasted
+two hours or fourteen. Alert fatigue is counted in episodes, so that is the
+number that predicts it.
+
+`scripts/28_episode_false_alarms.py` collapses consecutive HIGH-or-CRITICAL
+hours into episodes and re-measures. Runs of predictions separated by ≤ 2 hours
+are treated as one alert (an operator does not experience a one-hour dropout as
+two separate alerts); an alert counts as a hit if it overlaps an observed HIGH+
+episode with 1 hour of slack on either side. Evaluated only on rows **after**
+the v5 training cutoff (2023-11-17 15:00), which is both genuinely unseen and
+contiguous — script 20's row-level exclusion removes ~8% of rows at random,
+which would shred episodes into fragments.
+
+Both severity rules are measured, because they differ in what they ship:
+`classifier` is the severity classifier alone, which is what every published F1
+in this project and all of §5a measure; `shipped` is `max(classifier,
+threshold-derived)`, which is what the API actually returns and **had never
+been measured end to end**.
+
+Official-stage gauges (869 station-years), the column to quote:
+
+| Rule | Horizon | Episode FAR | Episode POD | Alerts/station-yr | False/station-yr | Median alert |
+|---|---|---|---|---|---|---|
+| classifier | T+1h | 32.7% | 89.6% | 0.60 | 0.19 | 11 h |
+| classifier | T+3h | 38.2% | 84.2% | 0.64 | 0.24 | 7.5 h |
+| classifier | T+6h | 40.2% | 76.9% | 0.67 | 0.27 | 6 h |
+| **shipped** | **T+1h** | **36.7%** | **97.8%** | **0.59** | **0.22** | **13 h** |
+| **shipped** | **T+3h** | **46.5%** | **92.7%** | **0.69** | **0.32** | **8 h** |
+| **shipped** | **T+6h** | **52.3%** | **86.1%** | **0.80** | **0.42** | **5 h** |
+
+### The headline: episode FAR is about 2.4× worse than the row-level figure
+
+§5a reports 15.2% HIGH false alarm rate at T+1h. The episode-level figure for
+the same model on the same gauges is **32.7%** (classifier) or **36.7%**
+(shipped). That is not a contradiction and neither number is wrong — they count
+different things, and **the episode number is the operationally honest one.**
+
+The gap is structural. A true flood episode is long (median 13 hours at T+1h),
+so it contributes many correct rows to row-level precision. A false alarm is
+typically short — a brief spurious excursion above stage. Row-level precision is
+therefore dominated by the long true episodes, while episode-level counting
+gives a 1-hour false alert exactly the same weight as a 13-hour real flood.
+**Anywhere this system is pitched, §5b is the number to give.** Leading with
+15.2% and having someone later collapse it into episodes is the kind of thing
+that ends a pilot.
+
+The absolute rate is nonetheless low, and that is the part worth saying next:
+**0.59 alerts per official gauge per year, of which 0.22 are false.** One false
+alert per gauge roughly every 4.6 years. Across all 366 official-stage gauges
+that is ~79 false alerts statewide per year at T+1h — about 1.5 a week — rising
+to ~154/yr (3 a week) at T+6h. That is an operationally tolerable load, and it
+is a far more useful sentence to an EM than any percentage.
+
+### The shipped rule buys recall with false alarms, and at T+1h that trade is good
+
+This is the first end-to-end measurement of the `max(classifier, threshold)`
+escalation adopted 2026-08-13, and it mostly vindicates the decision — at short
+horizons:
+
+| Horizon | ΔFAR (shipped − classifier) | ΔPOD |
+|---|---|---|
+| T+1h | +4.0 pp | **+8.2 pp** (89.6% → 97.8%) |
+| T+3h | +8.3 pp | +8.5 pp |
+| T+6h | +12.1 pp | +9.2 pp |
+
+At T+1h, four percentage points of false alarms buy eight points of detection,
+and it lifts POD to 97.8% — the shipped system misses about 1 in 45 real flood
+episodes at official gauges, against 1 in 10 for the classifier alone. Given
+"over-warning is recoverable, under-warning isn't," that is the right side of
+the trade. By T+6h the exchange rate has inverted (+12.1 pp FAR for +9.2 pp
+POD) and over half of shipped 6-hour alerts are false. That does not make the
+rule wrong — a 6-hour alert is a *prepare* signal, not a *evacuate* signal —
+but **the escalation is doing most of its damage at the long horizons**, and
+horizon-dependent escalation is worth testing.
+
+### Estimated-stage gauges are again the weak half
+
+Under the shipped rule at T+6h, estimated-threshold gauges generate **2.09
+alerts/station-yr (1.10 false)** against official gauges' 0.80 (0.42) — nearly
+triple the alert volume and 2.6× the false alerts, at lower POD (74.7% vs
+86.1%). Same conclusion as everywhere else in this project: the 366 official
+gauges are the product, and `is_official` exists so the other 434 can be
+presented differently or suppressed entirely.
+
+### Sensitivity to the episode definition
+
+Episode counts depend on the two definition constants, so they were swept
+rather than asserted. Official gauges, shipped rule:
+
+| merge gap / tolerance | T+1h FAR | T+1h POD | T+6h FAR | Alerts/station-yr (T+1h) | Median alert |
+|---|---|---|---|---|---|
+| 0 h / 0 h (strict) | 19.1% | 96.6% | 19.6% | 23.94 | 1 h |
+| **2 h / 1 h (default)** | **36.7%** | **97.8%** | **52.3%** | **0.59** | **13 h** |
+| 4 h / 2 h (loose) | 33.2% | 99.4% | 49.1% | 0.54 | 15 h |
+
+Default vs loose moves FAR by 2–3 pp, so **the conclusions above are not
+artifacts of the constants.** The strict end is degenerate and should not be
+read as a better result: with no merging at all, every isolated hour becomes
+its own episode, giving a median alert duration of 1 hour and 24 alerts per
+gauge per year. That is not an episode metric, it is row counting.
+
+Which is exactly why it is a useful check. With merging disabled, episode FAR
+should collapse back to approximately the row-level figure — and it does:
+strict-mode classifier FAR at official gauges is **16.1% (T+1h)** against
+§5a's row-level **15.2% HIGH**. (Not identical, and shouldn't be: §5a scores
+HIGH and CRITICAL as separate classes while episodes pool them as HIGH+.) The
+two independent measurements agreeing at the degenerate limit is good evidence
+neither is miscounting.
+
+### What this still does not measure
+
+- **Ground truth is unchanged** — still threshold exceedance at the gauge, so
+  this is "did the river do what we said," not "was the alert operationally
+  warranted." The second qualification in §5a applies verbatim.
+- **Still no NWS comparison.** This gives the model's episode FAR; NWS's
+  episode FAR on a comparable basis remains the open blocker of §7.1. The
+  episode framing does make that comparison more tractable, since an NWS
+  warning is natively an episode with an issuance and an expiry, whereas
+  matching it to station-hours never had an obvious denominator.
+- **Per-gauge, not per-operator.** A county EM watching 12 gauges sees the sum
+  of 12 gauges' alert streams, and correlated false alarms across a basin
+  during one storm may feel like one event rather than twelve. Statewide and
+  per-county episode counts are a natural extension and are not computed here.
 
 ---
 
@@ -256,10 +388,14 @@ time claim that collapses under one question.
    region-year comparison is tractable with what's already downloaded — the
    hard part is defining a ground truth that doesn't unfairly penalise FF.W
    for warning about road and creek flooding that no river gauge records.
-2. **Measure episode-level false alarm rate.** §5a is per station-hour;
-   alert fatigue is driven by episodes. Collapsing consecutive HIGH rows into
-   episodes and re-measuring is cheap and gives a number that better predicts
-   how the system actually feels to operate.
+2. ~~**Measure episode-level false alarm rate.**~~ **Done 2026-09-20** —
+   `scripts/28` and §5b. Episode FAR is 36.7% at T+1h on official gauges
+   (2.4× the row-level figure), at 0.59 alerts/gauge-yr of which 0.22 are
+   false. It also produced the first end-to-end measurement of the shipped
+   `max(classifier, threshold)` rule. Still open underneath it: **per-county /
+   per-operator episode counts** — a county EM watching 12 gauges experiences
+   their summed alert stream, and basin-correlated false alarms during one
+   storm may feel like one event rather than twelve.
 3. **Re-run these three events against a model that never saw them.** Train a
    variant with a cutoff before 2013 and re-measure, to get out-of-sample lead
    times. Expensive but it removes caveat §5.1 entirely.
@@ -283,6 +419,21 @@ python3 scripts/25_nws_baseline_comparison.py
 ```
 
 Output: `data/nws_baseline_comparison.json`, log at `logs/25_nws_baseline.log`.
+
+§5b is a separate script and **does** need the external drive (it reads the
+full forecast dataset and the model bundle):
+
+```bash
+python3 scripts/28_episode_false_alarms.py                                  # default 2h/1h
+python3 scripts/28_episode_false_alarms.py --merge-gap 0 --match-tolerance 0 \
+    --horizons 1,6 --out data/episode_far_strict.json
+python3 scripts/28_episode_false_alarms.py --merge-gap 4 --match-tolerance 2 \
+    --horizons 1,6 --out data/episode_far_loose.json
+```
+
+Output: `data/episode_false_alarms.json`, logs at `logs/28_episode_far*.log`.
+Takes ~20 min for the full sweep. Like script 20 it re-runs the model, so it
+reflects whatever bundle is in `models/` — **re-run it after any retrain.**
 
 The model-side timings in `scripts/25`'s `MODEL_RESULTS` are copied from
 script 18's v5 run (`logs/18_backtest_v5.log`). **They go stale on retrain** — re-run script 18 and update

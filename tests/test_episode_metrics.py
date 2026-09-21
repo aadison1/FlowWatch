@@ -1,0 +1,176 @@
+"""
+Episode-level false alarm accounting (scripts/28).
+
+§5b of docs/nws_baseline_comparison.md is the false-alarm number this project
+quotes externally, and two things underneath it have already failed once each
+elsewhere in this codebase:
+
+  - the train/test cutoff. scripts/20's "unseen data" guarantee silently broke
+    when a sampling constant got hand-copied and drifted (see CLAUDE.md gotcha
+    #3). The cutoff is the same kind of load-bearing value, it moves between
+    builds (2023-11-18 13:00 for v4, 2023-11-17 15:00 for v5), and a stale or
+    hardcoded one turns the whole measurement into an in-sample number with no
+    error raised.
+  - episode construction itself. Merging and matching decide whether one flood
+    counts as one alert or fourteen, which moves FAR by tens of points.
+
+Neither needs the external drive: the cutoff comes from the training summary
+and the episode helpers are pure array logic.
+"""
+
+import json
+import re
+from importlib import import_module
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+ep = import_module("28_episode_false_alarms")
+
+
+# ── the cutoff ────────────────────────────────────────────────────
+
+def test_cutoff_comes_from_the_recorded_value(tmp_path, monkeypatch):
+    """The recorded cutoff is used verbatim, without touching the dataset."""
+    (tmp_path / "forecast_training_summary.json").write_text(
+        json.dumps({"train_test_cutoff": "2023-11-17 15:00:00"})
+    )
+    monkeypatch.setattr(ep, "MODELS_DIR", tmp_path)
+    # Point the fallback at nothing, so reaching it would raise rather than
+    # quietly return some other datetime.
+    monkeypatch.setattr(ep, "DATASET_DIR", tmp_path / "does-not-exist")
+
+    assert ep.train_test_cutoff() == pd.Timestamp("2023-11-17 15:00:00")
+
+
+def test_missing_cutoff_falls_back_rather_than_assuming_one(tmp_path, monkeypatch):
+    """
+    A bundle without the field must recompute, not default to a constant.
+    Silently assuming v5's cutoff for a differently-split model would report
+    training rows as held-out.
+    """
+    (tmp_path / "forecast_training_summary.json").write_text(json.dumps({"best_model": "x"}))
+    monkeypatch.setattr(ep, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(ep, "DATASET_DIR", tmp_path / "does-not-exist")
+
+    with pytest.raises(Exception):
+        ep.train_test_cutoff()
+
+
+def test_no_hardcoded_cutoff_date_in_the_source():
+    """The v4->v5 shift is exactly the drift this guards against."""
+    src = Path(__file__).parent.parent / "scripts" / "28_episode_false_alarms.py"
+    body = "\n".join(
+        line for line in src.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    # Strip the module docstring, where dates are legitimate prose.
+    body = body.split('"""', 2)[-1]
+    assert not re.search(r"\b20\d{2}-\d{2}-\d{2}\b", body), (
+        "a literal date in scripts/28 means the cutoff can drift from the "
+        "model without any error"
+    )
+
+
+# ── episode construction ──────────────────────────────────────────
+
+def hours(n):
+    return np.arange(n, dtype=float)
+
+
+def test_a_single_run_is_one_episode():
+    flag = np.array([0, 0, 1, 1, 1, 0, 0], dtype=bool)
+    assert ep.episodes(flag, hours(7)) == [(2.0, 4.0)]
+
+
+def test_short_dropouts_merge_and_long_gaps_do_not():
+    """
+    An operator does not experience a one-hour flicker as two alerts, which is
+    the entire reason MERGE_GAP_H exists. A genuinely separate alert a day
+    later must still count separately.
+    """
+    monkey = ep.MERGE_GAP_H
+    assert monkey == 2, "default swept in docs 5b; update the table if changed"
+
+    flicker = np.array([1, 1, 0, 1, 1], dtype=bool)
+    assert ep.episodes(flicker, hours(5)) == [(0.0, 4.0)]
+
+    separate = np.zeros(30, dtype=bool)
+    separate[[0, 1, 20, 21]] = True
+    assert ep.episodes(separate, hours(30)) == [(0.0, 1.0), (20.0, 21.0)]
+
+
+def test_a_reporting_gap_is_not_read_as_a_continuous_episode():
+    """
+    Episodes are built on each row's hour-index, not its position, so a gauge
+    that goes dark mid-flood and returns days later does not get one giant
+    merged alert spanning the outage.
+    """
+    flag = np.array([1, 1, 1, 1], dtype=bool)
+    with_gap = np.array([0.0, 1.0, 100.0, 101.0])  # ~4 days off the air
+    assert ep.episodes(flag, with_gap) == [(0.0, 1.0), (100.0, 101.0)]
+
+
+def test_no_alerts_is_no_episodes():
+    assert ep.episodes(np.zeros(10, dtype=bool), hours(10)) == []
+
+
+# ── matching ──────────────────────────────────────────────────────
+
+def test_overlapping_alert_counts_as_a_hit():
+    hits, matched = ep.match([(5.0, 9.0)], [(6.0, 12.0)])
+    assert (hits, matched) == (1, 1)
+
+
+def test_alert_just_outside_the_event_still_matches_within_tolerance():
+    """Predicting the flood an hour early is a hit, not a false alarm."""
+    assert ep.MATCH_TOLERANCE_H == 1
+    hits, _ = ep.match([(4.0, 5.0)], [(6.0, 10.0)])
+    assert hits == 1
+
+
+def test_alert_far_from_any_event_is_a_false_alarm():
+    hits, matched = ep.match([(4.0, 5.0)], [(40.0, 50.0)])
+    assert (hits, matched) == (0, 0)
+
+
+def test_one_long_alert_covering_several_events_catches_all_of_them():
+    """
+    POD counts events caught; FAR counts alerts wasted. One sprawling alert
+    over three events is one alert and three catches -- not three alerts.
+    """
+    hits, matched = ep.match([(0.0, 100.0)], [(5.0, 6.0), (20.0, 21.0), (80.0, 81.0)])
+    assert (hits, matched) == (1, 3)
+
+
+def test_far_and_pod_move_in_opposite_directions_on_the_same_tally():
+    """A tally that alerts twice, once wrongly, on one event: FAR .5, POD 1."""
+    t = ep.Tally()
+    alerts = [(0.0, 3.0), (50.0, 51.0)]
+    events = [(1.0, 4.0)]
+    hits, caught = ep.match(alerts, events)
+    t.add(alerts, events, hits, caught, years=1.0)
+    s = t.summary()
+    assert s["episode_false_alarm_rate"] == 0.5
+    assert s["episode_pod"] == 1.0
+    assert s["alerts_per_station_year"] == 2.0
+    assert s["false_alerts_per_station_year"] == 1.0
+
+
+# ── the severity ladder ───────────────────────────────────────────
+
+def test_height_to_severity_matches_the_project_ladder():
+    stages = [10.0, 12.0, 15.0, 20.0]  # action, minor, moderate, major
+    got = ep.height_to_severity(np.array([5.0, 10.0, 13.0, 16.0, 25.0]), stages)
+    assert got.tolist() == [0, 1, 2, 3, 4]
+
+
+def test_non_monotone_stages_do_not_invert_the_ladder():
+    """
+    Estimated stages on near-flat gauges have come out out-of-order before;
+    searchsorted on an unsorted array silently returns nonsense.
+    """
+    got = ep.height_to_severity(np.array([13.0]), [10.0, 12.0, 11.0, 20.0])
+    assert 0 <= int(got[0]) <= 4

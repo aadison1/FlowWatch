@@ -1118,6 +1118,14 @@ def run():
     # `df` again, which is what makes it possible to actually free it (not
     # just drop the name) before LSTM training's heavy allocations begin.
     n_total = len(df)
+    # The instant train stops and test begins. Recorded because everything
+    # downstream that wants a genuinely-unseen slice needs it, and it was
+    # never persisted: scripts/23 reloads the entire 7.6M-row dataset for
+    # ~10 minutes purely to recompute this one timestamp, and scripts/28
+    # reproduces the sampling by hand. It also shifts between builds
+    # (2023-11-18 13:00 for v4, 2023-11-17 15:00 for v5), so remembering it
+    # is the difference between an honest holdout and an assumed one.
+    train_test_cutoff = str(df.iloc[int(n_total * (1 - TEST_FRACTION))]["datetime"])
 
     # ── LSTM (GPU only by default) ───────────────────────────────
     lstm_trained = False
@@ -1158,6 +1166,7 @@ def run():
         "lstm_trained":      lstm_trained,
         "n_train":           int(n_total * (1 - TEST_FRACTION)),
         "n_test":            int(n_total * TEST_FRACTION),
+        "train_test_cutoff":  train_test_cutoff,
         "forecast_horizons": FORECAST_HORIZONS,
         "mean_height_mae_ft": round(mean_mae,  4),
         "mean_height_rmse_ft": round(mean_rmse, 4),

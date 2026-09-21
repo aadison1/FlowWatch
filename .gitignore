@@ -35,6 +35,8 @@ web/public/geo/
 
 # Agent context file (local-only, not part of the public-facing repo)
 CLAUDE.md
+# Same local context, for Codex. Private for the same reason CLAUDE.md is.
+AGENTS.md
 
 # Editor / tooling
 .vscode/

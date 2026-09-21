@@ -82,6 +82,14 @@ succeeding). Until an automated pipeline exists:
    as constants so it can run without the drive — which means a retrain
    silently invalidates it, with no error, until those are refreshed. Then
    re-run script 25 and update `docs/nws_baseline_comparison.md`.
+7. **Re-run script 28 (episode-level false alarms)** and refresh §5b of
+   `docs/nws_baseline_comparison.md`. Unlike script 25 it re-runs the model
+   rather than carrying constants, so it can't go silently stale — but it is
+   the only measurement of what the API actually *ships* (the reconciled
+   `max(classifier, threshold)` rule), and it is the false-alarm figure the
+   pitch quotes, so a retrain that moves it should be known about before the
+   model goes live. Full sweep is ~20 min; the default run alone is enough
+   for a regression check.
 
 ## Reported severity is not purely the classifier's output
 
@@ -98,7 +106,14 @@ Two consequences worth keeping straight:
   no longer describe exactly what the API ships. Shipped severity is at least
   as severe as those numbers imply, never milder, so treat published F1 as a
   lower bound on recall and an upper bound on precision for HIGH/CRITICAL.
-  Measuring the reconciled rule end-to-end is unfinished work.
+  **The reconciled rule was finally measured end-to-end on 2026-09-20**
+  (`scripts/28`, §5b of the NWS baseline doc): at official-stage gauges it
+  raises episode-level detection from 89.6% to 97.8% at T+1h for +4.0 pp of
+  episode false alarms, which is the trade this policy intended. The same
+  measurement shows the cost growing with horizon — at T+6h it is +12.1 pp
+  FAR for +9.2 pp POD, and over half of shipped 6-hour alerts are false — so
+  a horizon-dependent escalation rule is worth testing before the next
+  retrain.
 - **Reported severity now depends on threshold quality.** For the 434
   stations without an NWS-designated stage, the stages are estimated from
   the gauge's own history (`scripts/11`, recalibrated 2026-09-20). Measured
