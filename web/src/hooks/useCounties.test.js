@@ -21,6 +21,23 @@ function asMap(list) {
   return out;
 }
 
+test('gauge totals come from the roster, not from what the sweep returned', () => {
+  // Dallas has 18 gauges; a sweep in which only 7 reported must not present
+  // Dallas as a 7-gauge county. Absence is not an all-clear.
+  const { byFips } = rollupCounties(
+    asMap([st('48113', 'Dallas County', 'NONE', 'NONE')]),
+    { '48113': 18 }
+  );
+  expect(byFips['48113'].total).toBe(18);
+  expect(byFips['48113'].stations).toHaveLength(1);
+});
+
+test('without a roster the total falls back to what is present, never zero', () => {
+  const { byFips } = rollupCounties(
+    asMap([st('48113', 'Dallas County', 'NONE', 'NONE')]), undefined);
+  expect(byFips['48113'].total).toBe(1);
+});
+
 test('no statewide data yields no counties rather than throwing', () => {
   expect(rollupCounties(undefined).counties).toEqual([]);
   expect(rollupCounties(null).counties).toEqual([]);

@@ -15,14 +15,17 @@ import { SEVERITY_ORDER } from '../constants/severity';
  * snapshot already carries everything needed and is already in memory.
  */
 export function useCounties(statewideData) {
-  return useMemo(() => rollupCounties(statewideData?.stations), [statewideData]);
+  return useMemo(
+    () => rollupCounties(statewideData?.stations, statewideData?.county_roster),
+    [statewideData]
+  );
 }
 
 /**
  * Pure rollup, exported so it can be tested without rendering anything —
  * same pattern as utils/interpolateSeverity.js.
  */
-export function rollupCounties(stations) {
+export function rollupCounties(stations, roster) {
   {
     if (!stations) return { counties: [], byFips: {} };
 
@@ -35,6 +38,10 @@ export function rollupCounties(stations) {
           fips,
           name: st.county_name || fips,
           stations: [],
+          // Gauges the county HAS. A station with no live reading is absent
+          // from the snapshot entirely, so counting the snapshot would report
+          // Dallas as a 7-gauge county when it has 18.
+          total: (roster && roster[fips]) || 0,
           reporting: 0,
           worstNow: 'NONE',
           worstPeak: 'NONE',
@@ -47,6 +54,11 @@ export function rollupCounties(stations) {
       c.worstNow = worse(c.worstNow, st.current_severity);
       c.worstPeak = worse(c.worstPeak, st.peak_severity);
       c.counts[st.peak_severity] = (c.counts[st.peak_severity] || 0) + 1;
+    }
+    // Fall back to what the snapshot holds if no roster was sent (an older
+    // snapshot, pre-schema-3), rather than claiming the county has 0 gauges.
+    for (const c of Object.values(byFips)) {
+      if (!c.total) c.total = c.stations.length;
     }
 
     // Worst first, so a county in trouble is never below the fold.

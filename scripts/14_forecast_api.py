@@ -172,7 +172,17 @@ def load_stages():
     # site numbers — and the live NWIS API this service queries — need the
     # full zero-padded form, so restore it here rather than propagate the
     # bare digits to every downstream lookup and to the /stations response.
-    df["station_id"] = df["station_id"].astype(str).str.strip().str.zfill(8)
+    #
+    # zfill(8) alone is not enough, and the gap was live until 2026-09-21.
+    # USGS site numbers are 8 OR 10 digits; a 10-digit one arrives here as 9
+    # characters and zfill(8) leaves it untouched, so five gauges carried an
+    # id that does not exist at USGS and returned no data forever — dark on
+    # the map with nothing to explain it, including Bear Ck at Grand Prairie
+    # in Dallas County, which reads 33.6 ft. This is CLAUDE.md gotcha #13:
+    # scripts/11 grew iv_path() for exactly this and the API never did.
+    df["station_id"] = df["station_id"].astype(str).str.strip().apply(
+        lambda s: s.zfill(8) if len(s) <= 8 else s.zfill(10)
+    )
     # A few stations have no county match, so the column has blank cells —
     # pandas parses those as NaN, which forces the *whole* column to float64
     # (so "48205" becomes 48205.0). NaN is also truthy in Python, so a plain
@@ -1562,8 +1572,8 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
     CHUNK = 90
     unique_ids = list(dict.fromkeys(station_ids))  # de-dupe, preserve order
 
-    for i in range(0, len(unique_ids), CHUNK):
-        chunk = unique_ids[i:i + CHUNK]
+    def fetch_chunk(chunk: List[str]) -> bool:
+        """True if the request succeeded; results are merged in place."""
         try:
             r = requests.get(url, params={
                 "sites":       ",".join(chunk),
@@ -1573,16 +1583,42 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
             }, timeout=60, headers={"User-Agent": "TX-FloodForecast-API/1.0"})
             r.raise_for_status()
             data = r.json()
-            for ts in data.get("value", {}).get("timeSeries", []):
-                try:
-                    site_id = ts["sourceInfo"]["siteCode"][0]["value"]
-                except (KeyError, IndexError):
-                    continue
-                parsed = _parse_usgs_timeseries(ts)
-                if parsed is not None:
-                    results[site_id] = parsed
-        except Exception:
-            continue  # this chunk failed; still return whatever other chunks succeeded
+        except Exception as e:
+            print(f"[usgs] chunk of {len(chunk)} failed: {type(e).__name__}: {e}")
+            return False
+        for ts in data.get("value", {}).get("timeSeries", []):
+            try:
+                site_id = ts["sourceInfo"]["siteCode"][0]["value"]
+            except (KeyError, IndexError):
+                continue
+            parsed = _parse_usgs_timeseries(ts)
+            if parsed is not None:
+                results[site_id] = parsed
+        return True
+
+    # A failed chunk used to be swallowed whole and silently: 90 gauges would
+    # simply not exist in the response, and on the statewide sweep that meant
+    # ~150 of 800 vanishing from the map with no error anywhere. A gauge that
+    # disappears without a word is the worst failure this system can have —
+    # an empty space on the map reads as "no gauge here", not "we could not
+    # reach it". So: log it, then retry the failed sites in smaller pieces,
+    # since a chunk that times out at 90 often succeeds at 30.
+    failed: List[str] = []
+    for i in range(0, len(unique_ids), CHUNK):
+        chunk = unique_ids[i:i + CHUNK]
+        if not fetch_chunk(chunk):
+            failed.extend(chunk)
+
+    if failed:
+        print(f"[usgs] retrying {len(failed)} site(s) in smaller chunks")
+        still_failed: List[str] = []
+        RETRY_CHUNK = 30
+        for i in range(0, len(failed), RETRY_CHUNK):
+            chunk = failed[i:i + RETRY_CHUNK]
+            if not fetch_chunk(chunk):
+                still_failed.extend(chunk)
+        if still_failed:
+            print(f"[usgs] {len(still_failed)} site(s) unreachable after retry")
 
     return results
 
@@ -2297,7 +2333,8 @@ STATEWIDE_REFRESH_INTERVAL_S = 900   # 15 min — see timed dry-run note below
 # the county panel rendered "0 counties" against a day-old cache and looked
 # like a frontend bug.
 #   2 — added county_code, county_name, station_name, max_reliable_horizon_h
-STATEWIDE_SNAPSHOT_SCHEMA = 2
+#   3 — added county_roster (gauges a county HAS, vs those in this snapshot)
+STATEWIDE_SNAPSHOT_SCHEMA = 3
 
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
@@ -2374,9 +2411,20 @@ def run_statewide_forecast_refresh() -> None:
         except Exception:
             continue
 
+    # How many gauges each county HAS, not how many made it into this
+    # snapshot. A station with no live data is omitted above, so without this
+    # the county panel would report Dallas as a 7-gauge county when it has 18
+    # — understating the network and hiding the fact that gauges are missing.
+    roster: Dict[str, int] = {}
+    for sid in station_ids:
+        fips = (STAGES.get(sid) or {}).get("county_code", "")
+        if fips:
+            roster[fips] = roster.get(fips, 0) + 1
+
     result = {
         "snapshot_schema": STATEWIDE_SNAPSHOT_SCHEMA,
         "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "county_roster": roster,
         "station_count": len(station_ids),
         "forecast_count": len(snapshot),
         "stations": snapshot,
@@ -2403,11 +2451,21 @@ def run_statewide_forecast_refresh() -> None:
 
 def _statewide_refresh_loop() -> None:
     while True:
+        started = time.time()
         try:
             run_statewide_forecast_refresh()
         except Exception as e:
             print(f"[statewide refresh] cycle failed: {e}")
-        time.sleep(STATEWIDE_REFRESH_INTERVAL_S)
+        elapsed = time.time() - started
+        # Sleep the REMAINDER of the interval, not a fresh interval on top of
+        # however long the refresh took. A full sweep over 800 live gauges runs
+        # on the order of the interval itself (IEM rate-limits the
+        # precipitation prefetch), so the old `sleep(INTERVAL)` made the real
+        # cycle time refresh+15min and the cache averaged far older than the
+        # 15 minutes the constant advertises — old enough to trip the endpoint's
+        # own `stale` flag on a perfectly healthy server.
+        print(f"[statewide] refresh took {elapsed:.0f}s")
+        time.sleep(max(0.0, STATEWIDE_REFRESH_INTERVAL_S - elapsed))
 
 
 def _run_startup_tasks() -> None:

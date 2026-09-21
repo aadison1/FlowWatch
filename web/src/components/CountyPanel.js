@@ -77,7 +77,7 @@ export default function CountyPanel({ counties, selectedFips, onSelectCounty,
             {c.name}
           </span>
           <span className="num" style={{ fontSize: 11, color: 'var(--silt-dim)' }}>
-            {c.stations.length} gauge{c.stations.length === 1 ? '' : 's'}
+            {c.stations.length}/{c.total}
           </span>
         </button>
       ))}
@@ -102,9 +102,24 @@ function CountyDetail({ county, onStationSelect }) {
         {county.name}
       </div>
       <div style={{ fontSize: 11, color: 'var(--silt-dim)', marginBottom: 'var(--s3)' }}>
-        {county.stations.length} gauges · {official} on official NWS stages
-        {dark > 0 && ` · ${dark} not reporting`}
+        {/* "in this sweep" matters: gauges that returned no reading are absent
+            from the snapshot, and an EM counting dots needs to know the
+            difference between "no gauge there" and "we could not reach it". */}
+        {county.stations.length} of {county.total} gauges in this sweep
+        {' · '}{official} on official NWS stages
+        {dark > 0 && ` · ${dark} degraded`}
       </div>
+      {county.total > county.stations.length && (
+        <div style={{
+          fontSize: 11, color: 'var(--warn)', marginBottom: 'var(--s3)',
+          lineHeight: 1.5,
+        }}>
+          {county.total - county.stations.length} gauge
+          {county.total - county.stations.length === 1 ? '' : 's'} returned no
+          reading in the last sweep and {county.total - county.stations.length === 1
+            ? 'is' : 'are'} not shown. Absence here is not an all-clear.
+        </div>
+      )}
 
       <div style={{
         display: 'flex', alignItems: 'center', gap: 8, padding: 'var(--s3)',

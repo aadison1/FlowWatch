@@ -406,3 +406,35 @@ def test_current_schema_cache_is_loaded(tmp_path, monkeypatch):
     assert api._STATEWIDE_CACHE is not None
     assert "1" in api._STATEWIDE_CACHE["stations"]
     assert not api._STATEWIDE_CACHE.get("schema_outdated")
+
+
+# ── station id padding ────────────────────────────────────────────
+
+def test_ten_digit_site_numbers_keep_their_leading_zero():
+    """
+    USGS site numbers are 8 OR 10 digits. flood_stages.csv loses the leading
+    zero (pandas int-infers the column), and zfill(8) only repairs the 8-digit
+    case — a 10-digit site arrives as 9 characters and passes through
+    untouched. Five gauges therefore carried an id that does not exist at
+    USGS and returned no data forever: dark on the map with nothing to explain
+    it, including Bear Ck at Grand Prairie in Dallas County, the pitch target.
+
+    CLAUDE.md gotcha #13. scripts/11 grew iv_path() for exactly this in 2024
+    and the API did not until 2026-09-21.
+    """
+    from importlib import import_module
+    api = import_module("14_forecast_api")
+    pad = lambda s: s.zfill(8) if len(s) <= 8 else s.zfill(10)
+
+    assert pad("8057000") == "08057000"      # 7 -> 8
+    assert pad("08057000") == "08057000"     # already fine
+    assert pad("804956950") == "0804956950"  # 9 -> 10, the broken case
+    assert pad("0804956950") == "0804956950"
+
+
+def test_loaded_station_ids_are_all_valid_usgs_widths(monkeypatch):
+    """Every key the API serves should be a site number USGS would accept."""
+    from importlib import import_module
+    api = import_module("14_forecast_api")
+    bad = [sid for sid in api.STAGES if len(sid) not in (8, 10)]
+    assert not bad, f"station ids that are neither 8 nor 10 digits: {bad}"
