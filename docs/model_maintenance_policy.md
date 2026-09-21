@@ -97,6 +97,12 @@ succeeding). Until an automated pipeline exists:
    numbers the pitch quotes, including the finding that T+6h is currently
    unusable there — if a retrain moves that, it changes what can be claimed
    in a room, which is the highest-stakes number this project produces.
+9. **Re-run `scripts/32` and re-export the runtime bundle.** It profiles each
+   gauge's rise times against data *before the training cutoff*, and the cutoff
+   moves between builds — a stale profile silently judges the new model's
+   horizons by the old split. This one is not just reporting: the API caps
+   live confidence from this file, so leaving it stale changes what operators
+   are told. Then re-run `scripts/27` so the bundle carries the new CSV.
 
 ## Reported severity is not purely the classifier's output
 

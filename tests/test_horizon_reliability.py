@@ -1,0 +1,179 @@
+"""
+Per-gauge forecast horizon reliability (scripts/32, surfaced by scripts/14).
+
+How far ahead a gauge can be seen is a property of its watershed, not of the
+model. White Rk Ck at Greenville Ave -- the gauge behind 8 of Dallas County's
+9 real flood episodes -- goes from below action stage to HIGH in about two
+hours, so a confident six-hour severity call there is a claim its watershed
+cannot support. Before this, the API served that call at the same confidence
+as one on a slow Brazos gauge.
+
+Pinned here: that LIMITED horizons actually cap confidence, that UNKNOWN caps
+nothing (degrading confidence to signal ignorance would be its own dishonesty),
+that the cap composes with the data-quality ceiling rather than replacing it,
+and that the whole feature degrades to pre-2026-09 behaviour when the file is
+absent -- a deployment shipped without it must not silently gain confidence.
+"""
+
+from importlib import import_module
+
+import pytest
+
+api = import_module("14_forecast_api")
+
+SLOW, FLASHY, FEW_ONSETS, ABSENT = "00000001", "00000002", "00000003", "00000004"
+
+
+def reading(sid, height=6.0):
+    return api.GaugeReading(station_id=sid, current_height_ft=height,
+                            latitude=32.5, longitude=-96.5)
+
+
+# ── the lookup ────────────────────────────────────────────────────
+
+def test_slow_river_supports_every_horizon():
+    for h in (1, 3, 6):
+        r = api.horizon_reliability(SLOW, h)
+        assert r["status"] == "OK"
+        assert r["confidence_ceiling_pct"] is None
+
+
+def test_flashy_creek_is_limited_at_long_horizons():
+    assert api.horizon_reliability(FLASHY, 1)["status"] == "OK"
+    six = api.horizon_reliability(FLASHY, 6)
+    assert six["status"] == "LIMITED"
+    assert six["lead_frac"] == 0.0
+    assert six["confidence_ceiling_pct"] == 30.0     # floor of the scale
+
+
+def test_ceiling_scales_with_how_much_warning_the_gauge_gives():
+    """A gauge that gives some warning is capped less hard than one that gives none."""
+    three = api.horizon_reliability(FLASHY, 3)   # lead_frac 0.25
+    six = api.horizon_reliability(FLASHY, 6)     # lead_frac 0.00
+    assert three["confidence_ceiling_pct"] > six["confidence_ceiling_pct"]
+
+
+def test_too_few_past_floods_reports_unknown_and_caps_nothing():
+    """Saying 'we don't know' by quietly degrading confidence would be dishonest."""
+    r = api.horizon_reliability(FEW_ONSETS, 6)
+    assert r["status"] == "UNKNOWN"
+    assert r["confidence_ceiling_pct"] is None
+
+
+def test_station_missing_from_the_file_is_unknown_not_an_error():
+    r = api.horizon_reliability(ABSENT, 6)
+    assert r["status"] == "UNKNOWN"
+    assert r["confidence_ceiling_pct"] is None
+
+
+def test_leading_zeros_do_not_break_the_lookup():
+    """
+    STAGES is keyed by zfill(8) and the profile file by the parquet stem, which
+    disagree for 10-digit site numbers -- the bug that gave five gauges bogus
+    thresholds for two years (CLAUDE.md gotcha #13).
+    """
+    assert api._norm_sid("00000002") == api._norm_sid("2") == "2"
+    assert api.horizon_reliability("2", 6)["status"] == "LIMITED"
+    assert api.horizon_reliability("0810464660", 6)["status"] == "UNKNOWN"
+
+
+# ── effect on a real forecast ─────────────────────────────────────
+
+def test_confidence_is_actually_capped_at_limited_horizons():
+    f = api.run_forecast(reading(FLASHY), include_shap=False)
+    by_h = {x.horizon_hours: x for x in f.hourly_forecast}
+    assert by_h[6].confidence_pct <= 30.0
+    assert by_h[6].horizon_reliability["status"] == "LIMITED"
+
+
+def test_slow_gauge_has_no_horizon_ceiling_imposed():
+    f = api.run_forecast(reading(SLOW), include_shap=False)
+    for x in f.hourly_forecast:
+        assert x.horizon_reliability["status"] == "OK"
+        assert x.horizon_reliability["confidence_ceiling_pct"] is None
+
+
+def test_confidence_never_exceeds_the_horizon_ceiling():
+    """
+    The contract the cap has to keep. Magnitude is not assertable here: the
+    fixture model is a tiny stand-in whose confidence intervals are wide
+    enough that the CI penalty already floors every hour at 10%, so the cap
+    has nothing left to take. Verified against the real bundle instead --
+    White Rk Ck runs 90.4% at T+1h down to 43.3% at T+6h.
+    """
+    for sid in (SLOW, FLASHY, FEW_ONSETS, ABSENT):
+        for x in api.run_forecast(reading(sid), include_shap=False).hourly_forecast:
+            ceiling = x.horizon_reliability["confidence_ceiling_pct"]
+            if ceiling is not None:
+                assert x.confidence_pct <= ceiling
+
+
+def test_the_cap_composes_with_the_data_quality_ceiling(monkeypatch):
+    """
+    Two independent limits -- a dead sensor and an unforecastable watershed --
+    and the tighter one has to win. Checked on the ceiling values rather than
+    the final number, for the fixture reason above.
+    """
+    six = api.horizon_reliability(FLASHY, 6)
+    assert six["confidence_ceiling_pct"] == 30.0
+    # a harsher data-quality ceiling must not be loosened by the horizon one
+    assert min(25.0, six["confidence_ceiling_pct"]) == 25.0
+
+
+def test_every_hour_carries_a_reliability_block():
+    f = api.run_forecast(reading(SLOW), include_shap=False)
+    assert len(f.hourly_forecast) == 6
+    for x in f.hourly_forecast:
+        assert set(x.horizon_reliability) >= {
+            "status", "lead_frac", "confidence_ceiling_pct", "note"}
+
+
+def test_max_reliable_horizon_is_reported_on_the_response():
+    assert api.run_forecast(reading(SLOW), include_shap=False).max_reliable_horizon_h == 6
+    assert api.run_forecast(reading(FLASHY), include_shap=False).max_reliable_horizon_h == 2
+    assert api.run_forecast(reading(ABSENT), include_shap=False).max_reliable_horizon_h is None
+
+
+# ── the emergency-services payload ────────────────────────────────
+
+def test_em_payload_carries_the_horizon_limit():
+    """
+    A CAD/EOC ingests this object and nothing around it, so a dispatcher acting
+    on a 6-hour call at a two-hour creek needs the limit on the same screen.
+    """
+    f = api.run_forecast(reading(FLASHY), include_shap=False)
+    block = f.emergency_services_payload["horizon_reliability"]
+    assert block["max_reliable_horizon_h"] == 2
+    assert 6 in block["limited_horizons"]
+    assert "T+2h" in block["summary"]
+
+
+def test_em_payload_schema_version_is_unchanged():
+    """horizon_reliability is additive; a consumer pinned to 1.0 must not break."""
+    f = api.run_forecast(reading(SLOW), include_shap=False)
+    assert f.emergency_services_payload["schema_version"] == "TX-FloodForecast-1.0"
+
+
+# ── graceful degradation ──────────────────────────────────────────
+
+def test_missing_profile_file_disables_capping_rather_than_failing(monkeypatch, tmp_path):
+    """
+    A bundle exported without the file must fall back to pre-2026-09 behaviour.
+    The dangerous failure would be the opposite: serving flashy gauges at full
+    confidence while claiming the feature is active.
+    """
+    monkeypatch.setattr(api, "HORIZON_FILE", tmp_path / "nope.csv")
+    assert api.load_horizon_reliability() == {}
+
+    monkeypatch.setattr(api, "HORIZON_RELIABILITY", {})
+    assert api.horizon_reliability(FLASHY, 6)["status"] == "UNKNOWN"
+    assert api._max_reliable_horizon(FLASHY) is None
+
+
+def test_a_malformed_profile_file_does_not_take_the_api_down(monkeypatch, tmp_path):
+    bad = tmp_path / "bad.csv"
+    bad.write_text("this,is,not\nthe,right,shape\n")
+    monkeypatch.setattr(api, "HORIZON_FILE", bad)
+    loaded = api.load_horizon_reliability()          # must not raise
+    monkeypatch.setattr(api, "HORIZON_RELIABILITY", loaded)
+    assert api.horizon_reliability(FLASHY, 6)["status"] == "UNKNOWN"

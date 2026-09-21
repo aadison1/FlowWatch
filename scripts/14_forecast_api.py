@@ -63,6 +63,7 @@ def _utcnow() -> datetime:
 MODELS_DIR      = Path(os.environ.get("FLOODWATCH_MODELS_DIR", "models"))
 DATA_DIR        = Path(os.environ.get("FLOODWATCH_DATA_DIR", "data"))
 STAGES_FILE     = DATA_DIR / "raw/flood_stages.csv"
+HORIZON_FILE    = DATA_DIR / "raw/gauge_horizon_reliability.csv"
 ASOS_MAP_FILE   = DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv"
 UPSTREAM_FILE   = DATA_DIR / "raw/nhd/upstream_pairs.json"
 
@@ -186,9 +187,53 @@ def load_stages():
     return df.set_index("station_id").to_dict(orient="index")
 
 
+def _norm_sid(sid: str) -> str:
+    """
+    Leading-zero-insensitive station key.
+
+    STAGES is keyed by zfill(8), but zfill only normalises 8-digit sites: a
+    10-digit site number like 0810464660 survives in one file and not the
+    other (CLAUDE.md gotcha #13, which cost five gauges two years of bogus
+    thresholds). Stripping leading zeros is the one form both agree on.
+    """
+    s = str(sid).strip()
+    return s.lstrip("0") or s
+
+
+def load_horizon_reliability() -> Dict[str, dict]:
+    """
+    Per-gauge forecast-horizon reliability from scripts/32.
+
+    How far ahead a gauge can be seen is a property of its watershed, not of
+    the model: a creek that goes from below action stage to HIGH in two hours
+    cannot be forecast six hours out from its own level history, however good
+    the regressor. Profiled on pre-cutoff data only and validated out of
+    sample — the flagged gauges lost 0.444 more detection at T+6h in the test
+    period than unflagged ones. See docs/nws_baseline_comparison.md 5d.
+
+    Absent file means every gauge reports UNKNOWN and nothing is capped, which
+    is the pre-2026-09 behaviour.
+    """
+    if not HORIZON_FILE.exists():
+        return {}
+    import pandas as pd
+    try:
+        df = pd.read_csv(HORIZON_FILE, dtype={"station_id": str})
+    except Exception as e:
+        print(f"[horizon] could not read {HORIZON_FILE}: {e}")
+        return {}
+    out: Dict[str, dict] = {}
+    for rec in df.to_dict(orient="records"):
+        key = _norm_sid(rec.get("station_id", ""))
+        if key:
+            out[key] = rec
+    return out
+
+
 BUNDLE      = load_forecast_model()
 LSTM_BUNDLE = load_lstm_model()
 STAGES = load_stages()
+HORIZON_RELIABILITY = load_horizon_reliability()
 
 
 def load_asos_map() -> Dict[str, str]:
@@ -392,6 +437,10 @@ class HourlyForecast(BaseModel):
                                     # flood stages say the predicted height is, and the more
                                     # severe reading won — see run_forecast().
     interpretation:    str         # Human-readable explanation
+    horizon_reliability: Dict[str, Any] = {}  # can this gauge be seen this far ahead?
+                                    # status OK / LIMITED / UNKNOWN + lead_frac, from
+                                    # scripts/32. LIMITED caps confidence_pct above —
+                                    # see horizon_reliability() and docs 5d.
 
 
 class ForecastResponse(BaseModel):
@@ -426,6 +475,9 @@ class ForecastResponse(BaseModel):
     data_quality:        Dict[str, Any]  # gauge freshness/outage — see assess_data_quality().
                                           # status is NOT_ASSESSED for caller-supplied readings
                                           # (POST /forecast), which are not required to be live.
+    max_reliable_horizon_h: Optional[int] = None  # furthest horizon at least half this
+                                    # gauge's past floods gave notice for; None = unknown.
+                                    # 0 means even T+1h is not supported by its history.
     emergency_services_payload: Dict[str, Any]  # Dallas County EM compatible
 
 
@@ -666,6 +718,79 @@ def _describe_model_used(bundle, model_choice: str, lstm_preds) -> str:
     return "LSTM" if model_choice == "lstm" else f"{bundle['model_type']} + LSTM ensemble"
 
 
+# Below this share of a gauge's historical floods giving h hours of notice,
+# a T+{h}h forecast there is not something to report at full confidence.
+HORIZON_RELIABLE_AT = 0.5
+
+
+def horizon_reliability(station_id: str, horizon_h: int) -> Dict[str, Any]:
+    """
+    Whether this gauge can support a forecast this far ahead, and how hard to
+    cap confidence if not.
+
+    `lead_frac` is the share of the gauge's historical HIGH onsets that were
+    still below action stage `horizon_h` hours earlier — i.e. the share a
+    forecast at this horizon had any chance of anticipating. At White Rk Ck in
+    Dallas it is 0.00 at 6h: every past flood there arrived inside six hours,
+    so a confident 6-hour severity call is a claim the watershed cannot back.
+
+    UNKNOWN (too few past floods to profile) caps nothing. Saying "we don't
+    know" by quietly degrading confidence would be its own kind of dishonesty.
+    """
+    rec = HORIZON_RELIABILITY.get(_norm_sid(station_id))
+    unknown = {
+        "status": "UNKNOWN",
+        "lead_frac": None,
+        "confidence_ceiling_pct": None,
+        "note": "Not enough past floods at this gauge to judge how far ahead "
+                "it can be forecast.",
+    }
+    if not rec:
+        return unknown
+    try:
+        n_onsets = float(rec.get("n_onsets") or 0)
+        frac = rec.get(f"lead_frac_{horizon_h}h")
+        frac = None if frac is None or frac != frac else float(frac)   # NaN-safe
+    except (TypeError, ValueError):
+        return unknown
+    if frac is None or n_onsets < 3:
+        return unknown
+
+    if frac >= HORIZON_RELIABLE_AT:
+        return {
+            "status": "OK",
+            "lead_frac": round(frac, 3),
+            "confidence_ceiling_pct": None,
+            "note": f"{frac:.0%} of past floods here gave at least "
+                    f"{horizon_h}h of warning.",
+        }
+    # Scale the ceiling with how little warning the gauge actually gives:
+    # lead_frac 0.00 -> 30%, 0.49 -> ~69%.
+    ceiling = round(30.0 + 80.0 * frac, 1)
+    return {
+        "status": "LIMITED",
+        "lead_frac": round(frac, 3),
+        "confidence_ceiling_pct": ceiling,
+        "note": f"Only {frac:.0%} of past floods here gave {horizon_h}h of "
+                f"warning; this river typically rises faster than that, so a "
+                f"{horizon_h}-hour forecast can miss it entirely.",
+    }
+
+
+def _max_reliable_horizon(station_id: str) -> Optional[int]:
+    """Furthest horizon at least half this gauge's past floods gave notice for."""
+    rec = HORIZON_RELIABILITY.get(_norm_sid(station_id))
+    if not rec:
+        return None
+    v = rec.get("max_reliable_horizon")
+    try:
+        if v is None or v != v:      # NaN
+            return None
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def run_forecast(
     reading: GaugeReading,
     prebuilt_feats: Optional[dict] = None,
@@ -849,6 +974,14 @@ def run_forecast(
             # is still the best available estimate, it just isn't trustworthy.
             if conf_ceiling is not None:
                 conf = max(10.0, min(conf, conf_ceiling))
+            # Horizon reliability: a gauge whose floods arrive faster than this
+            # horizon cannot support a confident call at it, no matter how
+            # healthy the sensor or how tight the interval. Applied after the
+            # data-quality ceiling because they are independent limits and the
+            # tighter one should win.
+            hz = horizon_reliability(sid, h)
+            if hz["confidence_ceiling_pct"] is not None:
+                conf = max(10.0, min(conf, hz["confidence_ceiling_pct"]))
 
             interpretation = _interpret(sev_name, pred_h, depth, action, minor, moderate, major, h)
 
@@ -872,6 +1005,7 @@ def run_forecast(
                     "adjusted": bool(ci_crossed or ci_excluded),
                 },
                 severity_source="threshold-escalated" if severity_escalated else "classifier",
+                horizon_reliability=hz,
                 interpretation=interpretation,
             ))
 
@@ -965,6 +1099,7 @@ def run_forecast(
         threshold_source=threshold_source,
         threshold_confidence=threshold_confidence,
         data_quality=data_quality,
+        max_reliable_horizon_h=_max_reliable_horizon(sid),
         emergency_services_payload=em_payload,
     )
 
@@ -1081,6 +1216,12 @@ def _build_em_payload(
     actually looking at the alert.
     """
     dq = data_quality or {"status": "NOT_ASSESSED"}
+    max_reliable_h = _max_reliable_horizon(reading.station_id)
+    limited_horizons = [f.horizon_hours for f in hourly
+                        if (f.horizon_reliability or {}).get("status") == "LIMITED"]
+    # schema_version stays 1.0: horizon_reliability is purely additive, and a
+    # consumer pinned to "TX-FloodForecast-1.0" should keep working. Bump it
+    # only if a field is ever removed or given a new meaning.
     return {
         "schema_version":   "TX-FloodForecast-1.0",
         "issued_utc":       issued_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1110,6 +1251,21 @@ def _build_em_payload(
             # Spelled out so an operator reading the raw payload during an
             # event doesn't have to know what "STALE" implies.
             "forecast_trustworthy":    dq.get("status") in ("OK", "NOT_ASSESSED"),
+        },
+        # Duplicated inside the payload for the same reason data_quality is: a
+        # CAD/EOC system ingests this object and nothing around it. A dispatcher
+        # acting on a 6-hour call at a gauge whose floods arrive in two hours
+        # needs that on the same screen as the call.
+        "horizon_reliability": {
+            "max_reliable_horizon_h": max_reliable_h,
+            "limited_horizons": limited_horizons,
+            "summary": (
+                "This gauge's own flood history supports forecasts out to "
+                f"T+{max_reliable_h}h; longer horizons are reported at reduced "
+                "confidence because its floods typically arrive faster than that."
+                if max_reliable_h is not None and limited_horizons else
+                "No horizon limit identified for this gauge."
+            ),
         },
         "forecast_summary": [
             {

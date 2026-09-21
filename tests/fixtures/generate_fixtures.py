@@ -113,6 +113,30 @@ def write_flood_stages(path: Path):
     path.write_text("\n".join(rows) + "\n")
 
 
+def write_horizon_reliability(path: Path):
+    """
+    Per-gauge horizon reliability (scripts/32), covering the three cases the
+    API branches on:
+
+      station 1  slow river   -- every horizon supported, nothing capped
+      station 2  flashy creek -- floods arrive inside 6h, so long horizons are
+                                 LIMITED and confidence is capped
+      station 3  too few past floods to profile -> UNKNOWN, caps nothing
+      station 4  absent from the file entirely -> also UNKNOWN
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cols = ("station_id,source,official,n_onsets,median_rise_h,"
+            "lead_frac_1h,lead_frac_2h,lead_frac_3h,lead_frac_4h,"
+            "lead_frac_5h,lead_frac_6h,max_reliable_horizon")
+    rows = [
+        cols,
+        "00000001,nws,True,20,18.0,1.0,1.0,1.0,0.95,0.9,0.85,6",
+        "00000002,quantile,False,12,2.0,1.0,0.5,0.25,0.1,0.05,0.0,2",
+        "00000003,nws,True,1,3.0,1.0,1.0,0.0,0.0,0.0,0.0,",
+    ]
+    path.write_text("\n".join(rows) + "\n")
+
+
 def write_asos_map(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("station_id,icao\n1,TST\n")
@@ -146,6 +170,7 @@ def run():
     }, indent=2))
 
     write_flood_stages(data_dir / "raw" / "flood_stages.csv")
+    write_horizon_reliability(data_dir / "raw" / "gauge_horizon_reliability.csv")
     write_asos_map(data_dir / "raw" / "precipitation" / "asos" / "_usgs_to_asos_map.csv")
     write_upstream_pairs(data_dir / "raw" / "nhd" / "upstream_pairs.json")
     print(f"✓ wrote fixture data under {data_dir}")

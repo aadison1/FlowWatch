@@ -594,6 +594,45 @@ Three consequences:
    HRRR/QPF — is the only route to genuine 6-hour lead at flashy gauges, and
    it is a data-source project rather than a modelling one.
 
+### Shipped 2026-09-21
+
+This is no longer just a finding. `scripts/32` profiles every gauge's rise
+times **on pre-cutoff data only** and writes
+`data/raw/gauge_horizon_reliability.csv`, which the API loads and applies:
+
+- Every hourly forecast carries a `horizon_reliability` block — `OK` /
+  `LIMITED` / `UNKNOWN` plus `lead_frac`, the share of that gauge's past
+  floods that gave at least this much warning.
+- `LIMITED` **caps `confidence_pct`**, scaled by how little warning the gauge
+  actually gives (`lead_frac` 0.00 → 30%, 0.49 → ~69%). It composes with the
+  data-quality ceiling; the tighter limit wins.
+- `UNKNOWN` (fewer than 3 past floods to profile) caps nothing. Degrading
+  confidence to signal ignorance would be its own dishonesty.
+- The response carries `max_reliable_horizon_h`, and the block is duplicated
+  **inside** `emergency_services_payload` for the same reason `data_quality`
+  is: a CAD/EOC ingests that object and nothing around it.
+- The dashboard marks capped hours and explains the limit in plain language.
+
+**The intervention is proportionate**, which is the test of whether a
+correction like this is honest or just defensive:
+
+| Horizon | Gauges capped (of 316 profiled) | Official among them |
+|---|---|---|
+| T+1h | 0 (0%) | 0 |
+| T+3h | 51 (16%) | 11 |
+| T+5h | 94 (30%) | 23 |
+| T+6h | 117 (37%) | 28 |
+
+Nothing is capped at T+1h — the system was never over-claiming there. 370 of
+686 gauges have too little flood history to profile and are untouched.
+
+**Validated out of sample.** The profile is built only from pre-cutoff data
+and never sees a post-cutoff flood, yet it predicts which gauges failed in the
+test period: gauges it flags fell from 0.911 detection at T+1h to 0.426 at
+T+6h, while gauges it clears fell 0.989 → 0.949. The flagged set lost **0.444
+more detection**. A per-gauge honesty signal that generalises is worth more
+than a global caveat in a document nobody reads at 3 a.m.
+
 ### Caveats
 
 - **Dallas rests on 9 onsets across 2 gauges.** The mechanism test (16 fast vs
@@ -733,7 +772,13 @@ reflects whatever bundle is in `models/` — **re-run it after any retrain.**
 python3 scripts/29_county_alert_load.py --horizons 1,3,6   # ~20 min, re-runs the model
 python3 scripts/30_near_miss_decomposition.py              # ~2 min, reads 29's cache
 python3 scripts/31_rise_time_feasibility.py                # ~2 min, §5d
+python3 scripts/32_gauge_horizon_reliability.py --validate # ~10 min, ships to the API
 ```
+
+Script 32 writes `data/raw/gauge_horizon_reliability.csv`, which the API reads
+at startup and `scripts/27` ships in the runtime bundle. **Re-run it after any
+retrain** — it profiles on data before the training cutoff, and the cutoff
+moves between builds.
 
 Script 29 writes `data/county_alert_load.json` plus
 `data/episode_intervals.json`, a cache of every station's episode intervals

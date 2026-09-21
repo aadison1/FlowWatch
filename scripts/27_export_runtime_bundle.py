@@ -38,6 +38,7 @@ FILES = [
     (DATA_DIR / "raw/flood_stages.csv",                        "data/raw/flood_stages.csv",                        True),
     (DATA_DIR / "raw/nhd/upstream_pairs.json",                 "data/raw/nhd/upstream_pairs.json",                 False),
     (DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv", "data/raw/precipitation/asos/_usgs_to_asos_map.csv", False),
+    (DATA_DIR / "raw/gauge_horizon_reliability.csv",           "data/raw/gauge_horizon_reliability.csv",           False),
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
 ]
 
@@ -46,6 +47,9 @@ OPTIONAL_NOTE = {
         "upstream-gauge features fall back to null without it",
     "data/raw/precipitation/asos/_usgs_to_asos_map.csv":
         "live precipitation features fall back to null without it",
+    "data/raw/gauge_horizon_reliability.csv":
+        "every gauge reports horizon UNKNOWN without it, and a 6-hour forecast "
+        "at a flash-prone creek is served at full confidence (scripts/32, docs 5d)",
     "data/backtest_results.json":
         "the dashboard's HIGH F1 badge renders nothing without it",
 }

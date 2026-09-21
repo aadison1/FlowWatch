@@ -70,6 +70,7 @@ export default function ForecastPanel({ forecast, loading, error, selected, hour
         </Section>
       )}
 
+      <HorizonReach forecast={forecast} />
       <ThresholdProvenance forecast={forecast} />
     </div>
   );
@@ -175,6 +176,11 @@ function HourRow({ hour }) {
   const depth = hour.depth_above_action_ft;
   const above = depth >= 0;
   const escalated = hour.severity_source === 'threshold-escalated';
+  // Whether this gauge's own flood history supports a call this far ahead.
+  // A creek that goes from quiet to HIGH in two hours cannot be forecast six
+  // hours out from its level alone, however good the model — see docs 5d.
+  const reach = hour.horizon_reliability || {};
+  const limited = reach.status === 'LIMITED';
 
   return (
     <div style={{
@@ -220,7 +226,16 @@ function HourRow({ hour }) {
           )}
           {hour.severity}
         </div>
-        <div className="num" style={{ fontSize: 10, color: 'var(--silt-dim)' }}>
+        <div
+          className="num"
+          title={limited ? reach.note : undefined}
+          style={{
+            fontSize: 10,
+            color: limited ? 'var(--warn)' : 'var(--silt-dim)',
+            cursor: limited ? 'help' : undefined,
+          }}
+        >
+          {limited && <span style={{ marginRight: 3 }}>◔</span>}
           {Math.round(hour.confidence_pct)}% conf
         </div>
       </div>
@@ -266,6 +281,45 @@ function SHAPPanel({ features }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/**
+ * How far ahead this particular gauge can be forecast at all.
+ *
+ * Detection collapses with horizon at gauges whose rivers rise fast, and that
+ * is physics rather than a model defect: statewide, gauges whose floods
+ * arrive inside six hours fall from 0.99 detection at T+1h to 0.52 at T+6h,
+ * while slower gauges hold 0.95 (scripts/31-32, docs 5d). White Rk Ck in
+ * Dallas — the gauge behind 8 of the county's 9 real flood episodes — is one
+ * of the fast ones. Rendering its 6-hour badge exactly like a slow Brazos
+ * gauge's was the most misleading thing this dashboard did.
+ */
+function HorizonReach({ forecast }) {
+  const max = forecast.max_reliable_horizon_h;
+  if (max == null) return null;          // not enough flood history to judge
+  const limited = (forecast.hourly_forecast || [])
+    .filter((h) => (h.horizon_reliability || {}).status === 'LIMITED')
+    .map((h) => h.horizon_hours);
+  if (!limited.length) return null;      // every horizon supported, say nothing
+
+  return (
+    <Section>
+      <div style={{
+        fontSize: 11, color: 'var(--silt-dim)', lineHeight: 1.6,
+        paddingTop: 'var(--s3)', borderTop: '1px solid var(--rule)',
+      }}>
+        <span style={{ color: 'var(--warn)' }}>
+          Reliable to +{max}h at this gauge
+        </span>
+        {' · '}
+        This river typically rises faster than a {Math.min(...limited)}-hour
+        forecast can see. Past floods here mostly arrived with less warning
+        than that, so the {limited.map((h) => `+${h}h`).join(' and ')} rows are
+        shown at reduced confidence — treat them as a watch signal, not a
+        forecast.
+      </div>
+    </Section>
   );
 }
 
