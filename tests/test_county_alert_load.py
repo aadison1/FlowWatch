@@ -220,3 +220,72 @@ def test_match_is_built_on_that_predicate():
     for a in alerts:
         expected = any(ep.overlaps(a, e) for e in events)
         assert (ep.match([a], events)[0] == 1) == expected
+
+
+# ── rise time vs horizon (scripts/31) ─────────────────────────────
+
+rt = import_module("31_rise_time_feasibility")
+
+
+def hrs(n):
+    import numpy as np
+    return np.arange(n).astype("datetime64[h]")
+
+
+def test_rise_time_is_measured_from_the_last_quiet_hour():
+    """
+    §5d's entire argument is this number: how long the river took to get from
+    below action stage to HIGH. Six hours of warning is only available if the
+    rise took longer than six hours.
+    """
+    import numpy as np
+    # last reading below action (10) is hour 1; HIGH (20) is crossed at hour 5,
+    # so the gauge gave 4 hours of warning -- the intervening hours are already
+    # above action stage and so are part of the rise, not of the quiet period.
+    h = np.array([5., 5., 12., 15., 18., 21., 22., 12.])
+    assert rt.rise_times(h, hrs(8), action=10.0, high=20.0) == [4.0]
+
+
+def test_a_flashy_gauge_reports_a_short_rise():
+    """White Rk Ck goes quiet to HIGH in 2 hours; that must not read as 2 days."""
+    import numpy as np
+    h = np.array([1., 1., 1., 1., 1., 25., 1.])
+    assert rt.rise_times(h, hrs(7), action=10.0, high=20.0) == [1.0]
+
+
+def test_only_upcrossings_count_not_every_high_hour():
+    """A ten-hour flood is one onset, not ten."""
+    import numpy as np
+    h = np.array([1., 25., 25., 25., 25., 1.])
+    assert len(rt.rise_times(h, hrs(6), action=10.0, high=20.0)) == 1
+
+
+def test_two_separate_floods_are_two_onsets():
+    import numpy as np
+    h = np.array([1., 25., 1., 1., 25., 1.])
+    assert len(rt.rise_times(h, hrs(6), action=10.0, high=20.0)) == 2
+
+
+def test_a_gauge_that_starts_already_high_has_no_measurable_rise():
+    """With no prior below-action reading the warning time is unknowable."""
+    import numpy as np
+    h = np.array([25., 25., 25.])
+    assert rt.rise_times(h, hrs(3), action=10.0, high=20.0) == []
+
+
+def test_implausibly_long_gaps_are_discarded():
+    """
+    A river that was last quiet a month ago did not 'rise' for a month; that
+    is a separate event and would inflate the median warning time.
+    """
+    import numpy as np
+    n = 24 * 20
+    h = np.full(n, 15.0)      # sits between action and HIGH for weeks
+    h[0] = 1.0                # last quiet reading, 20 days earlier
+    h[-1] = 25.0
+    assert rt.rise_times(h, hrs(n), action=10.0, high=20.0) == []
+
+
+def test_never_reaching_high_gives_no_onsets():
+    import numpy as np
+    assert rt.rise_times(np.array([1., 5., 12., 15.]), hrs(4), 10.0, 20.0) == []

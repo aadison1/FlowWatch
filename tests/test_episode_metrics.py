@@ -64,6 +64,7 @@ def test_missing_cutoff_falls_back_rather_than_assuming_one(tmp_path, monkeypatc
     "28_episode_false_alarms.py",
     "29_county_alert_load.py",
     "30_near_miss_decomposition.py",
+    "31_rise_time_feasibility.py",
 ])
 def test_no_hardcoded_cutoff_date_in_the_source(script):
     """

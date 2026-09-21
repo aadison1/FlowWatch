@@ -391,7 +391,11 @@ is, on this evidence, not usable: 19 of 20 alerts wrong and 8 of 9 floods
 missed.** The README's promise of "6 hours of advance warning" is carried by
 the statewide official-gauge population; it does not hold in Dallas County on
 this evidence, and a pitch that leads with six hours there will not survive
-the first backtest an emergency manager asks for.
+the first backtest an emergency manager asks for. **§5d explains why, and the
+reason is physical rather than a model defect: Dallas's official gauges rise
+from quiet to HIGH in a median of 2 hours.** Read §5d before quoting this row
+— on its own it understates what the system does and overstates what any
+gauge-based system could do.
 
 Statewide, across 185 counties: the median county sees 0.8 county alerts/yr
 (0.4 false) at T+1h. Dallas is an outlier at the busy end, behind Montgomery
@@ -513,6 +517,97 @@ a retrain (~16 h), which is why it has not been done here.
 
 ---
 
+## 5d. Why Dallas fails at six hours — and why that is not a model defect
+
+§5c reported that Dallas County's official gauges catch 9 of 9 real HIGH+
+episodes at T+1h and 1 of 9 at T+6h, and called the 6-hour horizon unusable
+there. That reads like the model is broken in the one county this project cares
+most about. `scripts/31` says it is not, and the distinction matters enormously
+for what can honestly be claimed.
+
+### Dallas's rivers arrive too fast to forecast from a gauge
+
+For every upcrossing of HIGH at an official-stage gauge, measure back to the
+last hour the river was below action stage. That gap is how much warning the
+gauge itself could possibly give:
+
+| Group | Gauges | Onsets | Median rise | Onsets arriving <6h | <3h |
+|---|---|---|---|---|---|
+| All official | 108 | 282 | 10.0 h | 29.8% | 11.3% |
+| **Dallas County** | 2 | 9 | **2.0 h** | **88.9%** | **55.6%** |
+| Rest of state | 106 | 273 | 10.0 h | 27.8% | 9.9% |
+
+**Dallas's official gauges go from quiet to HIGH in a median of two hours,
+against ten hours statewide.** Six hours before those episodes the river had
+not started rising. The model's inputs are 48 hours of gauge height, upstream
+gauges, and *observed* precipitation — none of which can anticipate a rise that
+has not begun. A 6-hour forecast there is not a harder regression problem; it
+is a different problem, and it needs forecast rainfall (QPF), which this system
+does not ingest.
+
+Eight of Dallas's nine onsets are one gauge: **White Rk Ck at Greenville Ave,
+where 100% of HIGH onsets arrive within 6 hours of the creek being below action
+stage, at a median of 2.0 h.** It is a flashy urban creek, which is exactly the
+kind of watershed that kills people in Texas and exactly the kind a gauge-based
+forecast serves worst.
+
+### The explanation was tested, not asserted
+
+If rise time is really the cause, gauges that rise fast should lose far more
+detection with horizon than gauges that rise slowly. Splitting the official
+gauges that have repeat events:
+
+| Group | Gauges | POD T+1h | POD T+6h | Drop |
+|---|---|---|---|---|
+| Fast (median rise ≤ 6 h) | 16 | 0.988 | 0.520 | **0.468** |
+| Slow (median rise > 6 h) | 46 | 1.000 | 0.947 | **0.053** |
+
+**Fast gauges lose nine times as much detection as slow ones**, and
+correlation(median rise time, POD drop) is −0.386 — slower rivers lose less,
+the direction the explanation predicts. At T+1h both groups are essentially
+perfect (0.988 / 1.000), so this is not a model that is simply worse at fast
+gauges; it is a model that runs out of physical signal exactly where the
+physics says it should.
+
+### What this changes
+
+**The 6-hour horizon is sound for most of the network and structurally
+impossible for a small, identifiable part of it.** Only 5 of 108 official
+gauges with repeat events have ≥75% of their onsets arriving inside 6 hours:
+White Rk Ck (Dallas), Nelson Ck nr Huntsville, Llano Rv at Llano, Leon Rv at
+Gatesville, Old Brazos Rv nr Freeport. Dallas's problem is that one of those
+five is the county's dominant flood gauge.
+
+Three consequences:
+
+1. **The pitch can keep its 6-hour claim, with a named exception.** "Six hours
+   at 0.95 detection on rivers that rise slowly; on flashy urban creeks like
+   White Rock we are a 1-2 hour system, because that is all the creek gives
+   anyone" is both true and more credible than a flat six-hour promise.
+2. **Horizon should be a per-gauge property in the UI**, not a global slider
+   position. `scripts/31` already emits the per-gauge rise-time distribution
+   needed to cap or annotate it, and showing a confident 6-hour severity at
+   White Rock Creek is the single most misleading thing this dashboard
+   currently does.
+3. **QPF is the unlock, not a better model.** More XGBoost will not recover
+   detection that is not in the inputs. Ingesting forecast rainfall — NWS
+   HRRR/QPF — is the only route to genuine 6-hour lead at flashy gauges, and
+   it is a data-source project rather than a modelling one.
+
+### Caveats
+
+- **Dallas rests on 9 onsets across 2 gauges.** The mechanism test (16 fast vs
+  46 slow gauges, statewide) is the load-bearing evidence; the Dallas row is an
+  instance of it, not independent proof.
+- **Only 108 of 366 official gauges** had any HIGH onset in the 2.6-year test
+  period with a measurable preceding quiet period, so this describes gauges
+  that actually flooded recently.
+- **Rise time is measured on observed height at hourly resolution**, so 2.0 h
+  is two samples and the true rise may be faster than the data can show. That
+  makes the constraint tighter, not looser.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -538,11 +633,14 @@ time claim that collapses under one question.
 **Three things §5c changes about how this gets pitched to Dallas County
 specifically:**
 
-1. **Do not lead with the 6-hour horizon in Dallas.** At T+6h the county's
-   official gauges caught 1 of 9 real episodes at 95% false alarms. T+1h
-   caught 9 of 9. The honest pitch is a short-horizon, high-recall product
-   that degrades with lead time, and saying so first is better than having it
-   found.
+1. **Lead with the 6-hour horizon everywhere except the flashy gauges, and
+   name them.** At T+6h Dallas's official gauges caught 1 of 9 real episodes;
+   at T+1h, 9 of 9. §5d shows this is the creek, not the model — White Rock
+   Creek goes from below action stage to HIGH in 2 hours, so no gauge-based
+   system gets 6 hours there, and statewide the slow-rising gauges hold 0.947
+   detection at T+6h. Say "six hours where the river gives six hours, one to
+   two on flash-prone urban creeks, and here is which of your gauges is
+   which." That is a stronger claim than a flat six, and it is defensible.
 2. **Bring the near-miss decomposition, not just the FAR.** "76% of our Dallas
    alerts don't reach flood stage" is indefensible alone and fully defensible
    next to "none of them were raised on a quiet river, and 90% were raised
@@ -585,10 +683,13 @@ specifically:**
    where one station (Alligator Ck, Conroe) is three quarters of the problem on
    its own. Marking them via `threshold_confidence` is the no-rebuild version;
    a real fix is a `scripts/11` change plus rebuild and retrain.
-4b. **Diagnose Dallas at long horizons** (opened by §5c). T+1h POD 1.00 →
-   T+6h POD 0.11 at official Dallas gauges is a far steeper decay than the
-   statewide official population (0.98 → 0.86). Urban flashy response versus
-   the 48-hour lookback is the obvious hypothesis and it is testable.
+4b. ~~**Diagnose Dallas at long horizons.**~~ **Done 2026-09-21** —
+   `scripts/31`, §5d. It is rise time: Dallas gauges go quiet-to-HIGH in a
+   median 2 h vs 10 h statewide, and statewide the fast gauges lose 0.468 of
+   their detection from T+1h to T+6h while slow ones lose 0.053. What this
+   opens instead: **ingest forecast rainfall (HRRR/QPF)**, the only route to
+   real 6-hour lead at flashy gauges, and **make horizon a per-gauge property
+   in the UI** rather than a global slider.
 4c. **Test horizon-dependent severity escalation** (opened by §5b). The
    `max(classifier, threshold)` rule pays +4.0 pp FAR for +8.2 pp POD at T+1h
    and +12.1 pp for +9.2 pp at T+6h. Applying it only at short horizons is a
@@ -631,6 +732,7 @@ reflects whatever bundle is in `models/` — **re-run it after any retrain.**
 ```bash
 python3 scripts/29_county_alert_load.py --horizons 1,3,6   # ~20 min, re-runs the model
 python3 scripts/30_near_miss_decomposition.py              # ~2 min, reads 29's cache
+python3 scripts/31_rise_time_feasibility.py                # ~2 min, §5d
 ```
 
 Script 29 writes `data/county_alert_load.json` plus
