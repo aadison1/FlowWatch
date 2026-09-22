@@ -52,3 +52,7 @@ runtime_bundle/
 # committing it would replay one machine's open episodes onto another.
 .alert_state.json
 .alert_state.json.tmp
+
+# AORC gridded rainfall lives on the external drive with the rest of data/
+# (data/ is already a symlink and ignored); listed here only as a reminder
+# that scripts/37 writes there and it is not a repo artifact.

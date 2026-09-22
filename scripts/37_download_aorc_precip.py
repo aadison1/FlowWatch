@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""
+Gridded rainfall at every gauge, from NOAA AORC.
+
+§5g established that this project's rainfall channel is effectively empty: the
+ASOS archive starts 2016-05-02 against a gauge record from 2007, and missing
+hours were encoded as 0.0 rain and flagged as observed. Checked against
+reality, the model was told 0.00 in fell during floods that delivered 6.54,
+5.84 and 40.62 inches.
+
+AORC is NOAA's Analysis of Record for Calibration: 1 km hourly precipitation
+over CONUS, 1979-present, public on S3 as Zarr. It fixes both failures §5f
+identified at once — it covers the whole gauge record, and it samples the
+gauge's own location rather than an airport a median of 17 km away.
+
+It is cheap, which was not obvious. 800 gauges fall in only **38 distinct
+spatial chunks**, and precipitation compresses extremely well (mostly zeros),
+so a chunk-year pulls in about two seconds. The whole record is minutes, not
+the ~200 GB download a naive chunk-size calculation predicts.
+
+**This is training data, not a serving path.** The API reads live ASOS from
+IEM. Swapping the training source without a matching live gridded source
+(MRMS QPE) would be train/serve skew, and would likely make live performance
+worse rather than better — the model would lean on a signal that degrades at
+inference. The immediate purpose is to measure how much rainfall is worth,
+honestly, before anyone invests in the live half.
+
+Resumes by year: a year already written is skipped.
+
+Usage:
+  python3 scripts/37_download_aorc_precip.py [--start 2007] [--end 2025]
+Output:
+  data/raw/precipitation/aorc/{year}.parquet   (time x station, inches)
+"""
+
+import argparse
+import sys
+import time
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+warnings.filterwarnings("ignore")
+
+STAGES_FILE = Path("data/raw/flood_stages.csv")
+OUT_DIR     = Path("data/raw/precipitation/aorc")
+BUCKET      = "noaa-nws-aorc-v1-1-1km"
+MM_PER_INCH = 25.4
+
+
+def load_gauges() -> pd.DataFrame:
+    d = pd.read_csv(STAGES_FILE, dtype={"station_id": str})
+    d["station_id"] = d.station_id.str.strip().apply(
+        lambda s: s.zfill(8) if len(s) <= 8 else s.zfill(10))
+    d = d.dropna(subset=["latitude", "longitude"])
+    return d[["station_id", "latitude", "longitude"]].drop_duplicates("station_id")
+
+
+def fetch_year(year: int, gauges: pd.DataFrame, fs, xr, s3fs_mod) -> pd.DataFrame:
+    """Hourly precipitation (inches) for every gauge, one year, as time x station."""
+    store = s3fs_mod.S3Map(f"{BUCKET}/{year}.zarr", s3=fs)
+    ds = xr.open_zarr(store, consolidated=True)
+
+    # Vectorised nearest-neighbour selection: one pass, not 800.
+    sel = ds["APCP_surface"].sel(
+        latitude=xr.DataArray(gauges.latitude.values, dims="station"),
+        longitude=xr.DataArray(gauges.longitude.values, dims="station"),
+        method="nearest",
+    )
+    arr = np.asarray(sel.values, dtype="float32")     # (time, station)
+    if arr.shape[0] != ds.sizes["time"]:
+        arr = arr.T
+    out = pd.DataFrame(arr / MM_PER_INCH, columns=gauges.station_id.values)
+    out.insert(0, "datetime", pd.to_datetime(ds.time.values))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--start", type=int, default=2007)
+    ap.add_argument("--end", type=int, default=2025)
+    ap.add_argument("--out-dir", default=str(OUT_DIR))
+    args = ap.parse_args()
+
+    try:
+        import s3fs
+        import xarray as xr
+    except ImportError:
+        print("needs `pip install zarr s3fs xarray` — deliberately not in "
+              "requirements.txt, this is a data-acquisition script",
+              file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    gauges = load_gauges()
+    print("=" * 70)
+    print("AORC GRIDDED PRECIPITATION")
+    print("=" * 70)
+    print(f"  {len(gauges)} gauges | {args.start}–{args.end} | -> {out_dir}\n")
+
+    fs = s3fs.S3FileSystem(anon=True)
+    total_t0 = time.time()
+    for year in range(args.start, args.end + 1):
+        dest = out_dir / f"{year}.parquet"
+        if dest.exists():
+            print(f"  {year}  already present, skipping")
+            continue
+        t0 = time.time()
+        try:
+            df = fetch_year(year, gauges, fs, xr, s3fs)
+        except Exception as e:
+            print(f"  {year}  FAILED: {type(e).__name__}: {e}")
+            continue
+        # Write to a temp name first: a kill mid-write would otherwise leave a
+        # truncated parquet that the resume logic treats as complete.
+        tmp = dest.with_suffix(".parquet.tmp")
+        df.to_parquet(tmp, index=False)
+        tmp.replace(dest)
+        wet = float((df.iloc[:, 1:].to_numpy() > 0).mean())
+        print(f"  {year}  {len(df):5d} hours  {wet:6.2%} wet  "
+              f"{dest.stat().st_size/1e6:5.1f} MB  {time.time()-t0:5.1f}s")
+
+    print(f"\n✓ done in {(time.time()-total_t0)/60:.1f} min")
+    # The external drive is exFAT and macOS writes AppleDouble "._name" side
+    # files next to every real one; they are not years.
+    have = sorted(p.stem for p in out_dir.glob("*.parquet")
+                  if not p.name.startswith("._"))
+    print(f"  years on disk: {len(have)}  ({have[0] if have else '—'}–{have[-1] if have else '—'})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

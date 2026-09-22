@@ -66,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 ep = import_module("28_episode_false_alarms")
 
 DATASET_DIR = Path("data/processed/forecast_dataset")
+AORC_DIR    = Path("data/raw/precipitation/aorc")
 STAGES_FILE = Path("data/raw/flood_stages.csv")
 OUT_FILE    = Path("data/rainfall_watch_thresholds.csv")
 
@@ -73,6 +74,48 @@ HIGH = 3
 STAGE_COLS = ["action_stage", "minor_stage", "moderate_stage", "major_stage"]
 MIN_ONSETS = 3          # below this a per-gauge threshold is noise
 CANDIDATE_COLS = ["precip_6h", "precip_24h"]
+
+
+def load_aorc() -> pd.DataFrame:
+    """
+    Every gauge's hourly rainfall from the AORC reanalysis, indexed by time.
+
+    §5g found the ASOS channel is empty before 2016 and mislabelled as
+    observed; AORC covers 1979-present at 1 km and samples the gauge's own
+    location. Running the same threshold fit against both is the only way to
+    tell whether §5f's negative result was the method or the data.
+    """
+    files = sorted(f for f in AORC_DIR.glob("*.parquet") if not f.name.startswith("._"))
+    if not files:
+        raise FileNotFoundError(
+            f"no AORC parquets in {AORC_DIR} — run scripts/37 first")
+    parts = []
+    for f in files:
+        d = pd.read_parquet(f)
+        d["datetime"] = pd.to_datetime(d["datetime"])
+        parts.append(d)
+    out = pd.concat(parts, ignore_index=True).sort_values("datetime")
+    return out.set_index("datetime")
+
+
+def aorc_features(aorc: pd.DataFrame, station_id: str,
+                  index: pd.Series) -> pd.DataFrame | None:
+    """6h and 24h rainfall totals for one station, aligned to its gauge rows."""
+    col = next((c for c in (station_id, station_id.lstrip("0"),
+                            station_id.zfill(8), station_id.zfill(10))
+                if c in aorc.columns), None)
+    if col is None:
+        return None
+    s = aorc[col].astype("float32")
+    # tz-naive both sides; AORC is UTC and so is the gauge record
+    idx = pd.to_datetime(index)
+    if getattr(idx.dt, "tz", None) is not None:
+        idx = idx.dt.tz_convert(None)
+    out = pd.DataFrame({
+        "precip_6h": s.rolling(6, min_periods=1).sum(),
+        "precip_24h": s.rolling(24, min_periods=1).sum(),
+    })
+    return out.reindex(idx.values)
 
 
 def severity(height, stages):
@@ -166,6 +209,10 @@ def main():
                     help="a watch claims HIGH within this many hours")
     ap.add_argument("--budget-per-year", type=float, default=6.0,
                     help="watch episodes per gauge-year the threshold may spend")
+    ap.add_argument("--precip-source", choices=["dataset", "aorc"], default="dataset",
+                    help="`dataset` uses the ASOS-derived precip features the "
+                         "model trains on; `aorc` uses the gridded reanalysis "
+                         "from scripts/37 (see §5g)")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--out", default=str(OUT_FILE))
     args = ap.parse_args()
@@ -178,6 +225,13 @@ def main():
 
     sdf = pd.read_csv(STAGES_FILE, dtype={"station_id": str, "county_code": str})
     sdf["station_id"] = sdf.station_id.str.strip()
+
+    aorc = None
+    if args.precip_source == "aorc":
+        print("  loading AORC gridded rainfall...")
+        aorc = load_aorc()
+        print(f"  AORC: {len(aorc):,} hours x {aorc.shape[1]} stations, "
+              f"{aorc.index.min()} -> {aorc.index.max()}\n")
 
     rows = []
     files = sorted(f for f in DATASET_DIR.glob("*.parquet") if not f.name.startswith("."))
@@ -193,14 +247,21 @@ def main():
         stages = [m[c] for c in STAGE_COLS]
         if any(pd.isna(v) for v in stages):
             continue
-        cols = ["datetime", "current_height", "has_precip_data"] + CANDIDATE_COLS
+        cols = (["datetime", "current_height"] if aorc is not None else
+                ["datetime", "current_height", "has_precip_data"] + CANDIDATE_COLS)
         try:
             df = pd.read_parquet(f, columns=cols)
         except Exception:
             continue
         df["datetime"] = pd.to_datetime(df["datetime"])
-        df = df.sort_values("datetime")
-        if df.get("has_precip_data") is not None and not df["has_precip_data"].any():
+        df = df.sort_values("datetime").reset_index(drop=True)
+        if aorc is not None:
+            feats = aorc_features(aorc, f.stem, df["datetime"])
+            if feats is None:
+                continue
+            for c in CANDIDATE_COLS:
+                df[c] = feats[c].to_numpy()
+        elif df.get("has_precip_data") is not None and not df["has_precip_data"].any():
             continue
         if len(df) < 500:
             continue
