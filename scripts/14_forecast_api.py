@@ -1570,6 +1570,7 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
 
     url = "https://waterservices.usgs.gov/nwis/iv/"
     CHUNK = 90
+    RETRY_BACKOFF_S = 3.0
     unique_ids = list(dict.fromkeys(station_ids))  # de-dupe, preserve order
 
     def fetch_chunk(chunk: List[str]) -> bool:
@@ -1610,7 +1611,15 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
             failed.extend(chunk)
 
     if failed:
-        print(f"[usgs] retrying {len(failed)} site(s) in smaller chunks")
+        # Back off before retrying. Nearly every observed failure is a USGS
+        # 503, which means we are being rate-limited, and an immediate retry
+        # of the same sites is simply a second helping of the same answer —
+        # measured: 17 503s in one sweep and 6 gauges still lost after a
+        # zero-delay retry. A couple of seconds costs nothing on a sweep that
+        # already runs ~20 minutes.
+        time.sleep(RETRY_BACKOFF_S)
+        print(f"[usgs] retrying {len(failed)} site(s) in smaller chunks "
+              f"after {RETRY_BACKOFF_S}s")
         still_failed: List[str] = []
         RETRY_CHUNK = 30
         for i in range(0, len(failed), RETRY_CHUNK):
@@ -1618,7 +1627,12 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
             if not fetch_chunk(chunk):
                 still_failed.extend(chunk)
         if still_failed:
-            print(f"[usgs] {len(still_failed)} site(s) unreachable after retry")
+            # Named, not just counted. "3 gauges unreachable" is a number;
+            # knowing WHICH ones is what lets someone check whether the one
+            # that matters today is among them.
+            print(f"[usgs] {len(still_failed)} site(s) unreachable after retry: "
+                  f"{','.join(sorted(still_failed)[:20])}"
+                  f"{' …' if len(still_failed) > 20 else ''}")
 
     return results
 
@@ -2323,7 +2337,12 @@ def severity_current():
 # regional refresh, not per-viewer recompute of the whole state).
 
 STATEWIDE_CACHE_FILE = DATA_DIR / "cache" / "statewide_snapshot.json"
-STATEWIDE_REFRESH_INTERVAL_S = 900   # 15 min — see timed dry-run note below
+# 15 min — but a full sweep over 800 live gauges was measured at 1226s
+# (~20 min) on 2026-09-21, so this is a floor on the cycle, not the cycle. The
+# loop sleeps only the remainder, so in practice refreshes run back to back and
+# the snapshot averages ~20 min old. /forecast/statewide's `stale` flag fires
+# at 2.5x this (37.5 min), which still leaves real headroom above 20.
+STATEWIDE_REFRESH_INTERVAL_S = 900
 
 # Bump whenever a field is added to or changed in a per-station snapshot entry.
 # The cache is persisted to disk and reloaded at startup, so without this an

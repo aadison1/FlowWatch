@@ -84,11 +84,17 @@ misconfiguration, not a calm night.
 | statewide (`--statewide`) | no county filter | cached sweep, subject to the staleness guard |
 
 Direct mode is preferred for any real deployment. `/forecast/statewide` is a
-cache whose full refresh across 800 live stations takes **longer than its own
-15-minute interval** — IEM rate-limits the precipitation prefetch hard — so for
-a county-scoped deployment it is both staler and less complete than simply
-asking for the county. Dallas (18 gauges) returns in ~12 s; Harris (55) needs
-well over a minute.
+cache whose full refresh across 800 live stations was **measured at 1226 s
+(~20 min) on 2026-09-21, against its own 15-minute interval** — IEM rate-limits
+the precipitation prefetch and USGS returns 503s under the load. So for a
+county-scoped deployment it is both staler and less complete than simply asking
+for the county. Dallas (18 gauges) returns in ~12 s; Harris (55) needs well over
+a minute.
+
+Because the sweep runs longer than its interval, refreshes now run effectively
+back to back (the loop sleeps only the remainder), and the snapshot averages
+about 20 minutes old. That is fine for the map, which is a triage surface, and
+it is why the dispatcher does not use it when a county filter is given.
 
 ## Sinks
 
