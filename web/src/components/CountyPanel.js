@@ -158,6 +158,11 @@ function CountyDetail({ county, onStationSelect }) {
                   profile; 0 would be a real finding, so check for null. */}
               {s.max_reliable_horizon_h != null && s.max_reliable_horizon_h < 6 &&
                 ` · reliable to +${s.max_reliable_horizon_h}h`}
+              {/* A borrowed profile is real evidence — validated out of
+                  sample, §5d — but it is not this gauge's own flood record,
+                  and an operator should not mistake one for the other. */}
+              {s.max_reliable_horizon_h != null && s.max_reliable_horizon_h < 6 &&
+                s.horizon_profile_source === 'neighbours' && ' (nearby)'}
             </span>
           </span>
           {s.data_status && s.data_status !== 'OK' && (

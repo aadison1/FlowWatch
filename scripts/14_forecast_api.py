@@ -664,10 +664,16 @@ def height_to_severity_code(height: float, stages: dict) -> int:
     minor    = stages.get("minor_stage")
     action   = stages.get("action_stage")
 
-    if major    and height >= major:    return 4
-    if moderate and height >= moderate: return 3
-    if minor    and height >= minor:    return 2
-    if action   and height >= action:   return 1
+    # `is not None`, not truthiness. A stage of exactly 0.0 is a real stage
+    # (a gauge whose datum sits at zero), and `if major` would skip it —
+    # silently disagreeing with web/src/utils/interpolateSeverity.js, which
+    # checks `!= null`. No station has a 0.0 stage today, so this changes no
+    # current output; it removes a latent split between the two
+    # implementations that tests/test_severity_parity.py now guards.
+    if major    is not None and height >= major:    return 4
+    if moderate is not None and height >= moderate: return 3
+    if minor    is not None and height >= minor:    return 2
+    if action   is not None and height >= action:   return 1
     return 0
 
 
@@ -2370,7 +2376,8 @@ STATEWIDE_REFRESH_INTERVAL_S = 900
 # like a frontend bug.
 #   2 — added county_code, county_name, station_name, max_reliable_horizon_h
 #   3 — added county_roster (gauges a county HAS, vs those in this snapshot)
-STATEWIDE_SNAPSHOT_SCHEMA = 3
+#   4 — added horizon_profile_source (own vs borrowed from neighbours)
+STATEWIDE_SNAPSHOT_SCHEMA = 4
 
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
@@ -2428,6 +2435,13 @@ def run_statewide_forecast_refresh() -> None:
                 "county_name": (STAGES.get(sid) or {}).get("county_name", ""),
                 "station_name": (STAGES.get(sid) or {}).get("station_name", ""),
                 "max_reliable_horizon_h": fc.max_reliable_horizon_h,
+                # own / neighbours / None. Surfaced for the same reason
+                # threshold_confidence is: a borrowed profile is real evidence
+                # but it is not this gauge's own record, and the UI should not
+                # let an operator mistake one for the other.
+                "horizon_profile_source": (
+                    HORIZON_RELIABILITY.get(_norm_sid(sid), {}) or {}
+                ).get("profile_source"),
                 # Slim enough for an 800-station payload, but enough for the
                 # map to mark a station as reporting on a dead gauge rather
                 # than drawing it in confident green.
