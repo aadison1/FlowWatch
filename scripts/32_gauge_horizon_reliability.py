@@ -86,10 +86,82 @@ def max_reliable_horizon(row: dict) -> int | None:
     return best
 
 
+def borrow_from_neighbours(rows: list, sdf: pd.DataFrame,
+                           max_km: float = 120.0, k: int = 5) -> int:
+    """
+    Fill in gauges that have flooded too rarely to profile, using nearby ones
+    that have.
+
+    §5e found the sharp edge of the own-record approach: the Blanco River at
+    Wimberley has 2 HIGH onsets before the cutoff, below MIN_ONSETS, so it
+    reports UNKNOWN and nothing is capped — and it is the fastest-rising, most
+    lethal gauge in this project. Rarity correlates with catastrophe, which is
+    exactly the wrong way round for a feature that goes quiet on rare gauges.
+
+    How fast a river rises is largely a basin property (drainage area, slope,
+    soil, urbanisation), and neighbouring gauges share most of it, so the
+    median of the nearest well-sampled gauges is a defensible prior. It is
+    marked `neighbours` in the output and validated separately from `own` —
+    a borrowed profile that did not predict anything would be worse than
+    admitting ignorance.
+    """
+    known = [r for r in rows if r["n_onsets"] >= MIN_ONSETS]
+    if not known:
+        return 0
+    coords = {}
+    for _, m in sdf.iterrows():
+        coords[str(m["station_id"]).strip()] = (m["latitude"], m["longitude"])
+
+    def latlon(sid):
+        s = str(sid).strip()
+        return coords.get(s) or coords.get(s.lstrip("0") or s)
+
+    filled = 0
+    for r in rows:
+        if r["n_onsets"] >= MIN_ONSETS:
+            r["profile_source"] = "own"
+            continue
+        r["profile_source"] = "unknown"
+        here = latlon(r["station_id"])
+        if here is None or any(pd.isna(v) for v in here):
+            continue
+        near = []
+        for o in known:
+            there = latlon(o["station_id"])
+            if there is None or any(pd.isna(v) for v in there):
+                continue
+            # equirectangular is plenty at these distances
+            dlat = (there[0] - here[0]) * 111.0
+            dlon = (there[1] - here[1]) * 111.0 * np.cos(np.radians(here[0]))
+            d = float(np.hypot(dlat, dlon))
+            if d <= max_km:
+                near.append((d, o))
+        if len(near) < 3:
+            continue
+        near.sort(key=lambda x: x[0])
+        picked = [o for _, o in near[:k]]
+        for h in HORIZONS:
+            r[f"lead_frac_{h}h"] = float(np.median([o[f"lead_frac_{h}h"] for o in picked]))
+        r["median_rise_h"] = float(np.median([o["median_rise_h"] for o in picked]))
+        r["neighbours_used"] = len(picked)
+        r["profile_source"] = "neighbours"
+        # max_reliable_horizon uses the borrowed curve; n_onsets stays as-is so
+        # the record still shows this gauge's own (thin) evidence.
+        best = 0
+        for h in HORIZONS:
+            if r[f"lead_frac_{h}h"] >= RELIABLE_AT:
+                best = h
+        r["max_reliable_horizon"] = best
+        filled += 1
+    return filled
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--validate", action="store_true",
                     help="test the pre-cutoff profile against post-cutoff detection")
+    ap.add_argument("--no-neighbours", action="store_true",
+                    help="skip the spatial fallback for under-sampled gauges")
     ap.add_argument("--out", default=str(OUT_FILE))
     args = ap.parse_args()
 
@@ -140,8 +212,11 @@ def main():
         if (i + 1) % 200 == 0:
             print(f"  [{i+1:4d}/{len(files)}]")
 
+    filled = borrow_from_neighbours(rows, sdf) if not args.no_neighbours else 0
     d = pd.DataFrame(rows)
     d.to_csv(args.out, index=False)
+    if filled:
+        print(f"\n  {filled} under-sampled gauge(s) profiled from neighbours")
 
     print("\n" + "=" * 70)
     print("COVERAGE")
@@ -169,10 +244,12 @@ def main():
         print("=" * 70)
         cache = json.loads(CACHE_FILE.read_text())
         recs = []
-        for _, r in known.iterrows():
+        judged = d[d.max_reliable_horizon.notna()]
+        for _, r in judged.iterrows():
             sid = r.station_id.lstrip("0") or r.station_id
             row = {"station_id": r.station_id, "mrh": r.max_reliable_horizon,
-                   "official": r.official}
+                   "official": r.official,
+                   "src": getattr(r, "profile_source", "own")}
             for h in (1, 6):
                 e = cache.get(f"shipped|{h}", {}).get(sid)
                 if not e or not e["events"]:
@@ -190,7 +267,9 @@ def main():
             print(f"  {'pre-cutoff profile':>26s} {'gauges':>7s} {'POD T+1h':>9s} "
                   f"{'POD T+6h':>9s} {'drop':>7s}")
             for lab, m in [("says 6h is fine (mrh=6)", v.mrh >= 6),
-                           ("says 6h is NOT (mrh<6)", v.mrh < 6)]:
+                           ("says 6h is NOT (mrh<6)", v.mrh < 6),
+                           ("  of those, own record", (v.mrh < 6) & (v.src == "own")),
+                           ("  of those, neighbours", (v.mrh < 6) & (v.src == "neighbours"))]:
                 s = v[m]
                 if not len(s):
                     continue

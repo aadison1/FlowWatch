@@ -699,19 +699,37 @@ cannot be forecast six hours ahead from its own level history, and the Blanco
 at Wimberley is that river. **No amount of model improvement fixes this
 one** — the signal is not in the inputs. Forecast rainfall is (§5d).
 
-### The horizon-reliability feature cannot warn about Wimberley either
+### The horizon-reliability feature could not warn about Wimberley — now it can
 
-Worse, and worth stating: the per-gauge horizon caps shipped on 2026-09-21
-would **not** have flagged the Blanco. It has only **2** HIGH onsets in its
-pre-cutoff record, below the 3-onset minimum `scripts/32` needs, so it reports
-`UNKNOWN` and nothing is capped. The gauge with the worst lead time in this
-whole project is one the reliability profile declines to judge.
+As first shipped, the per-gauge horizon caps would **not** have flagged the
+Blanco. It has only **2** HIGH onsets in its pre-cutoff record, below the
+3-onset minimum, so it reported `UNKNOWN` and capped nothing: the gauge with
+the worst lead time in this project was one the profile declined to judge. That
+is the wrong way round, because rarity correlates with catastrophe.
 
-That is the honest limit of the feature: it works where a gauge has flooded
-often enough to characterise, and says nothing where it hasn't — which
-correlates, unhelpfully, with the rare catastrophic gauges. A basin-level or
-physiographic fallback (drainage area, channel slope) for under-sampled gauges
-is the obvious next move and is not built.
+Fixed 2026-09-22 with a spatial fallback. How fast a river rises is largely a
+basin property — drainage area, slope, soil, urbanisation — and neighbouring
+gauges share most of it, so an under-sampled gauge borrows the median profile
+of the nearest well-sampled ones (≤120 km, up to 5 gauges, minimum 3).
+
+**Borrowed profiles predict as well as own-record ones**, which is the test
+that matters and is run out-of-sample against post-cutoff detection:
+
+| Profile source | Gauges | POD T+1h | POD T+6h | Drop |
+|---|---|---|---|---|
+| says 6h is fine | 179 | 0.977 | 0.878 | 0.099 |
+| flagged, from own record | 65 | 0.911 | 0.426 | **0.484** |
+| flagged, from neighbours | 47 | 0.948 | 0.423 | **0.525** |
+
+Coverage goes from 316 profiled gauges to **640 of 686**, and the Blanco now
+reports `max_reliable_horizon = 2` — T+1h `OK`, T+3h and T+6h `LIMITED` with
+confidence capped to 56.7% and 30%. The API marks these `profile_source:
+neighbours` and says so in the note, so nobody reads a neighbour's record as
+this gauge's own. 46 gauges still have neither their own record nor usable
+neighbours and remain `UNKNOWN`, capping nothing.
+
+**This does not give Wimberley any warning time.** It gives the operator an
+honest statement that there isn't any, which is the most this layer can do.
 
 ### An incidental finding: the shipped rule warns much earlier than the classifier
 

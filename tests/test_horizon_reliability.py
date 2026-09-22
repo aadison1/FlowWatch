@@ -21,7 +21,8 @@ import pytest
 
 api = import_module("14_forecast_api")
 
-SLOW, FLASHY, FEW_ONSETS, ABSENT = "00000001", "00000002", "00000003", "00000004"
+SLOW, FLASHY, BORROWED, ABSENT = "00000001", "00000002", "00000003", "00000004"
+UNPROFILED = "00000005"
 
 
 def reading(sid, height=6.0):
@@ -53,11 +54,36 @@ def test_ceiling_scales_with_how_much_warning_the_gauge_gives():
     assert three["confidence_ceiling_pct"] > six["confidence_ceiling_pct"]
 
 
-def test_too_few_past_floods_reports_unknown_and_caps_nothing():
+def test_a_gauge_with_no_profile_at_all_reports_unknown_and_caps_nothing():
     """Saying 'we don't know' by quietly degrading confidence would be dishonest."""
-    r = api.horizon_reliability(FEW_ONSETS, 6)
+    r = api.horizon_reliability(UNPROFILED, 6)
     assert r["status"] == "UNKNOWN"
     assert r["confidence_ceiling_pct"] is None
+
+
+def test_a_borrowed_profile_is_used_despite_few_onsets_of_its_own():
+    """
+    The regression this exists for: gating on the gauge's OWN onset count
+    rejected exactly the gauges the feature matters most for. The Blanco at
+    Wimberley has 2 onsets, rises in ~90 minutes, and killed people in 2015
+    (docs 5e) — it was reporting UNKNOWN and capping nothing while the UI
+    showed a confident six-hour forecast.
+    """
+    r = api.horizon_reliability(BORROWED, 6)
+    assert r["status"] == "LIMITED"
+    assert r["profile_source"] == "neighbours"
+    assert r["confidence_ceiling_pct"] == 30.0
+    assert api._max_reliable_horizon(BORROWED) == 2
+
+
+def test_a_borrowed_profile_says_where_it_came_from():
+    """An operator must not read a neighbour's record as this gauge's own."""
+    borrowed = api.horizon_reliability(BORROWED, 6)
+    assert "nearby gauges" in borrowed["note"]
+    # and an own-record gauge must not claim borrowed provenance
+    own = api.horizon_reliability(SLOW, 6)
+    assert own["profile_source"] == "own"
+    assert "nearby gauges" not in own["note"]
 
 
 def test_station_missing_from_the_file_is_unknown_not_an_error():
@@ -101,7 +127,7 @@ def test_confidence_never_exceeds_the_horizon_ceiling():
     has nothing left to take. Verified against the real bundle instead --
     White Rk Ck runs 90.4% at T+1h down to 43.3% at T+6h.
     """
-    for sid in (SLOW, FLASHY, FEW_ONSETS, ABSENT):
+    for sid in (SLOW, FLASHY, BORROWED, ABSENT, UNPROFILED):
         for x in api.run_forecast(reading(sid), include_shap=False).hourly_forecast:
             ceiling = x.horizon_reliability["confidence_ceiling_pct"]
             if ceiling is not None:

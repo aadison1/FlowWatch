@@ -751,6 +751,7 @@ def horizon_reliability(station_id: str, horizon_h: int) -> Dict[str, Any]:
     unknown = {
         "status": "UNKNOWN",
         "lead_frac": None,
+        "profile_source": None,
         "confidence_ceiling_pct": None,
         "note": "Not enough past floods at this gauge to judge how far ahead "
                 "it can be forecast.",
@@ -763,16 +764,31 @@ def horizon_reliability(station_id: str, horizon_h: int) -> Dict[str, Any]:
         frac = None if frac is None or frac != frac else float(frac)   # NaN-safe
     except (TypeError, ValueError):
         return unknown
-    if frac is None or n_onsets < 3:
+
+    # Whether the profile is trustworthy, not whether THIS gauge flooded often.
+    # scripts/32 fills under-sampled gauges from nearby well-sampled ones,
+    # because how fast a river rises is largely a basin property. Gating on
+    # n_onsets alone rejected exactly those: the Blanco at Wimberley has 2 own
+    # onsets and is the fastest, most lethal gauge in this project (docs 5e),
+    # so the borrowed profile is the whole point. `profile_source` is absent
+    # from pre-2026-09-22 files, hence the n_onsets fallback.
+    source = str(rec.get("profile_source") or "").strip().lower()
+    trustworthy = (source in ("own", "neighbours")) if source else (n_onsets >= 3)
+    if frac is None or not trustworthy:
         return unknown
+
+    borrowed = source == "neighbours"
+    provenance = (" Estimated from nearby gauges — this one has flooded too "
+                  "rarely to profile on its own." if borrowed else "")
 
     if frac >= HORIZON_RELIABLE_AT:
         return {
             "status": "OK",
             "lead_frac": round(frac, 3),
+            "profile_source": source or "own",
             "confidence_ceiling_pct": None,
             "note": f"{frac:.0%} of past floods here gave at least "
-                    f"{horizon_h}h of warning.",
+                    f"{horizon_h}h of warning.{provenance}",
         }
     # Scale the ceiling with how little warning the gauge actually gives:
     # lead_frac 0.00 -> 30%, 0.49 -> ~69%.
@@ -780,10 +796,11 @@ def horizon_reliability(station_id: str, horizon_h: int) -> Dict[str, Any]:
     return {
         "status": "LIMITED",
         "lead_frac": round(frac, 3),
+        "profile_source": source or "own",
         "confidence_ceiling_pct": ceiling,
         "note": f"Only {frac:.0%} of past floods here gave {horizon_h}h of "
                 f"warning; this river typically rises faster than that, so a "
-                f"{horizon_h}-hour forecast can miss it entirely.",
+                f"{horizon_h}-hour forecast can miss it entirely.{provenance}",
     }
 
 

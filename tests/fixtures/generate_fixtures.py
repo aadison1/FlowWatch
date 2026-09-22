@@ -121,18 +121,23 @@ def write_horizon_reliability(path: Path):
       station 1  slow river   -- every horizon supported, nothing capped
       station 2  flashy creek -- floods arrive inside 6h, so long horizons are
                                  LIMITED and confidence is capped
-      station 3  too few past floods to profile -> UNKNOWN, caps nothing
-      station 4  absent from the file entirely -> also UNKNOWN
+      station 3  borrowed from neighbours -- only 2 own onsets, but profiled
+                 anyway, because the gauge that most needs a horizon cap is
+                 often the one that has flooded too rarely to profile (docs
+                 5e: the Blanco at Wimberley, 2 onsets, ~90 minute rise)
+      station 4  absent from the file entirely -> UNKNOWN
+      station 5  too few onsets AND no neighbours -> UNKNOWN, caps nothing
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     cols = ("station_id,source,official,n_onsets,median_rise_h,"
             "lead_frac_1h,lead_frac_2h,lead_frac_3h,lead_frac_4h,"
-            "lead_frac_5h,lead_frac_6h,max_reliable_horizon")
+            "lead_frac_5h,lead_frac_6h,max_reliable_horizon,profile_source")
     rows = [
         cols,
-        "00000001,nws,True,20,18.0,1.0,1.0,1.0,0.95,0.9,0.85,6",
-        "00000002,quantile,False,12,2.0,1.0,0.5,0.25,0.1,0.05,0.0,2",
-        "00000003,nws,True,1,3.0,1.0,1.0,0.0,0.0,0.0,0.0,",
+        "00000001,nws,True,20,18.0,1.0,1.0,1.0,0.95,0.9,0.85,6,own",
+        "00000002,quantile,False,12,2.0,1.0,0.5,0.25,0.1,0.05,0.0,2,own",
+        "00000003,nws,True,2,1.5,1.0,0.6,0.2,0.1,0.0,0.0,2,neighbours",
+        "00000005,nws,True,1,3.0,,,,,,,,unknown",
     ]
     path.write_text("\n".join(rows) + "\n")
 
