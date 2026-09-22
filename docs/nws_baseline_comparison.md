@@ -647,6 +647,87 @@ than a global caveat in a document nobody reads at 3 a.m.
 
 ---
 
+## 5e. Replaying three real floods through the actual alerting pipeline
+
+`docs/alerting.md` admits the dispatcher "has never run through a live Texas
+flood event." `scripts/34` is the closest available substitute: it replays the
+three named events through the *real* pipeline — same model, same shipped
+`max(classifier, threshold)` severity, and the episode state machine imported
+from `scripts/33` rather than reimplemented — and prints the pager traffic.
+
+**These events are in-sample** (v5 cutoff 2023-11-17), so the lead times are
+optimistic. What is *not* compromised by that is the **alert behaviour**: how
+many messages an operator receives, and in what order. That is the finding
+here. For accuracy, use `scripts/20`.
+
+### The anti-fatigue design holds
+
+| Event | Polls (15 min) | Messages | Lead vs. HIGH onset |
+|---|---|---|---|
+| Memorial Day 2015 — Blanco R. at Wimberley | 228 | **1** | **0.0 h** |
+| Halloween 2013 — Onion Ck nr Driftwood | 484 | **3** | 1.0 h |
+| Hurricane Harvey 2017 — Buffalo Bayou | 668 | **10** | 27.0 h |
+
+**14 messages across 1,380 polls — 1.0%.** Harvey is the case that matters:
+a multi-day catastrophe generated ten messages (one NEW, one ESCALATION to
+CRITICAL, eight six-hourly reminders) rather than 668. That is the episode
+design working on a real event rather than in a unit test.
+
+### The result that must not be buried
+
+**On the Blanco River at Wimberley — the deadliest event of the three — this
+system would have sent exactly one alert, at the same hour the river reached
+HIGH. Zero hours of warning.**
+
+The Memorial Day 2015 flood killed people at Wimberley. The river went from a
+5.0 ft baseline to a 40.2 ft peak, and crested **two hours** after first
+reaching HIGH. An operator would have received a CRITICAL page at the moment
+the flood arrived, which is a notification, not a warning.
+
+This is not a surprise and it is not a bug — it is §5d's mechanism showing up
+in the most consequential possible place. Rise time predicts lead time almost
+exactly across the three:
+
+| Gauge | Median rise to HIGH | Lead delivered |
+|---|---|---|
+| Blanco R. at Wimberley | **1.5 h** | 0.0 h |
+| Onion Ck nr Driftwood | 3.0 h | 1.0 h |
+| Buffalo Bayou, Houston | 5.0 h | 27.0 h |
+
+A river that goes from below action stage to major flooding in ninety minutes
+cannot be forecast six hours ahead from its own level history, and the Blanco
+at Wimberley is that river. **No amount of model improvement fixes this
+one** — the signal is not in the inputs. Forecast rainfall is (§5d).
+
+### The horizon-reliability feature cannot warn about Wimberley either
+
+Worse, and worth stating: the per-gauge horizon caps shipped on 2026-09-21
+would **not** have flagged the Blanco. It has only **2** HIGH onsets in its
+pre-cutoff record, below the 3-onset minimum `scripts/32` needs, so it reports
+`UNKNOWN` and nothing is capped. The gauge with the worst lead time in this
+whole project is one the reliability profile declines to judge.
+
+That is the honest limit of the feature: it works where a gauge has flooded
+often enough to characterise, and says nothing where it hasn't — which
+correlates, unhelpfully, with the rare catastrophic gauges. A basin-level or
+physiographic fallback (drainage area, channel slope) for under-sampled gauges
+is the obvious next move and is not built.
+
+### An incidental finding: the shipped rule warns much earlier than the classifier
+
+`scripts/18` reports Harvey at **0.0 h** lead; this replay reports **27.0 h**.
+Both are correct and the difference is the severity rule. Script 18 measures
+the classifier alone; this measures `max(classifier, threshold-derived)`, which
+is what the API actually serves. On Harvey the escalation rule opened an alert
+episode 27 hours before the river reached HIGH, and that episode stayed open
+into the real flood.
+
+That is a strong argument for the reconciliation rule on slow-onset events,
+and it is the same trade §5b priced at +8.2 pp POD for +4.0 pp FAR at T+1h.
+It changes nothing at Wimberley, where the water simply arrives too fast.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -685,7 +766,16 @@ specifically:**
    next to "none of them were raised on a quiet river, and 90% were raised
    with the river one class below — including nine on the Trinity at Dallas
    when it topped out 0.95 ft short."
-3. **Deal with Alligator Ck before any demo.** That one gauge generates 75%
+3. **Say the Wimberley result out loud, first.** §5e replayed the Memorial
+   Day 2015 Blanco River flood — the deadliest of the three — through the real
+   alerting pipeline and it produced **one alert, at the same hour the river
+   reached HIGH: zero hours of warning**. That river rises to major flooding in
+   about ninety minutes and crested two hours after onset. An emergency manager
+   in the Hill Country will ask about Wimberley, and the answer is that a
+   gauge-based system cannot warn for it and this one does not pretend to. What
+   it does offer there is specificity at the moment of onset, and what would
+   actually change the answer is forecast rainfall, not a better model.
+4. **Deal with Alligator Ck before any demo.** That one gauge generates 75%
    of the system's unsupported alerts statewide and holds 0.3% of its real
    events. It is the only category of alert that cannot be defended in a room,
    and it is one station, not a class — a stage-band screen was tested and
@@ -773,6 +863,7 @@ python3 scripts/29_county_alert_load.py --horizons 1,3,6   # ~20 min, re-runs th
 python3 scripts/30_near_miss_decomposition.py              # ~2 min, reads 29's cache
 python3 scripts/31_rise_time_feasibility.py                # ~2 min, §5d
 python3 scripts/32_gauge_horizon_reliability.py --validate # ~10 min, ships to the API
+python3 scripts/34_replay_alerts.py                        # ~3 min, §5e
 ```
 
 Script 32 writes `data/raw/gauge_horizon_reliability.csv`, which the API reads

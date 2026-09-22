@@ -158,6 +158,17 @@ and 4 (county filter matches nothing) all land there, and all of them mean
   a log file.
 - **No SMS.** Email and webhook only. SMS means a paid gateway and a phone
   number, which is a decision about money rather than code.
-- **Never tested against a real flood.** Every number above is backtested. The
-  dispatcher has not yet run through a live Texas flood event, and until it
-  has, the failure modes that matter are the ones nobody has thought of.
+- **Never tested against a *live* flood.** `scripts/34` now replays three real
+  events through this exact pipeline (§5e of the NWS baseline doc), which is
+  the closest available substitute and validates the behaviour that matters:
+  **14 messages across 1,380 polls**, with Harvey's multi-day catastrophe
+  producing ten rather than 668. But a replay is not an operational test — no
+  network flakiness, no API restarts mid-event, no USGS 503s at the worst
+  moment. Until it has run through a live Texas flood, the failure modes that
+  matter are the ones nobody has thought of.
+- **It cannot warn for the fastest rivers, and should say so.** The same replay
+  found the Memorial Day 2015 Blanco River flood produced exactly one alert, at
+  the hour the river reached HIGH — zero hours of lead. That river rises in
+  about ninety minutes. This is a property of the watershed, not of the
+  dispatcher, but anyone deploying this in the Hill Country needs to know it
+  before an event, not after.

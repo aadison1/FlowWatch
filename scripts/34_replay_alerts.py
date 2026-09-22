@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""
+What an emergency manager would actually have received, during a real flood.
+
+`docs/alerting.md` ends by admitting the dispatcher "has never run through a
+live Texas flood event, and until it has, the failure modes that matter are
+the ones nobody has thought of." This is the closest available substitute:
+replay three real floods through the *actual* pipeline — the same model, the
+same shipped severity rule, the same episode state machine from `scripts/33` —
+and print the pager traffic, hour by hour.
+
+It answers two questions that unit tests cannot:
+
+  1. **How many alerts?** The whole anti-fatigue design rests on episodes, and
+     a 40-hour flood that pages 40 times would invalidate it. The measured
+     expectation (docs 5b/5c) is one NEW plus a reminder every 6 h.
+  2. **How far ahead of the flood?** Lead time measured from the first alert
+     to the first hour the river actually reached HIGH — the moment the flood
+     became real, which is what an operator cares about, rather than to the
+     crest hours later.
+
+Method is `scripts/18`'s: rebuild the exact feature vectors the model trained
+on via `scripts/12`'s own `process_station()`, so every row reflects only data
+available at its own timestamp. Predictions then run through
+`triggering_horizon()` and `decide()` imported from `scripts/33` — not
+reimplemented — so this cannot drift from what the dispatcher would really do.
+
+**These three events are in-sample.** The v5 chronological cutoff is
+2023-11-17, so 2013/2015/2017 sit inside the training period. There is no
+future leakage within a row, but these lead times are optimistic and are not
+out-of-sample performance. Quote them as an illustration of *alert behaviour*,
+never as evidence of accuracy — `scripts/20` is for that.
+
+Usage:
+  python3 scripts/34_replay_alerts.py [--poll-minutes 15]
+Output:
+  data/alert_replay.json
+"""
+
+import argparse
+import json
+import sys
+import warnings
+from datetime import timedelta
+from importlib import import_module
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+
+warnings.filterwarnings("ignore")
+
+sys.path.insert(0, str(Path(__file__).parent))
+build_mod = import_module("12_build_forecast_dataset")
+dispatch  = import_module("33_alert_dispatcher")
+backtest  = import_module("18_backtest_historical_events")
+
+DATA_DIR   = Path("data")
+MODELS_DIR = Path("models")
+OUT_FILE   = Path("data/alert_replay.json")
+
+HIGH = 3
+STAGE_COLS = ["action_stage", "minor_stage", "moderate_stage", "major_stage"]
+
+
+def severity_from_height(height, stages):
+    st = np.maximum.accumulate(np.asarray(stages, dtype=float))
+    return np.searchsorted(st, height, side="right")
+
+
+def replay(event, bundle, ctx, poll_minutes):
+    sid = event["station_id"]
+    lookup_id = sid.lstrip("0") or sid
+    stages_lookup, meta_lookup, precip_map_df, upstream_pairs = ctx
+
+    stages = stages_lookup.get(lookup_id, {})
+    meta = dict(meta_lookup.get(lookup_id, {}))
+    meta["station_id"] = sid
+
+    df = build_mod.process_station(
+        sid, meta, stages, sample_fraction=1.0,
+        precip_map_df=precip_map_df, upstream_pairs=upstream_pairs,
+        stages_lookup=stages_lookup,
+    )
+    if df is None or not len(df):
+        return None
+    # scripts/33's decide() parses its stored timestamps as tz-aware UTC, and
+    # the dataset's are naive — subtracting the two raises. Normalise here
+    # rather than loosening the dispatcher, which is right to be explicit
+    # about UTC. (CLAUDE.md gotcha #6, in a new costume.)
+    df["datetime"] = pd.to_datetime(df["datetime"])
+    if df["datetime"].dt.tz is None:
+        df["datetime"] = df["datetime"].dt.tz_localize("UTC")
+    else:
+        df["datetime"] = df["datetime"].dt.tz_convert("UTC")
+    start = pd.Timestamp(event["window"][0], tz="UTC")
+    end = pd.Timestamp(event["window"][1], tz="UTC")
+    w = df[(df.datetime >= start) & (df.datetime <= end)].reset_index(drop=True)
+    if not len(w):
+        return None
+
+    stage_vals = [stages.get(c) for c in STAGE_COLS]
+    if any(v is None or pd.isna(v) for v in stage_vals):
+        return None
+
+    X = bundle["scaler"].transform(w[bundle["feature_cols"]].fillna(0).to_numpy(np.float32))
+
+    # Per-horizon shipped severity: max(classifier, height-thresholded), the
+    # rule the API actually serves (docs 5a), not the classifier alone.
+    horizons = sorted(bundle["forecast_horizons"])
+    sev = {}
+    for h in horizons:
+        cls = bundle["horizon_models_cls"][h].predict(X)
+        hgt = bundle["horizon_models_reg"][h].predict(X)
+        sev[h] = np.maximum(cls, severity_from_height(hgt, stage_vals))
+
+    # When the flood actually became real: first hour observed >= HIGH.
+    obs = severity_from_height(w["current_height"].to_numpy(), stage_vals)
+    onset_idx = next((i for i, s in enumerate(obs) if s >= HIGH), None)
+    onset_time = w.datetime.iloc[onset_idx] if onset_idx is not None else None
+    peak_time = w.datetime.iloc[int(w["current_height"].idxmax())]
+
+    # Walk the window as the dispatcher would, one poll at a time. Rows are
+    # hourly; a finer poll interval just re-reads the same row, which is
+    # exactly what the real dispatcher does between USGS updates and is the
+    # point — it must stay silent.
+    episode, events_out = None, []
+    polls = 0
+    step = max(1, int(round(poll_minutes / 60))) if poll_minutes >= 60 else 1
+    substeps = max(1, int(round(60 / poll_minutes))) if poll_minutes < 60 else 1
+
+    for i in range(0, len(w), step):
+        row_time = w.datetime.iloc[i]
+        station = {
+            "current_severity": dispatch.SEVERITY_ORDER[int(obs[i])],
+            "hourly": [{"h": h, "severity_code": int(sev[h][i])} for h in horizons],
+        }
+        for sub in range(substeps):
+            now = row_time + timedelta(minutes=poll_minutes * sub)
+            polls += 1
+            h_trig, peak_code = dispatch.triggering_horizon(station, HIGH, max(horizons))
+            if h_trig is None:
+                if episode is not None:
+                    episode["quiet"] = episode.get("quiet", 0) + 1
+                    if dispatch.decide_clear(episode, 2):
+                        events_out.append({"kind": "ALL_CLEAR", "utc": str(now),
+                                           "severity": episode["peak_severity"],
+                                           "horizon_hours": None})
+                        episode = None
+                continue
+
+            kind = dispatch.decide(episode, peak_code, now, 6.0)
+            severity = dispatch.SEVERITY_ORDER[peak_code]
+            if episode is None:
+                episode = {"severity": severity, "peak_severity": severity,
+                           "last_notified_utc": dispatch.iso(now), "quiet": 0}
+            else:
+                episode["quiet"] = 0
+                if kind != "SILENT":
+                    episode["severity"] = severity
+                    episode["peak_severity"] = dispatch.SEVERITY_ORDER[max(
+                        peak_code, dispatch.SEV_CODE[episode["peak_severity"]])]
+                    episode["last_notified_utc"] = dispatch.iso(now)
+            if kind != "SILENT":
+                events_out.append({"kind": kind, "utc": str(now), "severity": severity,
+                                   "horizon_hours": h_trig})
+
+    first = next((e for e in events_out if e["kind"] == "NEW"), None)
+    lead_h = None
+    if first and onset_time is not None:
+        first_utc = pd.Timestamp(first["utc"])
+        if first_utc.tz is None:
+            first_utc = first_utc.tz_localize("UTC")
+        lead_h = (onset_time - first_utc).total_seconds() / 3600
+
+    return {
+        "event": event["name"],
+        "station_id": sid,
+        "window": list(event["window"]),
+        "polls": polls,
+        "alerts": events_out,
+        "observed_onset_utc": str(onset_time) if onset_time is not None else None,
+        "observed_peak_utc": str(peak_time),
+        "peak_height_ft": float(w["current_height"].max()),
+        "baseline_height_ft": float(w["current_height"].iloc[0]),
+        "lead_hours_vs_onset": round(lead_h, 1) if lead_h is not None else None,
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--poll-minutes", type=int, default=15)
+    ap.add_argument("--out", default=str(OUT_FILE))
+    args = ap.parse_args()
+
+    print("=" * 70)
+    print("ALERT REPLAY — what an EM would have been sent")
+    print("=" * 70)
+    print("  IN-SAMPLE: these events predate the v5 training cutoff "
+          "(2023-11-17).\n  Alert BEHAVIOUR is the finding here; accuracy is not.\n")
+
+    bundle = joblib.load(MODELS_DIR / "forecast_model_xgb.pkl")
+    ctx = backtest.load_context()
+
+    results = []
+    for event in backtest.EVENTS:
+        print(f"\n{'─' * 70}\n{event['name']}\n{'─' * 70}")
+        r = replay(event, bundle, ctx, args.poll_minutes)
+        if r is None:
+            print("  ✗ no usable data for this station/window")
+            continue
+        results.append(r)
+
+        print(f"  {r['baseline_height_ft']:.1f} ft baseline → "
+              f"{r['peak_height_ft']:.1f} ft peak")
+        print(f"  river first reached HIGH: {r['observed_onset_utc']}")
+        print(f"  crest:                    {r['observed_peak_utc']}")
+        print(f"  {r['polls']} polls over the window "
+              f"(every {args.poll_minutes} min)")
+        print(f"\n  PAGER TRAFFIC — {len(r['alerts'])} message(s):")
+        for e in r["alerts"]:
+            when = "now" if e["horizon_hours"] in (0, None) else f"T+{e['horizon_hours']}h"
+            print(f"    {e['utc']}  {e['kind']:10s} {e['severity']:8s} ({when})")
+        if r["lead_hours_vs_onset"] is not None:
+            print(f"\n  First alert led the flood by "
+                  f"{r['lead_hours_vs_onset']:.1f} h")
+
+    Path(args.out).write_text(json.dumps(results, indent=2))
+
+    print("\n" + "=" * 70)
+    print("SUMMARY")
+    print("=" * 70)
+    print(f"  {'event':42s} {'polls':>6s} {'alerts':>7s} {'lead h':>7s}")
+    for r in results:
+        lead = f"{r['lead_hours_vs_onset']:.1f}" if r["lead_hours_vs_onset"] is not None else "—"
+        print(f"  {r['event'][:42]:42s} {r['polls']:6d} {len(r['alerts']):7d} {lead:>7s}")
+    total_polls = sum(r["polls"] for r in results)
+    total_alerts = sum(len(r["alerts"]) for r in results)
+    if total_polls:
+        print(f"\n  {total_alerts} messages across {total_polls} polls "
+              f"({100 * total_alerts / total_polls:.1f}% of polls produced one).")
+        print("  The rest is silence, which is the design.")
+    print(f"\n✓ Saved {args.out}")
+
+
+if __name__ == "__main__":
+    main()
