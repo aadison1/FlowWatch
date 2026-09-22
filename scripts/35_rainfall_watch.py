@@ -261,6 +261,15 @@ def main():
                 continue
             for c in CANDIDATE_COLS:
                 df[c] = feats[c].to_numpy()
+            # Rows outside AORC's coverage reindex to NaN. Filling them with 0
+            # would repeat exactly the mistake §5g is about — missing rain
+            # encoded as no rain — and AORC stops at 2025 while the gauge
+            # record runs into 2026, so this is a real slice of the test
+            # period, not a corner case. Drop them instead.
+            covered = df[CANDIDATE_COLS].notna().all(axis=1).to_numpy()
+            if covered.sum() < 500:
+                continue
+            df = df[covered].reset_index(drop=True)
         elif df.get("has_precip_data") is not None and not df["has_precip_data"].any():
             continue
         if len(df) < 500:
