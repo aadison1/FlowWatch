@@ -254,7 +254,20 @@ def build_sample_features(
 
     # ── Precipitation features ─────────────────────────────────────────────
     if precip_window is not None and len(precip_window) >= LOOKBACK_HOURS:
-        pw = np.nan_to_num(precip_window, nan=0.0)
+        # has_precip_data is the FRACTION of the window actually observed, not
+        # "an ASOS series was joined". It used to be a flat 1.0 whenever a
+        # series existed, while nan_to_num turned every missing hour into 0.0
+        # rain — so for the ~45% of the record that predates the ASOS archive
+        # (it begins 2016-05-02; the gauge record starts 2007) the model was
+        # told, with confidence, that no rain fell. That covers the Halloween
+        # 2013 and Memorial Day 2015 floods, two of the three events this
+        # project validates against. See scripts/36 and docs §5g.
+        #
+        # Takes effect only on a dataset rebuild; v5 was trained on the old
+        # binary flag.
+        pw_raw = np.asarray(precip_window, dtype=float)
+        observed = np.isfinite(pw_raw)
+        pw = np.nan_to_num(pw_raw, nan=0.0)
         feats["precip_1h"]  = float(pw[-1])
         feats["precip_3h"]  = float(np.sum(pw[-3:]))
         feats["precip_6h"]  = float(np.sum(pw[-6:]))
@@ -263,7 +276,7 @@ def build_sample_features(
         feats["precip_48h"] = float(np.sum(pw))
         feats["max_hourly_precip_6h"]  = float(np.max(pw[-6:]))
         feats["max_hourly_precip_24h"] = float(np.max(pw[-24:]))
-        feats["has_precip_data"] = 1.0
+        feats["has_precip_data"] = float(observed.mean())
     else:
         for col in ["precip_1h", "precip_3h", "precip_6h", "precip_12h",
                     "precip_24h", "precip_48h", "max_hourly_precip_6h", "max_hourly_precip_24h"]:

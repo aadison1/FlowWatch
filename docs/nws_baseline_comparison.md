@@ -814,6 +814,96 @@ this system reports a flood at the moment it arrives, and says so.
 
 ---
 
+## 5g. The model has almost no rainfall data, and was told otherwise
+
+§5f's rainfall watch failed badly enough to be worth asking *why*. The answer
+is not the method. **The precipitation features this project trains on are
+largely absent, and for a substantial slice of the record they are fabricated
+zeros labelled as valid observations.**
+
+### What the model was told, against what fell
+
+`scripts/36 --compare-aorc` checks the three events this project validates
+against, using NOAA's AORC reanalysis (1 km hourly, 1979–present) as ground
+truth:
+
+| Event | Rain that actually fell | Rain in the training data | |
+|---|---|---|---|
+| Memorial Day 2015 — Blanco R. Wimberley | **6.54 in** | 0.00 in | flagged as valid data |
+| Halloween 2013 — Onion Ck Driftwood | **5.84 in** | 0.00 in | flagged as valid data |
+| Hurricane Harvey 2017 — Buffalo Bayou | **40.62 in** | 0.00 in | honestly unflagged |
+
+Forty inches of rain recorded as none. Every one of these is an event this
+project cites as validation.
+
+### Two separate problems
+
+**1. The ASOS archive begins 2016-05-02; the gauge record begins 2007.**
+`scripts/15` is written to fetch 25 years and the downloaded parquets all start
+within days of each other in May 2016 — 171 of the 270 mapped stations record
+their first rainfall that year. That cliff is the download window, not the
+weather. Roughly 45% of the training period has no rainfall observations at
+all. Whether IEM actually serves the older data is unresolved: it returned
+`503 server over capacity` and then `429 too many requests` when probed, and
+hammering a free public service to find out is not acceptable.
+
+**2. Missing rainfall is encoded as zero rainfall, and flagged as real.**
+`scripts/12` built the block as:
+
+```python
+if precip_window is not None and len(precip_window) >= LOOKBACK_HOURS:
+    pw = np.nan_to_num(precip_window, nan=0.0)      # missing -> 0.0 rain
+    ...
+    feats["has_precip_data"] = 1.0                  # ...and call it observed
+```
+
+A station with an ASOS mapping gets `has_precip_data = 1` and eight
+precipitation features reading exactly 0.0 for every hour before its archive
+begins. **10.3 million rows — 13.2% of the dataset — carry that signature**,
+and nothing in the row distinguishes "it did not rain" from "nobody was
+looking."
+
+To be fair to the code, it gets the larger case right: the 465 stations
+(63%, 49.8M rows) with no ASOS mapping at all are honestly flagged `0`, and a
+model can learn to ignore their precipitation block. Harvey falls in that
+honest category. The defect is narrower and sits in the mapped stations before
+their archive starts — which is precisely where Wimberley 2015 and Onion Creek
+2013 sit.
+
+### What this means for everything upstream of it
+
+- **§5f's negative result is now better explained.** The rainfall watch was
+  fitted on a feature that is empty for 45% of the record and silently zero
+  elsewhere. Its failure says much less about rainfall-based warning than it
+  first appeared to.
+- **Published model metrics are unaffected in validity but not in
+  interpretation.** The backtests are honest measurements of *this* model.
+  They are measurements of a model that effectively does not have rainfall as
+  an input, which is a different claim from "rainfall does not help."
+- **The 2013 and 2015 event backtests are weaker than they looked.** The model
+  predicted those floods from gauge dynamics alone, with its rainfall channel
+  reading zero. That is arguably impressive; it is certainly not the system
+  described in §6 of the README.
+
+### The fix, and its cost
+
+`scripts/12` now computes `has_precip_data` as the **fraction of the lookback
+window actually observed** rather than a flat 1.0. That is honest, strictly
+more informative, and takes effect only on a dataset rebuild — v5 was trained
+on the old flag.
+
+The real fix is better data, and the path is now evidenced rather than assumed:
+**AORC covers 1979–present at 1 km and correctly reports all three events.**
+Point extraction is fast (0.7 s for a 5-day window). The obstacle is volume —
+Texas-wide hourly extraction is on the order of 10 GB per year over the
+network, so ~200 GB for the full record, which is a data-engineering project
+rather than an afternoon. Doing it would give the model nine additional years
+of rainfall *and* replace a point observation a median of 17 km away with
+gridded rainfall over the basin — the two failures §5f identified, fixed
+together.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -960,7 +1050,11 @@ python3 scripts/31_rise_time_feasibility.py                # ~2 min, §5d
 python3 scripts/32_gauge_horizon_reliability.py --validate # ~10 min, ships to the API
 python3 scripts/34_replay_alerts.py                        # ~3 min, §5e
 python3 scripts/35_rainfall_watch.py                       # ~6 min, §5f (negative)
+python3 scripts/36_precip_coverage_audit.py --compare-aorc # ~2 min, §5g
 ```
+
+`--compare-aorc` needs `pip install zarr s3fs`, which are deliberately not in
+`requirements.txt` — it is an investigation, not part of the pipeline.
 
 Script 32 writes `data/raw/gauge_horizon_reliability.csv`, which the API reads
 at startup and `scripts/27` ships in the runtime bundle. **Re-run it after any
