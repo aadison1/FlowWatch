@@ -1,12 +1,22 @@
 # FlowWatch
 
 Hyperlocal, real-time flash flood prediction for Texas, starting with Dallas County.
-Gives emergency managers 6 hours of advance warning with confidence-scored severity
-predictions (NONE / LOW / MODERATE / HIGH / CRITICAL) at the individual gauge-station
-level, plus a live map with a scrubbable time slider showing forecasted flood risk
-statewide.
+Produces confidence-scored severity predictions (NONE / LOW / MODERATE / HIGH /
+CRITICAL) with a predicted height and interval at each individual gauge, out to six
+hours, plus a live statewide map, a per-county view, and episode-based alerting.
 
 Built by Aadi Soni.
+
+**How much warning it actually gives depends on the river, and the system says so.**
+On slow-rising gauges the six-hour forecast holds up — 0.95 detection at T+6h. On
+flash-prone gauges it does not, because it cannot: a creek that goes from below
+action stage to major flooding in ninety minutes has nothing in its level history to
+read six hours out. Replayed through the real alerting pipeline, the Memorial Day
+2015 Blanco River flood at Wimberley produced **one alert, at the hour the river
+reached HIGH — zero hours of warning**. Every forecast now carries a per-gauge
+`horizon_reliability` block and caps its own confidence where the watershed cannot
+support the horizon. Details in
+[`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md) §5d–§5e.
 
 ## Validation
 
@@ -22,6 +32,15 @@ actually issued for the same events, in
 Flood Warning was earlier on all three, so this system's case rests on
 gauge-level specificity — predicted height, severity class, and confidence
 interval per station — rather than on beating NWS to the alert.
+
+**The model effectively has no rainfall input.** The ASOS precipitation archive
+begins 2016-05-02 while the gauge record begins 2007, and missing hours were encoded
+as zero rain and labelled as observed — so during floods that delivered 6.54, 5.84
+and 40.62 inches, the training data said 0.00. Gridded 1 km rainfall covering the
+whole record has since been pulled from NOAA AORC (`scripts/37`) but is not yet in
+the model, because the API serves live point observations and swapping only the
+training source would be train/serve skew. §5g has the full account. Until that is
+resolved, treat this as a system that forecasts floods from river dynamics alone.
 
 Only 366 of the 800 gauges have flood stages designated by the NWS. The rest
 use stages estimated from the gauge's own history, which are far less
@@ -92,8 +111,20 @@ python3 scripts/24_pipeline_health_check.py
 ```
 
 Pings every live external dependency (USGS, IEM, NWS) plus the local API and
-reports pass/fail — a diagnostic, not an alerting system (no email/SMS yet; see
-`docs/model_maintenance_policy.md`).
+reports pass/fail. A diagnostic, not the alerting system — that is `scripts/33`.
+
+### Alerting
+
+```bash
+python3 scripts/33_alert_dispatcher.py --counties 48113 --dry-run --stdout
+```
+
+Alerts on *episodes*, not readings: a gauge going HIGH, staying a while and coming
+back down is one alert whether it lasted two hours or fourteen. Polled every fifteen
+minutes through a 14-hour flood that is one page and two reminders, not 56. Defaults
+come from measured false-alarm rates rather than taste, a CRITICAL is never
+suppressed for low confidence, and a stale sweep or an unpollable county exits
+non-zero rather than going quietly silent. See [`docs/alerting.md`](docs/alerting.md).
 
 ## Structure
 
@@ -110,6 +141,15 @@ scripts/
   24      external-dependency health check
   25      compare model lead time vs. actual NWS warnings (needs
           requirements-geo.txt; no external drive required)
+  26-27   validate estimated flood stages; export the drive-free runtime bundle
+  28-31   false-alarm analysis: episode-level rates, county alert load, what
+          the false alarms were wrong by, and which horizons each gauge can
+          physically support
+  32      per-gauge horizon reliability the API loads to cap confidence
+  33      alert dispatcher — episode-based, the part that tells somebody
+  34      replay real floods through the real alerting pipeline
+  35-37   rainfall: a watch layer that did not work, an audit of why, and
+          gridded AORC rainfall covering the whole record
 web/      React + Leaflet dashboard (time-slider flood map, mobile-responsive)
 tests/    pytest suite against synthetic fixtures — see Testing above
 docs/     historical validation report, model maintenance policy
@@ -125,3 +165,7 @@ models/   -> external drive (symlink, not tracked)
   model lead time vs. actual NWS warnings, and what it does and doesn't support
 - [`docs/model_maintenance_policy.md`](docs/model_maintenance_policy.md) —
   retraining cadence, triggers, and known standing limitations
+- [`docs/alerting.md`](docs/alerting.md) — the dispatcher: episode
+  deduplication, gating defaults, exit codes, and what it still is not
+- [`docs/fallback_threshold_calibration.md`](docs/fallback_threshold_calibration.md)
+  — why the estimated flood stages were rebuilt and what the old ones got wrong
