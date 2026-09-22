@@ -19,6 +19,7 @@ Usage:
 import argparse
 import json
 import math
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -36,6 +37,12 @@ warnings.filterwarnings("ignore")
 IV_DIR        = Path("data/raw/usgs_iv")
 STAGES_FILE   = Path("data/raw/flood_stages.csv")
 ASOS_DIR      = Path("data/raw/precipitation/asos")
+AORC_DIR      = Path("data/raw/precipitation/aorc/by_station")
+# "asos" = point observations from the nearest airport (median 17 km away,
+# archive starts 2016-05-02). "aorc" = NOAA's 1 km gridded reanalysis at the
+# gauge's own location, covering the whole record. See docs §5g for why this
+# became a choice rather than a given. Override with PRECIP_SOURCE=aorc.
+PRECIP_SOURCE = os.environ.get("PRECIP_SOURCE", "asos").lower()
 PRECIP_MAP    = ASOS_DIR / "_usgs_to_asos_map.csv"
 UPSTREAM_FILE = Path("data/raw/nhd/upstream_pairs.json")
 OUTPUT_DIR    = Path("data/processed/forecast_dataset")
@@ -99,8 +106,27 @@ def load_iv_series(station_id: str) -> Optional[pd.Series]:
         return None
 
 
+def load_aorc_series(station_id: str) -> Optional[pd.Series]:
+    """Hourly gridded rainfall at this gauge's own location (scripts/37)."""
+    sid = str(station_id)
+    for cand in (sid, sid.zfill(8), sid.zfill(10), sid.lstrip("0") or sid):
+        path = AORC_DIR / f"{cand}.parquet"
+        if path.exists():
+            try:
+                df = pd.read_parquet(path)
+            except Exception:
+                return None
+            df["datetime"] = pd.to_datetime(df["datetime"])
+            if df["datetime"].dt.tz is not None:
+                df["datetime"] = df["datetime"].dt.tz_localize(None)
+            return df.set_index("datetime")["precip_in"].astype("float32")
+    return None
+
+
 def load_precip_series(station_id: str, precip_map_df: Optional[pd.DataFrame]) -> Optional[pd.Series]:
-    """Load hourly precipitation series for the nearest ASOS station."""
+    """Hourly precipitation series for this gauge, from the configured source."""
+    if PRECIP_SOURCE == "aorc":
+        return load_aorc_series(station_id)
     if precip_map_df is None or precip_map_df.empty:
         return None
     sid_stripped = str(station_id).lstrip("0") or str(station_id)
@@ -120,7 +146,14 @@ def load_precip_series(station_id: str, precip_map_df: Optional[pd.DataFrame]) -
         if df["datetime"].dt.tz is not None:
             df["datetime"] = df["datetime"].dt.tz_localize(None)
         df = df.sort_values("datetime").set_index("datetime")
-        s = pd.to_numeric(df["precip_in"], errors="coerce").resample("1h").sum()
+        # min_count=1 so an hour with NO observation stays NaN instead of
+        # becoming 0.0 rain. Plain .sum() returns 0.0 for an empty bin, which
+        # silently converted every gap in the ASOS record — including the
+        # entire pre-2016 period — into "it did not rain", and made
+        # has_precip_data read as fully observed no matter what. This is the
+        # upstream half of docs §5g; the feature-level fix alone does nothing
+        # without it.
+        s = pd.to_numeric(df["precip_in"], errors="coerce").resample("1h").sum(min_count=1)
         return s
     except Exception:
         return None

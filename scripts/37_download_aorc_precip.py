@@ -77,11 +77,45 @@ def fetch_year(year: int, gauges: pd.DataFrame, fs, xr, s3fs_mod) -> pd.DataFram
     return out
 
 
+def transpose(out_dir: Path) -> None:
+    """
+    Rewrite year-major files as one file per station.
+
+    scripts/12 walks stations one at a time, so it wants a station's whole
+    series in a single small read. Going back to 19 year-files per station
+    would be ~14k reads; this pays that cost once.
+    """
+    dest = out_dir / "by_station"
+    dest.mkdir(parents=True, exist_ok=True)
+    years = sorted(f for f in out_dir.glob("*.parquet") if not f.name.startswith("._"))
+    if not years:
+        return
+    print(f"\n  transposing {len(years)} year-files -> per-station series")
+    frames = []
+    for f in years:
+        d = pd.read_parquet(f)
+        d["datetime"] = pd.to_datetime(d["datetime"])
+        frames.append(d)
+    allyears = pd.concat(frames, ignore_index=True).sort_values("datetime")
+    stations = [c for c in allyears.columns if c != "datetime"]
+    dt = allyears["datetime"].to_numpy()
+    for i, sid in enumerate(stations):
+        out = pd.DataFrame({"datetime": dt,
+                            "precip_in": allyears[sid].to_numpy(dtype="float32")})
+        out.to_parquet(dest / f"{sid}.parquet", index=False)
+        if (i + 1) % 200 == 0:
+            print(f"    [{i+1}/{len(stations)}]")
+    print(f"  wrote {len(stations)} station files to {dest}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--start", type=int, default=2007)
     ap.add_argument("--end", type=int, default=2025)
     ap.add_argument("--out-dir", default=str(OUT_DIR))
+    ap.add_argument("--by-station", action="store_true",
+                    help="also write one file per station, which is the shape "
+                         "scripts/12 reads")
     args = ap.parse_args()
 
     try:
@@ -123,6 +157,9 @@ def main():
         wet = float((df.iloc[:, 1:].to_numpy() > 0).mean())
         print(f"  {year}  {len(df):5d} hours  {wet:6.2%} wet  "
               f"{dest.stat().st_size/1e6:5.1f} MB  {time.time()-t0:5.1f}s")
+
+    if args.by_station:
+        transpose(out_dir)
 
     print(f"\n✓ done in {(time.time()-total_t0)/60:.1f} min")
     # The external drive is exFAT and macOS writes AppleDouble "._name" side
