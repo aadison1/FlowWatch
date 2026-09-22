@@ -746,6 +746,74 @@ It changes nothing at Wimberley, where the water simply arrives too fast.
 
 ---
 
+## 5f. A rainfall watch layer, and why it does not ship
+
+§5e's Wimberley result — one alert, at the hour the river reached HIGH, zero
+hours of warning — has only one available answer. The gauge cannot see a flood
+that has not started, but **rain precedes runoff**, so a rainfall layer can in
+principle fire before the river moves. §5d said the unlock was forecast
+rainfall; this is the attempt.
+
+Adding QPF as a *model feature* is blocked: that needs a historical QPF archive
+to train against, and api.weather.gov serves only current forecasts. So
+`scripts/35` builds it as an independent layer instead — per gauge, on
+pre-cutoff data only, the antecedent-rainfall threshold that best predicts
+"reaches HIGH within 12 hours", then measured on the unseen tail.
+
+**It does not work well enough to ship, and is not wired into the API.**
+
+### What it buys, and what it costs
+
+Measured on post-cutoff data using **observed** rainfall — i.e. assuming a
+perfect forecast, so an upper bound on anything QPF could achieve:
+
+| | All scorable (76) | Official stages (28) |
+|---|---|---|
+| Median POD (flood onsets caught) | 0.667 | **0.794** |
+| Median watch false alarm rate | 0.913 | 0.938 |
+| Median watches per gauge-year | 7.6 | 8.4 |
+| **Median lead time** | 8.0 h | **12.0 h** |
+
+**The signal is real.** Twelve hours of median lead at 79% detection, on
+gauges where the model itself offers between zero and six, is not nothing —
+the rainfall-to-flood relationship is genuinely there.
+
+### Why it still fails
+
+**The alert budget does not survive the split.** Thresholds were fitted to
+spend at most 6 watch episodes per gauge-year on the training period. On the
+test period **67% of gauges exceeded that budget, by a median factor of 1.88
+and up to 8×** — White Rk Ck was fitted at ≤6/yr and measured at 48.9/yr. A
+watch layer whose alert volume cannot be predicted within an order of
+magnitude cannot be handed to an emergency manager.
+
+Only **3 of 735 gauges** clear a usable bar (POD ≥ 0.8, ≤6 watches/yr, ≥6 h
+lead). And it fails completely on the gauge it was written for: the Blanco at
+Wimberley has too few pre-cutoff onsets to fit a threshold at all, so the
+flashiest, deadliest gauge in this project gets nothing from the layer built
+to rescue it.
+
+### The diagnosis is spatial, and it points somewhere specific
+
+The precipitation this project has is **ASOS point observations**, mapped to
+each gauge by nearest neighbour: median 17 km away, 29% beyond 25 km, some
+beyond 100 km. Texas flash floods come from convective cells of roughly that
+same scale. An airport rain gauge 17 km from the basin frequently measures a
+different storm — and even when it measures the right one, a point total is
+not a basin-average depth over the contributing area.
+
+That is a physical limitation, not a tuning problem, and no amount of
+threshold fitting fixes it. **The finding is therefore an argument with a
+number attached: gridded basin rainfall is the prerequisite.** MRMS QPE
+(radar-derived observed rainfall, ~1 km grid) for the antecedent side, HRRR
+QPF for the forecast side. The 12-hour lead at 79% detection visible even
+through a 17 km spatial error is the reason to expect that investment to pay.
+
+Until then the honest position is unchanged from §5e: on flash-prone gauges
+this system reports a flood at the moment it arrives, and says so.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -837,6 +905,15 @@ specifically:**
    opens instead: **ingest forecast rainfall (HRRR/QPF)**, the only route to
    real 6-hour lead at flashy gauges, and **make horizon a per-gauge property
    in the UI** rather than a global slider.
+4d. **Ingest gridded basin rainfall** (opened by §5f, and the highest-value
+   item on this list). MRMS QPE for observed rainfall and HRRR QPF for the
+   forecast side. §5f showed that even ASOS point rainfall a median of 17 km
+   from the basin carries 12 hours of median lead at 79% detection on
+   official-stage gauges — the signal is there and the spatial error is what
+   destroys it. This is the only route to warning time on flash-prone gauges
+   like the Blanco at Wimberley, where §5e measured zero. It is a data-source
+   project: MRMS is ~1 km gridded and public, HRRR's archive is on S3 from
+   2014, and both mean GRIB2 decoding over 800 basins.
 4c. **Test horizon-dependent severity escalation** (opened by §5b). The
    `max(classifier, threshold)` rule pays +4.0 pp FAR for +8.2 pp POD at T+1h
    and +12.1 pp for +9.2 pp at T+6h. Applying it only at short horizons is a
@@ -882,6 +959,7 @@ python3 scripts/30_near_miss_decomposition.py              # ~2 min, reads 29's 
 python3 scripts/31_rise_time_feasibility.py                # ~2 min, §5d
 python3 scripts/32_gauge_horizon_reliability.py --validate # ~10 min, ships to the API
 python3 scripts/34_replay_alerts.py                        # ~3 min, §5e
+python3 scripts/35_rainfall_watch.py                       # ~6 min, §5f (negative)
 ```
 
 Script 32 writes `data/raw/gauge_horizon_reliability.csv`, which the API reads

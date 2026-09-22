@@ -27,6 +27,17 @@ not", by Youden's J. Then it measures that threshold on post-cutoff data:
 detection, false alarms, and — the number that matters — **how many hours of
 warning it would have bought**.
 
+**VERDICT (2026-09-22): this does not work well enough to ship, and is not
+wired into the API.** The signal is real — at official-stage gauges it catches
+79% of flood onsets with 12 hours of median lead — but 94% of watches are
+false and, decisively, the fitted alert budget does not survive the split:
+67% of gauges exceeded their 6-per-year budget on the test period, by a median
+of 1.88x and up to 8x. Only 3 of 735 gauges clear a usable bar. It also fails
+entirely on the Blanco at Wimberley, the gauge it was written for. Kept as the
+evidence for why gridded basin rainfall (MRMS QPE, HRRR QPF) is needed rather
+than point observations from an airport a median of 17 km away. Full write-up
+in §5f of docs/nws_baseline_comparison.md.
+
 **The validation uses OBSERVED rainfall, so it is an upper bound.** It answers
 "is the rainfall-to-flood relationship strong enough to alert on at all",
 assuming a perfect forecast. Real QPF is not perfect, so operational skill will
@@ -35,7 +46,8 @@ be lower. Reported that way, never as expected live performance.
 Usage:
   python3 scripts/35_rainfall_watch.py [--window-h 12] [--limit N]
 Output:
-  data/raw/rainfall_watch_thresholds.csv   (ships in the runtime bundle)
+  data/rainfall_watch_thresholds.csv   (analysis only — NOT wired into the
+                                       API; see §5f for why)
 """
 
 import argparse
@@ -55,7 +67,7 @@ ep = import_module("28_episode_false_alarms")
 
 DATASET_DIR = Path("data/processed/forecast_dataset")
 STAGES_FILE = Path("data/raw/flood_stages.csv")
-OUT_FILE    = Path("data/raw/rainfall_watch_thresholds.csv")
+OUT_FILE    = Path("data/rainfall_watch_thresholds.csv")
 
 HIGH = 3
 STAGE_COLS = ["action_stage", "minor_stage", "moderate_stage", "major_stage"]
