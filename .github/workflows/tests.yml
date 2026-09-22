@@ -21,11 +21,24 @@ jobs:
           python-version: "3.13"
           cache: "pip"
 
+      # tests/test_severity_parity.py runs the real interpolateSeverity.js
+      # through node and compares it to the Python ladder. Without node it
+      # skips, and a guard that silently does nothing is how the two
+      # implementations drifted in the first place.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
       - name: Run test suite
         run: python -m pytest tests/ -v
+
+      # Fail loudly if the cross-language guard skipped rather than ran.
+      - name: Assert the severity parity test actually ran
+        run: python -m pytest tests/test_severity_parity.py -q -rs | tee /tmp/parity.txt
+             && ! grep -q "skipped" /tmp/parity.txt
 
   # The frontend carries one piece of genuinely load-bearing logic: the map's
   # severity resolution, which has to agree with what the API reports or the
