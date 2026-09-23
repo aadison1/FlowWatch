@@ -14,6 +14,12 @@ Two-source approach (best available wins per station):
      Each stage is placed near the relative position within the gauge's
      own record that real NWS stages occupy at real NWS gauges:
        stage = median + RANGE_SCALE * position * (max - median)
+
+     `position` is borrowed from the nearest calibrated NWS gauges rather than
+     averaged over all of Texas (scripts/40: HIGH+ F1 0.386 -> 0.461 in
+     leave-one-out, almost all of it precision), and the resulting ladder is
+     shifted up if the gauge's own record sits above its moderate stage more
+     than MAX_FRACTION_ABOVE_MODERATE of the time.
      where `position` per stage is the median over every NWS gauge that has
      both official stages and enough history (see calibrate_range_positions).
      Fit only on readings before THRESHOLD_FIT_END — see that constant.
@@ -413,7 +419,66 @@ def load_fit_heights(station_id: str) -> Optional[tuple]:
     return df["gage_height_ft"].to_numpy(), True
 
 
-def calibrate_range_positions(nws_dict: dict) -> np.ndarray:
+# How many NWS gauges a fallback station borrows its stage positions from,
+# and how far it will reach for them. Chosen by bake-off (scripts/40): the
+# gain over a single global vector holds across k=6..24 and 200..500 km, and
+# k=16/400 km was the best of them. Below ~5 usable neighbours the regional
+# median is noisier than the global one, so it falls back.
+# A gauge whose own record sits at/above its moderate stage more often than
+# this has stages placed too low to mean anything. See the guard in
+# compute_fallback_stages.
+MAX_FRACTION_ABOVE_MODERATE = 0.01
+
+REGIONAL_K       = 16
+REGIONAL_MAX_KM  = 400.0
+REGIONAL_MIN     = 5
+
+
+class RangePositions:
+    """
+    Where real NWS stages sit inside their own gauge's record.
+
+    Carries the per-gauge matrix, not just its median, so a fallback station
+    can borrow from its *neighbours* instead of from all of Texas. A flashy
+    Hill Country creek and a wide coastal river do not share a relationship
+    between record statistics and flood stage, and scripts/40 measured what
+    assuming they do costs: HIGH+ F1 0.386 global against 0.461 regional,
+    almost all of it precision (0.292 -> 0.401).
+    """
+
+    def __init__(self, global_, per_gauge, gauge_ids):
+        self.global_ = global_
+        self.per_gauge = per_gauge
+        self.gauge_ids = gauge_ids
+        self.coords = {}
+
+    def attach_coords(self, coords: dict) -> None:
+        self.coords = coords
+
+    def for_station(self, station_id: str, lat, lon) -> np.ndarray:
+        """Median position vector of the nearest calibrated NWS gauges."""
+        if not self.coords or lat is None or lon is None or pd.isna(lat) or pd.isna(lon):
+            return self.global_
+        pts, rows = [], []
+        for i, sid in enumerate(self.gauge_ids):
+            c = self.coords.get(sid)
+            if c is None or pd.isna(c[0]) or pd.isna(c[1]):
+                continue
+            pts.append(c)
+            rows.append(i)
+        if len(pts) < REGIONAL_MIN:
+            return self.global_
+        arr = np.asarray(pts, dtype=float)
+        d = np.hypot((arr[:, 0] - lat) * 111.0,
+                     (arr[:, 1] - lon) * 111.0 * np.cos(np.radians(float(lat))))
+        order = np.argsort(d)[:REGIONAL_K]
+        order = order[d[order] <= REGIONAL_MAX_KM]
+        if len(order) < REGIONAL_MIN:
+            return self.global_
+        return np.median(self.per_gauge[[rows[i] for i in order]], axis=0)
+
+
+def calibrate_range_positions(nws_dict: dict) -> "RangePositions":
     """
     Where real NWS stages sit within their own gauge's record, as
     (stage - median) / (max - median), one median position per stage.
@@ -427,6 +492,7 @@ def calibrate_range_positions(nws_dict: dict) -> np.ndarray:
     RANGE_SCALE is applied on top of these, in compute_fallback_stages.
     """
     positions = []
+    used_ids = []
     for sid, st in nws_dict.items():
         if st.get("source") != "nws":
             continue
@@ -441,6 +507,7 @@ def calibrate_range_positions(nws_dict: dict) -> np.ndarray:
         if hmax - p50 <= 0:
             continue
         positions.append((stages - p50) / (hmax - p50))
+        used_ids.append(sid)
 
     if len(positions) < 30:
         raise RuntimeError(
@@ -449,13 +516,19 @@ def calibrate_range_positions(nws_dict: dict) -> np.ndarray:
     result = np.median(np.vstack(positions), axis=0)
     print(f"  Calibrated on {len(positions)} NWS gauges: " + "  ".join(
         f"{c.split('_')[0]}={p:.3f}" for c, p in zip(STAGE_COLS, result)))
-    return result
+    return RangePositions(global_=result,
+                          per_gauge=np.vstack(positions),
+                          gauge_ids=list(used_ids))
 
 
-def compute_fallback_stages(station_id: str, positions: np.ndarray) -> Optional[dict]:
+def compute_fallback_stages(station_id: str, positions, lat=None, lon=None) -> Optional[dict]:
     """
     Estimated thresholds for a gauge without official NWS stages, placed at
     the calibrated `positions` within its own record. None if no data.
+
+    `positions` may be a plain vector (the old global behaviour, still used by
+    tests and by scripts/26's leave-one-out harness) or a RangePositions, in
+    which case the gauge borrows from its nearest calibrated NWS neighbours.
     """
     fit = load_fit_heights(station_id)
     if fit is None:
@@ -515,8 +588,30 @@ def compute_fallback_stages(station_id: str, positions: np.ndarray) -> Optional[
 
     p50  = float(np.median(heights))
     hmax = float(heights.max())
-    stages = {c: round(p50 + RANGE_SCALE * p * (hmax - p50), 2)
-              for c, p in zip(STAGE_COLS, positions)}
+    pos = (positions.for_station(station_id, lat, lon)
+           if isinstance(positions, RangePositions) else positions)
+    vals = [p50 + RANGE_SCALE * p * (hmax - p50) for p in pos]
+
+    # Plausibility guard. Moderate flooding is by definition rare, so a stage
+    # set that the gauge's own record sits above for more than a per cent of
+    # its life is mis-placed, whatever produced it. Measured across the 358
+    # estimated gauges the median sits above moderate 0.05% of the time — but
+    # the tail reaches 27%, i.e. a gauge that would read HIGH for a quarter of
+    # its existence. That tail predates regional borrowing (27 gauges before,
+    # 36 after), so this is a standing defect rather than a regression.
+    #
+    # The correction is a shift, not a rescale: the band WIDTH comes from the
+    # NWS-calibrated positions and is the part worth keeping, while its
+    # placement is what the record got wrong. Move the whole ladder up until
+    # moderate sits at the 99th percentile, preserving spacing and monotonicity.
+    frac_above_moderate = float((heights >= vals[2]).mean())
+    if frac_above_moderate > MAX_FRACTION_ABOVE_MODERATE:
+        target = float(np.percentile(heights, 100 * (1 - MAX_FRACTION_ABOVE_MODERATE)))
+        shift = target - vals[2]
+        if shift > 0:
+            vals = [v + shift for v in vals]
+
+    stages = {c: round(v, 2) for c, v in zip(STAGE_COLS, vals)}
     stages["source"] = SOURCE_CALIBRATED_RECENT if used_full_record else SOURCE_CALIBRATED
     return stages
 
@@ -626,6 +721,13 @@ def run():
     print(f"\n[2/3] Calibrating fallback thresholds against NWS stages "
           f"(fit on readings before {THRESHOLD_FIT_END.date()})...")
     positions = calibrate_range_positions(nws_dict)
+    if isinstance(positions, RangePositions):
+        positions.attach_coords({
+            str(r["station_id"]).strip(): (r.get("latitude"), r.get("longitude"))
+            for _, r in stations_df.iterrows()
+        })
+        print(f"  Regional borrowing: nearest {REGIONAL_K} NWS gauges within "
+              f"{REGIONAL_MAX_KM:.0f} km (scripts/40: HIGH+ F1 0.386 -> 0.461)")
     n_nws = len(nws_dict)
     n_quantile = 0
     n_no_data  = 0
@@ -638,7 +740,8 @@ def run():
         if sid in nws_dict:
             stages = nws_dict[sid]
         else:
-            stages = compute_fallback_stages(sid, positions)
+            stages = compute_fallback_stages(
+                sid, positions, row.get("latitude"), row.get("longitude"))
             if stages is not None:
                 n_quantile += 1
             else:
