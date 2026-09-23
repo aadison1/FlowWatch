@@ -62,10 +62,18 @@ Bayou 5.0 h → 27.0 h). Only 5 of 108 official gauges with repeat events are
 structurally unsupported at six hours, but Dallas's dominant flood gauge is one.
 
 **Estimated flood stages are much weaker than official ones.** 434 of 800
-gauges have no NWS-designated stage. Scored against real stages, the estimates
-reach HIGH+ F1 ≈ 0.39. CRITICAL recall there is ~0.47 at T+1h against 0.81 at
-official gauges. They are flagged `estimated` everywhere they surface and
-should not be presented as equivalent.
+gauges have no NWS-designated stage. Scored against real stages by
+leave-one-out, the estimates reach **HIGH+ F1 0.461** — improved from 0.386 on
+2026-09-23 by borrowing each gauge's stage positions from its nearest
+calibrated NWS neighbours rather than from a single Texas-wide average
+(`scripts/40`), with almost all of the gain in precision (0.292 → 0.401). A
+plausibility guard also stops a gauge's ladder sitting below its own everyday
+level: the worst case went from reading HIGH+ for 27.4% of its record to 1.4%,
+and spurious HIGH+ labelling across all estimated gauges fell 0.687% → 0.498%.
+
+Still much weaker than official stages, and still flagged `estimated`
+everywhere they surface. CRITICAL recall there is ~0.47 at T+1h against 0.81 at
+official gauges (measured pre-improvement; a retrain is in flight).
 
 **Episode-level false alarms are 2.4× the row-level figure.** 36.7% at T+1h on
 official gauges, against the 15.2% per-station-hour number. The episode figure
@@ -124,6 +132,7 @@ maintenance has caught.
 | Python/JS severity ladders diverged on a 0.0 stage | latent map/panel contradiction |
 | Statewide snapshot unversioned | an older cache served silently missing fields |
 | Horizon profile gated on the gauge's own onset count | rejected exactly the rare gauges the feature exists for |
+| Estimated stages placed below the gauge's own everyday level | one gauge read HIGH+ for 27.4% of its record; real flooding is ~0.5% |
 
 ---
 
