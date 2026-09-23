@@ -398,7 +398,13 @@ app.add_middleware(
 class GaugeReading(BaseModel):
     """Current gauge reading at a single USGS station."""
     station_id:          str   = Field(..., description="USGS station ID (8 digits, e.g. '08158000')")
-    current_height_ft:   float = Field(..., ge=-5.0, le=600.0,
+    # Ceiling was 600, which 500s on every gauge reporting water-surface
+    # ELEVATION rather than stage above a local datum. Texas has 41 of those
+    # (Guadalupe Rv abv Kerrville sits at 1621 ft, Cowhouse Ck at 835), and
+    # the API publishes flood stages for all of them, so it was advertising
+    # gauges it could not serve. 2000 ft clears every Texas gauge while still
+    # rejecting the garbage this bound exists to reject.
+    current_height_ft:   float = Field(..., ge=-5.0, le=2000.0,
                                        description="Current gage height (feet above datum)")
     rate_1h:             Optional[float] = Field(None, description="Height change in last 1h (ft/hr)")
     rate_3h:             Optional[float] = Field(None, description="Height change in last 3h (ft)")
@@ -739,6 +745,25 @@ def _describe_model_used(bundle, model_choice: str, lstm_preds) -> str:
 HORIZON_RELIABLE_AT = 0.5
 
 
+# scripts/12 nulls any reading whose absolute value exceeds 200 ft, on the
+# grounds that a gauge reporting water-surface ELEVATION rather than stage
+# above a local datum is a different quantity. Whatever the merits, the
+# consequence is that the model has never seen a height above this, and
+# XGBoost does not extrapolate — asked about a gauge sitting at 762 ft it
+# predicts 199 ft, at 93% confidence, and calls it NONE. A confidently wrong
+# "no flooding" is the worst output this system can produce, so inputs outside
+# the trained domain are refused rather than answered.
+MODEL_MAX_TRAINED_HEIGHT_FT = 200.0
+
+
+def is_within_model_domain(height_ft: float) -> bool:
+    """Whether the model was trained on gauges that read like this one."""
+    try:
+        return abs(float(height_ft)) <= MODEL_MAX_TRAINED_HEIGHT_FT
+    except (TypeError, ValueError):
+        return False
+
+
 def horizon_reliability(station_id: str, horizon_h: int) -> Dict[str, Any]:
     """
     Whether this gauge can support a forecast this far ahead, and how hard to
@@ -841,6 +866,22 @@ def run_forecast(
     reporting normally.
     """
     now = _utcnow()
+    if not is_within_model_domain(reading.current_height_ft):
+        # 41 Texas gauges report elevation (Guadalupe Rv abv Kerrville reads
+        # ~1621 ft). They are excluded from the training set by scripts/12, so
+        # the model has no basis for them at all.
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Gauge reads {reading.current_height_ft:.1f} ft, outside the "
+                f"model's trained range (|height| <= "
+                f"{MODEL_MAX_TRAINED_HEIGHT_FT:.0f} ft). This gauge reports "
+                f"water-surface elevation rather than stage above a local "
+                f"datum, and is excluded from the training set, so no forecast "
+                f"is produced. Serving one would mean extrapolating far outside "
+                f"the model's domain and reporting it confidently."
+            ),
+        )
     if data_quality is None:
         data_quality = {
             "status": "NOT_ASSESSED",
@@ -2108,7 +2149,17 @@ def list_stations(
             "moderate_stage": _nan_to_none(meta.get("moderate_stage")),
             "major_stage":    _nan_to_none(meta.get("major_stage")),
             "source":       meta.get("source", "unknown"),
-            "live":         True,
+            # A gauge whose flood stages sit above the model's trained range
+            # reports water-surface elevation, not stage above a local datum,
+            # and scripts/12 excludes it from training. The API refuses a
+            # forecast for it (422) rather than extrapolating, so say so here
+            # instead of listing it as though it were serviceable.
+            "live":         is_within_model_domain(meta.get("action_stage", 0.0)),
+            "unsupported_reason": (
+                None if is_within_model_domain(meta.get("action_stage", 0.0))
+                else "reports water-surface elevation; outside the model's "
+                     "trained range, so no forecast is produced"
+            ),
         }
         if county and meta.get("county_code", "")[:5] != county[:5]:
             continue
@@ -2133,6 +2184,12 @@ def forecast(
     """
     try:
         return run_forecast(reading, model_choice=model)
+    except HTTPException:
+        # A deliberate status (e.g. the 422 for a gauge outside the model's
+        # trained range) must not be relabelled as an internal error by the
+        # catch-all below — that turns a precise, actionable refusal into
+        # "something broke".
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -2213,6 +2270,12 @@ def live_forecast(
             "fetched_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             **fc.dict(),
         }
+    except HTTPException:
+        # A deliberate status (e.g. the 422 for a gauge outside the model's
+        # trained range) must not be relabelled as an internal error by the
+        # catch-all below — that turns a precise, actionable refusal into
+        # "something broke".
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

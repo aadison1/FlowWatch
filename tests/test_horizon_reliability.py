@@ -203,3 +203,52 @@ def test_a_malformed_profile_file_does_not_take_the_api_down(monkeypatch, tmp_pa
     loaded = api.load_horizon_reliability()          # must not raise
     monkeypatch.setattr(api, "HORIZON_RELIABILITY", loaded)
     assert api.horizon_reliability(FLASHY, 6)["status"] == "UNKNOWN"
+
+
+# ── model domain ──────────────────────────────────────────────────
+
+def test_gauges_reporting_elevation_are_refused_not_guessed():
+    """
+    41 Texas gauges report water-surface elevation rather than stage above a
+    local datum — Guadalupe Rv abv Kerrville sits at 1621 ft. scripts/12
+    excludes them from training, so the model has no basis for them at all.
+
+    With the old `le=600` bound they returned a 500. Simply widening it was
+    worse: the model does not extrapolate, so UBC Dam at 762.94 ft came back
+    as 199.10 ft, NONE severity, 93% confidence. A confidently wrong "no
+    flooding" is the worst output this system can produce.
+    """
+    from fastapi import HTTPException
+    r = api.GaugeReading(station_id="0810588650", current_height_ft=762.94,
+                         latitude=30.5, longitude=-97.7)
+    with pytest.raises(HTTPException) as exc:
+        api.run_forecast(r, include_shap=False)
+    assert exc.value.status_code == 422
+    assert "trained range" in str(exc.value.detail)
+
+
+def test_normal_gauges_are_unaffected_by_the_domain_check():
+    assert api.is_within_model_domain(11.9)
+    assert api.is_within_model_domain(0.0)
+    assert api.is_within_model_domain(-3.0)      # tidal datums go negative
+    assert api.is_within_model_domain(199.9)
+    assert not api.is_within_model_domain(200.1)
+    assert not api.is_within_model_domain(1621.0)
+
+
+def test_the_domain_bound_matches_what_scripts_12_actually_filters():
+    """
+    If scripts/12's filter ever moves, this bound has to move with it, or the
+    API will either refuse gauges the model can handle or answer for ones it
+    cannot.
+    """
+    src = (__import__("pathlib").Path("scripts/12_build_forecast_dataset.py")).read_text()
+    assert "height.abs() > 200" in src, (
+        "scripts/12's height filter changed; update MODEL_MAX_TRAINED_HEIGHT_FT")
+    assert api.MODEL_MAX_TRAINED_HEIGHT_FT == 200.0
+
+
+def test_unsupported_gauges_are_not_advertised_as_live():
+    """Listing a gauge the API will 422 on is advertising what cannot be served."""
+    assert api.is_within_model_domain(50.0) is True
+    assert api.is_within_model_domain(766.53) is False

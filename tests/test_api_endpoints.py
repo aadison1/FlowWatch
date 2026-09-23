@@ -292,8 +292,11 @@ def test_threshold_escalation_is_labelled(client, api_module, monkeypatch):
 
     # Far above the fixture station's major stage, so thresholds say CRITICAL
     # while the stubbed classifier says NONE.
-    body = _post_forecast(client, current_height_ft=400.0, rate_1h=20.0,
-                          rate_6h=60.0, rate_24h=90.0, max_height_24h=400.0)
+    # Well above the fixture station's 20 ft major stage, but inside the
+    # model's trained range — 400 ft would now be refused as out-of-domain,
+    # which is a different test.
+    body = _post_forecast(client, current_height_ft=150.0, rate_1h=20.0,
+                          rate_6h=60.0, rate_24h=90.0, max_height_24h=150.0)
 
     escalated = [h for h in body["hourly_forecast"]
                  if h["severity_source"] == "threshold-escalated"]
@@ -438,3 +441,18 @@ def test_loaded_station_ids_are_all_valid_usgs_widths(monkeypatch):
     api = import_module("14_forecast_api")
     bad = [sid for sid in api.STAGES if len(sid) not in (8, 10)]
     assert not bad, f"station ids that are neither 8 nor 10 digits: {bad}"
+
+
+def test_a_deliberate_status_is_not_relabelled_as_a_500(client):
+    """
+    Both /forecast handlers wrapped everything in `except Exception -> 500`,
+    which caught deliberate HTTPExceptions too. A gauge outside the model's
+    trained range came back as "Internal Server Error" instead of a 422
+    explaining exactly what was wrong and why no forecast was produced.
+    """
+    r = client.post("/forecast", json={
+        "station_id": "00000001", "current_height_ft": 762.94,
+        "latitude": 30.0, "longitude": -97.0,
+    })
+    assert r.status_code == 422, r.status_code
+    assert "trained range" in r.json()["detail"]

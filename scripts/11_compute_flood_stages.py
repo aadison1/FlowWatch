@@ -611,6 +611,22 @@ def compute_fallback_stages(station_id: str, positions, lat=None, lon=None) -> O
         if shift > 0:
             vals = [v + shift for v in vals]
 
+    # The same guard in the other direction. Regional positions are wider than
+    # the global ones, and on a quiet record that pushed MODERATE above the
+    # highest reading the gauge has ever produced — 26 gauges that could not
+    # contribute a single HIGH+ example to training, and whose upper three
+    # stages described water the river has never reached. Major above the
+    # record max is by design (its calibrated position is 1.068); moderate
+    # above it is not.
+    #
+    # The leave-one-out bake-off says this ceiling is free: HIGH+ F1 0.461
+    # either way, with recall slightly better capped (0.541 -> 0.547). The
+    # validation population is NWS gauges, which flood; the gauges this
+    # protects are the quiet ones, which are underrepresented there — so the
+    # bake-off could not have found this on its own.
+    if vals[2] > hmax:
+        vals = [v - (vals[2] - hmax) for v in vals]
+
     stages = {c: round(v, 2) for c, v in zip(STAGE_COLS, vals)}
     stages["source"] = SOURCE_CALIBRATED_RECENT if used_full_record else SOURCE_CALIBRATED
     return stages

@@ -209,3 +209,27 @@ def test_a_normal_gauge_is_untouched_by_the_guard(iv_dir):
     p50, hmax = float(np.median(heights)), float(heights.max())
     expected = p50 + stages_mod.RANGE_SCALE * positions[2] * (hmax - p50)
     assert abs(st["moderate_stage"] - round(expected, 2)) < 0.02
+
+
+def test_moderate_never_exceeds_the_highest_reading_on_record(iv_dir):
+    """
+    A gauge whose moderate stage sits above anything it has ever produced
+    cannot contribute a single HIGH+ example, and its upper stages describe
+    water the river has never reached. Major above the record max is by
+    design (calibrated position 1.068); moderate above it is not.
+
+    Found by checking the rebuilt dataset, not by the bake-off — leave-one-out
+    scores on NWS gauges, which flood, while this lands on quiet records.
+    """
+    rng = np.random.default_rng(7)
+    heights = 3.0 + rng.normal(0, 0.15, size=3 * 8766)   # very quiet record
+    write_iv(iv_dir, "00000045", "2015-01-01", heights)
+    wide = np.array([1.2, 1.6, 2.0, 2.6])                # deliberately wide
+    st = stages_mod.compute_fallback_stages("00000045", wide)
+    assert st is not None
+    # compared at the same precision the stages are stored in: they are
+    # rounded to 2dp, so a max of 3.6092 legitimately caps at 3.61
+    assert st["moderate_stage"] <= round(float(heights.max()), 2) + 1e-9, st
+    # and the ladder is still ordered
+    vals = [st[c] for c in stages_mod.STAGE_COLS]
+    assert all(b >= a for a, b in zip(vals, vals[1:])), vals
