@@ -20,6 +20,10 @@ support the horizon. Details in
 
 ## Validation
 
+**Start with [`docs/model_scorecard.md`](docs/model_scorecard.md)** — one page
+on what this system does well, where it does not, and how much of each claim is
+actually backed.
+
 Backtested against the full historical dataset (~800 TX gauge stations) and against
 three real, named historical Texas flash floods (Memorial Day 2015 / Wimberley,
 Hurricane Harvey 2017 / Houston, Halloween 2013 / Onion Creek) — see
@@ -163,6 +167,9 @@ models/   -> external drive (symlink, not tracked)
   backtest against Memorial Day 2015, Harvey 2017, Halloween 2013
 - [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md) —
   model lead time vs. actual NWS warnings, and what it does and doesn't support
+- [`docs/model_scorecard.md`](docs/model_scorecard.md) — **read this first**:
+  what is solid, what is weak and by how much, what is unknown, and what the
+  2026-09 audit found and fixed
 - [`docs/model_maintenance_policy.md`](docs/model_maintenance_policy.md) —
   retraining cadence, triggers, and known standing limitations
 - [`docs/alerting.md`](docs/alerting.md) — the dispatcher: episode
