@@ -58,20 +58,52 @@ def load_gauges() -> pd.DataFrame:
     return d[["station_id", "latitude", "longitude"]].drop_duplicates("station_id")
 
 
-def fetch_year(year: int, gauges: pd.DataFrame, fs, xr, s3fs_mod) -> pd.DataFrame:
-    """Hourly precipitation (inches) for every gauge, one year, as time x station."""
+def fetch_year(year: int, gauges: pd.DataFrame, fs, xr, s3fs_mod,
+               radius_deg: float = 0.0) -> pd.DataFrame:
+    """
+    Hourly precipitation (inches) for every gauge, one year, as time x station.
+
+    `radius_deg > 0` returns the MEAN over a box of that half-width around each
+    gauge instead of the single nearest cell. A flood is driven by rain over
+    the contributing basin, not by rain at the outlet, so a point value can be
+    the wrong quantity even when it is perfectly accurate. 0.25° is roughly a
+    28 km half-width, a crude but honest stand-in for a catchment average.
+    """
     store = s3fs_mod.S3Map(f"{BUCKET}/{year}.zarr", s3=fs)
     ds = xr.open_zarr(store, consolidated=True)
+    var = ds["APCP_surface"]
 
-    # Vectorised nearest-neighbour selection: one pass, not 800.
-    sel = ds["APCP_surface"].sel(
-        latitude=xr.DataArray(gauges.latitude.values, dims="station"),
-        longitude=xr.DataArray(gauges.longitude.values, dims="station"),
-        method="nearest",
-    )
-    arr = np.asarray(sel.values, dtype="float32")     # (time, station)
-    if arr.shape[0] != ds.sizes["time"]:
-        arr = arr.T
+    if radius_deg <= 0:
+        # Vectorised nearest-neighbour selection: one pass, not 800.
+        sel = var.sel(
+            latitude=xr.DataArray(gauges.latitude.values, dims="station"),
+            longitude=xr.DataArray(gauges.longitude.values, dims="station"),
+            method="nearest",
+        )
+        arr = np.asarray(sel.values, dtype="float32")     # (time, station)
+        if arr.shape[0] != ds.sizes["time"]:
+            arr = arr.T
+    else:
+        # One bounding box covering every gauge, pulled once, then averaged
+        # per gauge in memory — far cheaper than 800 separate area selections.
+        pad = radius_deg
+        lo_la, hi_la = gauges.latitude.min() - pad, gauges.latitude.max() + pad
+        lo_lo, hi_lo = gauges.longitude.min() - pad, gauges.longitude.max() + pad
+        box = var.sel(latitude=slice(lo_la, hi_la), longitude=slice(lo_lo, hi_lo))
+        lats = box.latitude.values
+        lons = box.longitude.values
+        cube = np.asarray(box.values, dtype="float32")    # (time, lat, lon)
+        n_t = cube.shape[0]
+        arr = np.empty((n_t, len(gauges)), dtype="float32")
+        for i, (la, lo) in enumerate(zip(gauges.latitude.values, gauges.longitude.values)):
+            ia = np.flatnonzero((lats >= la - pad) & (lats <= la + pad))
+            io = np.flatnonzero((lons >= lo - pad) & (lons <= lo + pad))
+            if not len(ia) or not len(io):
+                arr[:, i] = np.nan
+                continue
+            arr[:, i] = cube[:, ia[0]:ia[-1] + 1, io[0]:io[-1] + 1].mean(axis=(1, 2))
+        del cube
+
     out = pd.DataFrame(arr / MM_PER_INCH, columns=gauges.station_id.values)
     out.insert(0, "datetime", pd.to_datetime(ds.time.values))
     return out
@@ -113,6 +145,10 @@ def main():
     ap.add_argument("--start", type=int, default=2007)
     ap.add_argument("--end", type=int, default=2025)
     ap.add_argument("--out-dir", default=str(OUT_DIR))
+    ap.add_argument("--radius-deg", type=float, default=0.0,
+                    help="average rainfall over a box of this half-width "
+                         "instead of the nearest cell (0.25 ~= 28 km), as a "
+                         "stand-in for basin-average rain")
     ap.add_argument("--by-station", action="store_true",
                     help="also write one file per station, which is the shape "
                          "scripts/12 reads")
@@ -145,7 +181,7 @@ def main():
             continue
         t0 = time.time()
         try:
-            df = fetch_year(year, gauges, fs, xr, s3fs)
+            df = fetch_year(year, gauges, fs, xr, s3fs, args.radius_deg)
         except Exception as e:
             print(f"  {year}  FAILED: {type(e).__name__}: {e}")
             continue

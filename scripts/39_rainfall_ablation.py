@@ -102,6 +102,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--stations", type=int, default=40)
     ap.add_argument("--horizons", default="1,6")
+    ap.add_argument("--flashy-only", action="store_true",
+                    help="restrict to fast-rising gauges, where rainfall should "
+                         "lead the river (see §5d)")
+    ap.add_argument("--max-rise-h", type=float, default=6.0)
+    ap.add_argument("--seeds", default="42,7,1234",
+                    help="run each arm under these seeds to measure the noise floor")
     ap.add_argument("--max-rows", type=int, default=700_000,
                     help="cap on total training rows; this machine has 8 GB")
     ap.add_argument("--out", default=str(OUT_FILE))
@@ -124,11 +130,37 @@ def main():
     # Prefer official-stage gauges: estimated thresholds would put label noise
     # on top of the effect being measured.
     files = sorted(f for f in DATASET_DIR.glob("*.parquet") if not f.name.startswith("."))
+
+    flashy = None
+    if args.flashy_only:
+        # Rain leads runoff, so rainfall should buy the most where the river
+        # itself gives the least warning. The first run of this ablation used
+        # an official-gauge-preferring sample, which skews to large slow rivers
+        # where upstream gauge LEVELS already integrate the rainfall — there,
+        # raw rain is redundant. This restricts to gauges whose floods arrive
+        # fast (scripts/32's rise-time profile), which is where §5d measured
+        # the model running out of signal.
+        hp = Path("data/raw/gauge_horizon_reliability.csv")
+        if not hp.exists():
+            print("  --flashy-only needs scripts/32 output")
+            return 1
+        h = pd.read_csv(hp, dtype={"station_id": str})
+        h = h[h.median_rise_h.notna() & (h.median_rise_h <= args.max_rise_h)]
+        flashy = set(h.station_id.astype(str))
+        files = [f for f in files if f.stem in flashy
+                 or (f.stem.lstrip("0") or f.stem) in flashy]
+        print(f"  restricted to {len(files)} gauges with median rise "
+              f"<= {args.max_rise_h}h\n")
+
     ranked = sorted(files, key=lambda f: 0 if (f.stem.lstrip("0") in official
                                                or f.stem in official) else 1)
 
     frames = []
     used = []
+    rng = np.random.default_rng(42)
+    # Budget per station so the concatenated frame lands near --max-rows
+    # without ever having held more than that.
+    per_station_cap = max(args.max_rows // max(args.stations, 1), 2000)
     for f in ranked:
         if len(used) >= args.stations:
             break
@@ -154,21 +186,53 @@ def main():
             continue
         for c in PRECIP_COLS:
             df[f"aorc__{c}"] = blk[c].to_numpy()
+
+        # Subsample HERE, not after concatenating everything. Applying
+        # --max-rows to the concatenated frame meant briefly holding ~16M rows
+        # x 100+ columns, which the kernel SIGKILLed on this 8 GB machine with
+        # no traceback (CLAUDE.md gotcha #2). Keep every HIGH+ row — they are
+        # rare and are the entire point — and thin the quiet rows.
+        keep = per_station_cap
+        if len(df) > keep:
+            events = (df[tgt] >= HIGH).to_numpy()
+            idx_ev = np.flatnonzero(events)
+            n_quiet = max(keep - len(idx_ev), 0)
+            quiet = np.flatnonzero(~events)
+            if len(quiet) > n_quiet:
+                quiet = rng.choice(quiet, size=n_quiet, replace=False)
+            df = df.iloc[np.sort(np.concatenate([idx_ev, quiet]))].reset_index(drop=True)
+
         frames.append(df)
         used.append(sid)
-        print(f"  + {sid} ({len(df):,} rows, {int((df[tgt]>=HIGH).sum())} HIGH+)")
+        print(f"  + {sid} ({len(df):,} rows kept, "
+              f"{int((df[tgt]>=HIGH).sum())} HIGH+)")
+        del blk
+        gc.collect()
 
     if not frames:
         print("no usable stations — has scripts/37 --by-station been run?")
         return 1
 
     data = pd.concat(frames, ignore_index=True)
+    frames.clear()
     del frames
     gc.collect()
     if len(data) > args.max_rows:
         data = data.sample(n=args.max_rows, random_state=42)
     data = data.sort_values("datetime").reset_index(drop=True)
+    # Float64 columns double the footprint of every copy made below for no
+    # benefit; XGBoost casts to float32 anyway.
+    for c in data.columns:
+        if data[c].dtype == np.float64:
+            data[c] = data[c].astype(np.float32)
+    gc.collect()
     print(f"\n  {len(used)} stations, {len(data):,} rows")
+    try:
+        import resource
+        peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9
+        print(f"  peak RSS so far {peak_gb:.2f} GB")
+    except Exception:
+        pass
 
     feat_cols = [c for c in data.columns
                  if c not in ("datetime", "station_id") and not c.startswith("target_")
@@ -180,7 +244,13 @@ def main():
         print("  too few test rows")
         return 1
 
+    # Run each arm under several seeds. The first version of this reported a
+    # -0.062 CRITICAL delta on 79 test cases and I nearly read it as a
+    # negative result; at that support it is indistinguishable from noise. A
+    # delta is only worth believing if it clears the spread between seeds of
+    # the SAME arm, so that spread is measured rather than assumed.
     results = {}
+    seeds = [int(s) for s in args.seeds.split(",")]
     for arm in ("asos", "aorc"):
         cols = list(feat_cols)
         X = data[cols].copy()
@@ -204,41 +274,61 @@ def main():
             yte = yte_all[mte].astype(int)
             if len(np.unique(ytr)) < 2 or (yte >= HIGH).sum() < 10:
                 continue
-            clf = xgb.XGBClassifier(
-                n_estimators=220, max_depth=7, learning_rate=0.08,
-                subsample=0.85, colsample_bytree=0.85, n_jobs=4,
-                tree_method="hist", eval_metric="mlogloss", random_state=42,
-                num_class=5, objective="multi:softmax",
-            )
-            clf.fit(Xtr[np.isfinite(ytr_all[train])], ytr, verbose=False)
-            pred = clf.predict(Xte[np.isfinite(yte_all[test])])
+            per_seed = {"HIGH": [], "CRITICAL": []}
+            support = {}
+            for seed in seeds:
+                clf = xgb.XGBClassifier(
+                    n_estimators=220, max_depth=7, learning_rate=0.08,
+                    subsample=0.85, colsample_bytree=0.85, n_jobs=4,
+                    tree_method="hist", eval_metric="mlogloss", random_state=seed,
+                    num_class=5, objective="multi:softmax",
+                )
+                clf.fit(Xtr[np.isfinite(ytr_all[train])], ytr, verbose=False)
+                pred = clf.predict(Xte[np.isfinite(yte_all[test])])
+                for cls, name in ((3, "HIGH"), (4, "CRITICAL")):
+                    f1, rec, n = f1_recall(yte, pred, cls)
+                    per_seed[name].append((f1, rec))
+                    support[name] = n
+                del clf
+                gc.collect()
             r = {}
-            for cls, name in ((3, "HIGH"), (4, "CRITICAL")):
-                f1, rec, n = f1_recall(yte, pred, cls)
-                r[name] = {"f1": round(f1, 4), "recall": round(rec, 4), "support": n}
+            for name in ("HIGH", "CRITICAL"):
+                f1s = np.array([x[0] for x in per_seed[name]])
+                recs = np.array([x[1] for x in per_seed[name]])
+                r[name] = {"f1": round(float(f1s.mean()), 4),
+                           "f1_spread": round(float(f1s.max() - f1s.min()), 4),
+                           "recall": round(float(recs.mean()), 4),
+                           "recall_spread": round(float(recs.max() - recs.min()), 4),
+                           "support": support[name]}
             results[arm][str(h)] = r
             print(f"  {arm:5s} T+{h}h  "
-                  f"HIGH f1 {r['HIGH']['f1']:.3f} rec {r['HIGH']['recall']:.3f} | "
-                  f"CRIT f1 {r['CRITICAL']['f1']:.3f} rec {r['CRITICAL']['recall']:.3f}")
-            del clf
-            gc.collect()
+                  f"HIGH f1 {r['HIGH']['f1']:.3f}±{r['HIGH']['f1_spread']/2:.3f} | "
+                  f"CRIT f1 {r['CRITICAL']['f1']:.3f}±{r['CRITICAL']['f1_spread']/2:.3f} "
+                  f"(n={r['CRITICAL']['support']})")
         del Xtr, Xte
         gc.collect()
 
     print("\n" + "=" * 70)
     print("EFFECT OF GRIDDED RAINFALL")
     print("=" * 70)
-    print(f"  {'horizon':9s} {'class':9s} {'ASOS f1':>8s} {'AORC f1':>8s} {'delta':>8s}"
-          f" {'ASOS rec':>9s} {'AORC rec':>9s} {'delta':>8s}")
+    print(f"  {'horizon':8s} {'class':9s} {'n':>5s} {'ASOS f1':>8s} {'AORC f1':>8s} "
+          f"{'delta':>8s} {'noise':>7s}  verdict")
     for h in horizons:
         k = str(h)
         if k not in results.get("asos", {}) or k not in results.get("aorc", {}):
             continue
         for name in ("HIGH", "CRITICAL"):
             a, b = results["asos"][k][name], results["aorc"][k][name]
-            print(f"  T+{h}h{'':5s} {name:9s} {a['f1']:8.3f} {b['f1']:8.3f} "
-                  f"{b['f1']-a['f1']:+8.3f} {a['recall']:9.3f} {b['recall']:9.3f} "
-                  f"{b['recall']-a['recall']:+8.3f}")
+            delta = b["f1"] - a["f1"]
+            # the larger of the two arms' own seed spreads is the noise floor
+            noise = max(a["f1_spread"], b["f1_spread"])
+            verdict = ("improves" if delta > noise else
+                       "hurts" if delta < -noise else
+                       "within noise")
+            print(f"  T+{h}h{'':4s} {name:9s} {a['support']:5d} {a['f1']:8.3f} "
+                  f"{b['f1']:8.3f} {delta:+8.3f} {noise:7.3f}  {verdict}")
+    print("\n  'within noise' means the difference is smaller than the same arm's")
+    print("  own seed-to-seed variation, so it is not evidence of anything.")
 
     Path(args.out).write_text(json.dumps(
         {"cutoff": str(cutoff), "stations": used, "rows": int(len(data)),

@@ -904,6 +904,76 @@ together.
 
 ---
 
+## 5h. Gridded rainfall does not improve the forecast — and that is good news
+
+§5g found the rainfall channel was effectively empty and fixed the data.
+`scripts/37` then pulled NOAA AORC: 1 km gridded hourly rainfall covering the
+entire gauge record, correctly reporting the floods where ASOS reported zero.
+The obvious next step was a rebuild and retrain, at about fifteen hours.
+
+`scripts/39` asked first, on a subset, in about twenty minutes. Controlled
+ablation: same 90 stations, same 900k rows, same chronological split at the v5
+cutoff, same hyperparameters. The only difference is whether the eight
+precipitation features carry the ASOS values the model trains on today or AORC
+gridded rainfall. Each arm runs under three seeds, because a difference is only
+believable if it exceeds the same arm's own seed-to-seed variation.
+
+| Horizon | Class | n | ASOS f1 | AORC f1 | Δ | noise floor | verdict |
+|---|---|---|---|---|---|---|---|
+| T+1h | HIGH | 11,154 | 0.911 | 0.916 | +0.005 | 0.015 | within noise |
+| T+1h | CRITICAL | 3,108 | 0.812 | 0.804 | −0.008 | 0.040 | within noise |
+| T+6h | HIGH | 12,028 | 0.881 | 0.886 | +0.005 | 0.017 | within noise |
+| T+6h | CRITICAL | 3,126 | 0.685 | 0.699 | +0.014 | 0.021 | within noise |
+
+**Every difference is smaller than the noise floor.** Three of the four lean
+positive, and the largest (+0.014 on CRITICAL at T+6h) is the one where
+rainfall *should* help most — but at a 0.021 spread it is not evidence.
+
+### Why this is reassuring rather than disappointing
+
+The natural reading of §5g was that the model is crippled: it has been
+forecasting floods with its rainfall channel reading zero. This says otherwise.
+**The information rainfall would provide is already reaching the model through
+another door** — upstream gauge levels. A river's level at an upstream station
+is an integral of rain that has already fallen over the contributing basin,
+measured directly rather than inferred, and the model has three upstream gauges
+per station.
+
+So the standing metrics are not hiding a missing input. They measure a model
+that gets basin rainfall in the form that matters, and adding a point rainfall
+observation on top adds nothing detectable.
+
+### What this does and does not settle
+
+- **The retrain is not justified.** Fifteen hours of rebuild and training, for
+  an effect this ablation is powered to detect and does not see. Not done.
+- **It does not vindicate the old data.** The §5g bugs were real and are fixed
+  (`scripts/12` now records observed *fraction*, and `resample(...).sum(min_count=1)`
+  stops gaps becoming zero rain). A future rebuild inherits honest features.
+- **It tests point rainfall, not basin rainfall.** AORC was sampled at each
+  gauge's own coordinates. A flood is driven by rain over the contributing
+  area, and rain at the outlet is the wrong quantity — which is very likely
+  *why* upstream levels beat it. Basin-average rainfall is the physically
+  correct feature and remains untested.
+- **It says nothing about forecast rainfall.** Everything here is observed
+  rain, which cannot extend lead time past the moment rain falls. §5e's
+  Wimberley problem — a river that rises in ninety minutes — needs QPF, not
+  better observations of the past.
+
+### Method note worth keeping
+
+The first version of this ablation reported a −0.062 CRITICAL delta and I
+nearly wrote it up as a negative result. It rested on **79 test cases**. The
+seeded version, with 3,126, shows the honest answer is a flat zero. An
+ablation without a measured noise floor is a random number generator with a
+table around it.
+
+It also OOM-killed this machine once, by applying its row cap *after*
+concatenating 110 stations — CLAUDE.md gotcha #2, in new clothes. Subsampling
+per station on load brought peak RSS to 2.35 GB.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -1051,6 +1121,8 @@ python3 scripts/32_gauge_horizon_reliability.py --validate # ~10 min, ships to t
 python3 scripts/34_replay_alerts.py                        # ~3 min, §5e
 python3 scripts/35_rainfall_watch.py                       # ~6 min, §5f (negative)
 python3 scripts/36_precip_coverage_audit.py --compare-aorc # ~2 min, §5g
+python3 scripts/37_download_aorc_precip.py --by-station     # ~26 min, gridded rain
+python3 scripts/39_rainfall_ablation.py --seeds 42,7,1234   # ~25 min, §5h
 ```
 
 `--compare-aorc` needs `pip install zarr s3fs`, which are deliberately not in
