@@ -90,6 +90,14 @@ creek that barely moves.
 
 - **NWS's own false alarm rate on a comparable basis.** This blocks any
   "we over-warn less than NWS" claim. Not measured.
+- **Whether the 41 elevation-datum gauges could be modelled at all.**
+  `scripts/12` discards any reading above 200 ft, on the grounds that a gauge
+  reporting water-surface elevation is a different quantity from stage above a
+  local datum — 1.4M readings, 39 gauges losing their entire record, including
+  Hill Country flash-flood sites. That is a deliberate modelling choice, not an
+  oversight, and changing the training feature space deserves its own ablation
+  rather than an assumption. Today those gauges are refused with a 422 and
+  marked unsupported rather than answered badly.
 - **Out-of-sample performance on the three named events.** They predate the
   cutoff, so those lead times are optimistic. `scripts/20` and `23` are the
   genuinely unseen numbers.
@@ -133,6 +141,8 @@ maintenance has caught.
 | Statewide snapshot unversioned | an older cache served silently missing fields |
 | Horizon profile gated on the gauge's own onset count | rejected exactly the rare gauges the feature exists for |
 | Estimated stages placed below the gauge's own everyday level | one gauge read HIGH+ for 27.4% of its record; real flooding is ~0.5% |
+| `GaugeReading` capped height at 600 ft | 41 gauges reporting water-surface *elevation* returned 500; widening the bound instead produced a confident wrong answer (762.94 ft in → 199.10 ft out, NONE, 93% confidence) |
+| `except Exception → 500` in both `/forecast` handlers | swallowed deliberate statuses, relabelling a precise 422 refusal as "something broke" |
 
 ---
 
