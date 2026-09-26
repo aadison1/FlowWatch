@@ -119,12 +119,20 @@ class Accumulator:
         return out
 
 
-def run():
+def run(model_path: Path | None = None, out_path: Path | None = None):
+    """
+    `model_path` lets an older bundle be scored against the CURRENT dataset.
+    That is the only fair way to choose between two models after the labels
+    have changed: comparing each model's own historical backtest compares
+    different ground truths, not different models.
+    """
     print("=" * 70)
     print("COMPREHENSIVE BACKTEST — full historical dataset, all stations")
     print("=" * 70)
 
-    bundle = joblib.load(MODELS_DIR / "forecast_model_xgb.pkl")
+    model_path = model_path or (MODELS_DIR / "forecast_model_xgb.pkl")
+    print(f"  model: {model_path}")
+    bundle = joblib.load(model_path)
     feat_cols = bundle["feature_cols"]
     scaler = bundle["scaler"]
     horizons = bundle["forecast_horizons"]
@@ -244,8 +252,9 @@ def run():
         "by_threshold_source": {s: {str(h): acc[h].summary() for h in horizons} for s, acc in by_source.items()},
         "by_season": {s: {str(h): acc[h].summary() for h in horizons} for s, acc in by_season.items()},
     }
-    OUT_FILE.write_text(json.dumps(results, indent=2))
-    print(f"\n✓ Saved {OUT_FILE}")
+    dest = out_path or OUT_FILE
+    dest.write_text(json.dumps(results, indent=2))
+    print(f"\n✓ Saved {dest}")
 
     print("\n" + "=" * 70)
     print("SUMMARY — Overall, per horizon")
@@ -265,4 +274,13 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--model", default=None,
+                    help="bundle to score (default models/forecast_model_xgb.pkl). "
+                         "Point it at an older one to compare models against the "
+                         "same current labels.")
+    ap.add_argument("--out", default=None, help="where to write results")
+    a = ap.parse_args()
+    run(Path(a.model) if a.model else None,
+        Path(a.out) if a.out else None)
