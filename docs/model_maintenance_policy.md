@@ -104,6 +104,24 @@ succeeding). Until an automated pipeline exists:
    live confidence from this file, so leaving it stale changes what operators
    are told. Then re-run `scripts/27` so the bundle carries the new CSV.
 
+### Running all of that
+
+```bash
+python3 scripts/43_post_retrain.py            # ~112 min, resumable
+python3 scripts/43_post_retrain.py --dry-run  # what would run, and for how long
+```
+
+Steps 5, 7, 8 and 9 above are a required *order*, several take tens of
+minutes, and on this machine a run dies when the external drive drops —
+leaving no record of how far it got. `scripts/43` runs them in order,
+records each completion in `.local_checkpoints/post_retrain.json`, and
+resumes rather than repeating a forty-minute backtest. The checkpoint is
+keyed to the model bundle's fingerprint, so a new model correctly
+invalidates the whole sequence instead of inheriting a half-finished one.
+
+It deliberately does not touch `scripts/25` (step 6): those constants are
+hand-copied from script 18's output and need a human who has read them.
+
 ## Reported severity is not purely the classifier's output
 
 As of 2026-08-13 the API reports `max(classifier severity, severity derived

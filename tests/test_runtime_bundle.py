@@ -105,3 +105,42 @@ def test_bundle_file_list_covers_every_api_runtime_path():
             f"the bundle would be quietly incomplete and only fail once the "
             f"drive is gone")
     assert len(checked) >= 4, f"expected to discover several runtime paths, got {checked}"
+
+
+# ── post-retrain sequence (scripts/43) ────────────────────────────
+
+def test_post_retrain_covers_every_artefact_that_goes_stale():
+    """
+    A retrain invalidates the backtests, the episode metrics, the county
+    numbers, the per-gauge horizon profile the API caps confidence from, and
+    the runtime bundle. Missing one of those means the docs, or the served
+    forecasts, silently describe the old model.
+    """
+    seq = import_module("43_post_retrain")
+    ids = {s[0] for s in seq.STEPS}
+    for needed in ("20", "18", "28", "29", "30", "32", "27"):
+        assert needed in ids, f"post-retrain sequence is missing scripts/{needed}"
+
+
+def test_post_retrain_runs_the_bundle_export_last():
+    """
+    scripts/32 writes the horizon profile the bundle has to carry, so
+    exporting before it runs ships a bundle without the new one.
+    """
+    seq = import_module("43_post_retrain")
+    order = [s[0] for s in seq.STEPS]
+    assert order.index("32") < order.index("27")
+    assert order.index("29") < order.index("30"), (
+        "scripts/30 reads the interval cache scripts/29 writes")
+
+
+def test_post_retrain_keys_its_checkpoint_to_the_model():
+    """
+    Resuming is only safe if a NEW model invalidates the whole sequence —
+    otherwise a half-finished run from the previous bundle gets treated as
+    done and the stale artefacts survive.
+    """
+    from pathlib import Path
+    src = Path("scripts/43_post_retrain.py").read_text()
+    assert "model_fingerprint" in src
+    assert 'state.get("model") != fp' in src
