@@ -173,11 +173,28 @@ def load_dataset(sample_fraction: float = SAMPLE_FRACTION):
             chunks.append(chunk)
         except Exception as e:
             print(f"  ⚠  skipping {f.name}: {e}")
-    print(f"  Loaded {len(chunks)} station files, concatenating...")
-    df = pd.concat(chunks, ignore_index=True)
+    print(f"  Loaded {len(chunks)} station files, concatenating — "
+          f"peak RSS {_rss_mb()}MB")
+    # Peak memory during load, not during training, is what killed the
+    # 2026-09-27 run: swap was 3.2GB of 4GB used and the boot volume 98%
+    # full, so the kernel had nowhere to grow. Three copies were avoidable.
+    #
+    #   copy=False       lets pandas reuse aligned blocks instead of
+    #                    duplicating every column into the result
+    #   chunks.clear()   drops the per-station references immediately, so the
+    #                    inputs are freed before the sort rather than after
+    #   ignore_index     sorts and renumbers in one pass; sort_values()
+    #                    followed by reset_index(drop=True) materialised the
+    #                    whole 7.6M x 102 frame twice
+    df = pd.concat(chunks, ignore_index=True, copy=False)
+    chunks.clear()
     del chunks
+    gc.collect()
+    print(f"  Concatenated — peak RSS {_rss_mb()}MB")
     df["datetime"] = pd.to_datetime(df["datetime"])
-    df = df.sort_values("datetime").reset_index(drop=True)
+    df = df.sort_values("datetime", ignore_index=True)
+    gc.collect()
+    print(f"  Sorted — peak RSS {_rss_mb()}MB")
 
     # Identify feature columns
     target_cols  = [c for c in df.columns if c.startswith("target_")]
