@@ -91,3 +91,47 @@ def test_region_flags_match_training_pipeline_exactly(api_module):
     assert f(30.0, -98.0)["hill_country_flag"] == 1   # upper lon boundary inclusive
     assert f(30.0, -100.01)["hill_country_flag"] == 0
     assert f(30.0, -97.99)["hill_country_flag"] == 0
+
+
+# ── class weighting (scripts/13) ──────────────────────────────────
+
+def test_inverse_frequency_weights_equalise_class_mass():
+    """
+    CRITICAL is ~0.4% of rows. Unweighted, the fit optimises log-loss over
+    the 99% of hours where nothing happens — measured on official gauges,
+    that lands at CRITICAL precision 0.969 / recall 0.552 at T+6h, which is
+    the wrong side of "over-warning is recoverable, under-warning is not".
+    """
+    import numpy as np
+    from importlib import import_module
+    train = import_module("13_train_forecast_model")
+
+    y = np.array([0] * 9960 + [1] * 20 + [2] * 10 + [3] * 7 + [4] * 3)
+    w = train.inverse_frequency_weights(y)
+    mass = [float(w[y == c].sum()) for c in range(5)]
+    assert all(abs(m - mass[0]) < 1e-3 for m in mass), mass
+    # and the rare class is weighted far above the common one
+    assert w[y == 4][0] > w[y == 0][0] * 100
+
+
+def test_weights_handle_a_missing_class():
+    """Not every horizon/station slice contains all five severities."""
+    import numpy as np
+    from importlib import import_module
+    train = import_module("13_train_forecast_model")
+
+    y = np.array([0] * 100 + [3] * 4)          # no 1, 2 or 4 at all
+    w = train.inverse_frequency_weights(y)
+    assert len(w) == len(y)
+    assert abs(float(w[y == 0].sum()) - float(w[y == 3].sum())) < 1e-3
+
+
+def test_both_classifier_fits_are_weighted():
+    """
+    The walk-forward CV fit and the final fit must use the same weighting, or
+    CV reports numbers the shipped model will not reproduce.
+    """
+    from pathlib import Path
+    src = Path("scripts/13_train_forecast_model.py").read_text()
+    assert src.count("sample_weight=inverse_frequency_weights") == 2, (
+        "both fold_cls.fit and cls.fit must pass class weights")

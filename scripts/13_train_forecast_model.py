@@ -371,7 +371,9 @@ def train_xgboost(
 
             fold_cls = xgb.XGBClassifier(**cv_params_cls, objective="multi:softmax",
                                           num_class=5, eval_metric="mlogloss")
-            fold_cls.fit(Xtr_fold, ytr_s_fold, verbose=False)
+            fold_cls.fit(Xtr_fold, ytr_s_fold,
+                         sample_weight=inverse_frequency_weights(ytr_s_fold),
+                         verbose=False)
             fold_pred_s = fold_cls.predict(Xte_fold)
 
             fold_maes.append(float(mean_absolute_error(yte_h_fold, fold_pred_h)))
@@ -475,7 +477,8 @@ def train_xgboost(
             num_class=5,
             eval_metric="mlogloss",
         )
-        cls.fit(Xtr, ytr_s, verbose=False)
+        cls.fit(Xtr, ytr_s, sample_weight=inverse_frequency_weights(ytr_s),
+                verbose=False)
         pred_s = cls.predict(Xte)
         f1     = float(f1_score(yte_s, pred_s, average="macro", zero_division=0))
         print(f"    Classifier  F1-macro={f1:.3f}")
@@ -1079,6 +1082,33 @@ def parse_args():
     parser.add_argument("--force-lstm", action="store_true",
                         help="Force LSTM training even on CPU (slow)")
     return parser.parse_args()
+
+
+def inverse_frequency_weights(y: np.ndarray) -> np.ndarray:
+    """
+    Per-sample weights so the rare severity classes count.
+
+    CRITICAL is about 0.4% of rows. An unweighted multiclass fit optimises
+    overall log-loss, which is dominated by the 99% of hours where nothing is
+    happening — and a flood warning system is not trying to be right about
+    quiet weather. Measured on official-stage gauges (scripts/42), the
+    unweighted fit sits at CRITICAL precision 0.969 / recall 0.552 at T+6h:
+    it almost never calls CRITICAL and is nearly always right when it does,
+    which is the wrong side of this project's own "over-warning is
+    recoverable, under-warning is not".
+
+    Weighting moves recall without costing precision — T+1h CRITICAL recall
+    0.687 -> 0.733 at precision 0.980 -> 0.982, F1 +0.032; T+6h recall
+    0.552 -> 0.606, F1 +0.043. sqrt-inverse was weaker and a 50x cap never
+    binds at these frequencies, so plain inverse frequency it is.
+
+    NOTE: CLAUDE.md claimed this was already here. It was not — the code ran
+    `cls.fit(Xtr, ytr_s)` with no sample_weight until 2026-09-26.
+    """
+    classes, counts = np.unique(y, return_counts=True)
+    n, k = len(y), len(classes)
+    table = {c: n / (k * cnt) for c, cnt in zip(classes, counts)}
+    return np.array([table[v] for v in y], dtype="float32")
 
 
 def run():
