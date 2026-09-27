@@ -296,8 +296,26 @@ def train_xgboost(
     # performance holds up across different time windows, which is the
     # entire point of walk-forward CV. Fixed by actually training+evaluating
     # across all N_CV_FOLDS folds and reporting the fold-to-fold spread.
+    assert_storage_present("start of walk-forward CV")
     print(f"\nWalk-forward CV ({N_CV_FOLDS} folds)...")
     cv_splits = temporal_train_test_splits(train_df, n_folds=N_CV_FOLDS)
+
+    # CV results are checkpointed per horizon, not just the final models.
+    # The existing checkpoint only starts after this loop, and this loop is
+    # where every loss has actually happened: five SIGKILLs historically, and
+    # on 2026-09-26 a five-hour run wiped out when the external drive
+    # disconnected mid-CV with `.local_checkpoints/` still empty. A phase that
+    # takes hours and saves nothing is the wrong shape regardless of what
+    # kills it.
+    LOCAL_CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    cv_checkpoint_path = LOCAL_CHECKPOINT_DIR / "forecast_cv.checkpoint.pkl"
+    if cv_checkpoint_path.exists():
+        try:
+            cv_metrics.update(joblib.load(cv_checkpoint_path))
+            print(f"  Resuming CV — horizons already done: "
+                  f"{sorted(cv_metrics.keys())}")
+        except Exception as e:
+            print(f"  CV checkpoint unreadable ({e}); starting CV from scratch")
 
     horizon_models_reg   = {}   # {h: xgb_regressor}
     horizon_models_cls   = {}   # {h: xgb_classifier}
@@ -337,6 +355,9 @@ def train_xgboost(
         height_col   = f"target_height_{h}h"
         severity_col = f"target_severity_{h}h"
         if height_col not in df.columns:
+            continue
+        if h in cv_metrics:
+            print(f"\n  Horizon T+{h}h — CV already checkpointed, skipping")
             continue
 
         # Fold rows are taken straight out of the already-scaled training
@@ -401,6 +422,8 @@ def train_xgboost(
             "f1_std":   round(float(np.std(fold_f1s)), 4) if fold_f1s else None,
             "n_folds":  len(fold_maes),
         }
+        joblib.dump(cv_metrics, cv_checkpoint_path)
+        assert_storage_present(f"end of CV horizon T+{h}h")
 
     # ── Final production model: trained on ALL of train_df, evaluated on
     # the single held-out test_df — this is the model that actually gets
@@ -1082,6 +1105,28 @@ def parse_args():
     parser.add_argument("--force-lstm", action="store_true",
                         help="Force LSTM training even on CPU (slow)")
     return parser.parse_args()
+
+
+def assert_storage_present(where: str) -> None:
+    """
+    Fail loudly the moment the data drive goes away.
+
+    `data/` and `models/` are symlinks to an external disk that has now
+    disconnected mid-run twice. When it does, this script does not crash — it
+    blocks on dead I/O and sits there at 0% CPU and 200KB RSS looking like a
+    long training step. The 2026-09-26 run held that state for hours before
+    anyone noticed. A fast, named failure is worth far more than a process
+    that appears busy.
+    """
+    for path, label in ((DATASET_FILE, "dataset"), (MODELS_DIR, "models")):
+        if not Path(path).exists():
+            raise RuntimeError(
+                f"{label}/ is unreachable at {where} — the external drive has "
+                f"disconnected. Remount it (diskutil list external; diskutil "
+                f"mount diskNsM) and re-run: per-horizon and per-CV-fold "
+                f"checkpoints in {LOCAL_CHECKPOINT_DIR}/ let this resume "
+                f"rather than restart."
+            )
 
 
 def inverse_frequency_weights(y: np.ndarray) -> np.ndarray:

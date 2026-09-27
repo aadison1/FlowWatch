@@ -135,3 +135,43 @@ def test_both_classifier_fits_are_weighted():
     src = Path("scripts/13_train_forecast_model.py").read_text()
     assert src.count("sample_weight=inverse_frequency_weights") == 2, (
         "both fold_cls.fit and cls.fit must pass class weights")
+
+
+def test_storage_guard_fires_when_the_drive_is_gone(tmp_path, monkeypatch):
+    """
+    data/ and models/ are symlinks to an external disk that has disconnected
+    mid-run twice. When it does, training does not crash — it blocks on dead
+    I/O at 0% CPU and 200KB RSS, indistinguishable from a long training step.
+    One such run held that state for five hours and lost everything.
+    """
+    from importlib import import_module
+    import pytest as _pytest
+    train = import_module("13_train_forecast_model")
+
+    monkeypatch.setattr(train, "DATASET_FILE", tmp_path / "not-there")
+    with _pytest.raises(RuntimeError) as exc:
+        train.assert_storage_present("unit test")
+    msg = str(exc.value)
+    assert "disconnected" in msg
+    assert "resume" in msg          # must point at the checkpoints
+
+
+def test_storage_guard_passes_when_paths_exist(tmp_path, monkeypatch):
+    from importlib import import_module
+    train = import_module("13_train_forecast_model")
+    monkeypatch.setattr(train, "DATASET_FILE", tmp_path)
+    monkeypatch.setattr(train, "MODELS_DIR", tmp_path)
+    train.assert_storage_present("unit test")      # must not raise
+
+
+def test_cv_phase_is_checkpointed():
+    """
+    The per-horizon checkpoint only starts AFTER walk-forward CV, and CV is
+    where every loss has actually happened — five SIGKILLs historically, plus
+    a five-hour drive disconnection with .local_checkpoints/ still empty.
+    """
+    from pathlib import Path
+    src = Path("scripts/13_train_forecast_model.py").read_text()
+    assert "forecast_cv.checkpoint.pkl" in src
+    assert "CV already checkpointed, skipping" in src
+    assert src.count("joblib.dump(cv_metrics, cv_checkpoint_path)") == 1
