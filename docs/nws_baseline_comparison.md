@@ -974,6 +974,104 @@ per station on load brought peak RSS to 2.35 GB.
 
 ---
 
+## 5i. Comparing two models after the labels move, and what it exposed
+
+The September 2026 flood-stage rebuild (§5j) changed the severity labels at
+434 estimated-threshold gauges. That makes the obvious comparison invalid:
+v5's published backtest and v6's are scored against **different ground
+truths**, so their difference measures the labels, not the models.
+
+`scripts/20` therefore grew a `--model` flag, and both bundles were scored on
+the same current dataset. `scripts/41` prints the difference, split by
+threshold source, because the split is the whole point — official NWS stages
+did not move, so those rows are a clean like-for-like test of the model
+itself, while the calibrated rows are scored against labels that deliberately
+changed and cannot settle anything on their own.
+
+### Official-stage gauges — the fair comparison
+
+| Horizon | Class | n | v5 | v6 | Δ |
+|---|---|---|---|---|---|
+| T+1h | HIGH | 29,832 | 0.8662 | 0.8722 | +0.006 |
+| T+1h | CRITICAL | 7,958 | 0.8512 | 0.8396 | **−0.012** |
+| T+3h | HIGH | 29,789 | 0.8477 | 0.8571 | +0.009 |
+| T+6h | HIGH | 29,691 | 0.8233 | 0.8268 | +0.004 |
+| T+6h | CRITICAL | 7,986 | 0.8211 | 0.8046 | **−0.017** |
+
+The HIGH gains sit inside the noise floor. The two CRITICAL losses do not.
+Decomposed, the cause is specific: **precision fell and recall did not move**
+— 0.894 → 0.869 at T+1h, 0.881 → 0.853 at T+6h, with recall flat to +0.001.
+v6 calls CRITICAL slightly more often at official gauges and is slightly more
+often wrong when it does.
+
+On estimated gauges v6 is far ahead (+0.18 to +0.22 F1), but that is close to
+circular: v6 was trained on those labels and v5 was not. What it does
+establish is the cost of the alternative — pairing v5's classifier with the
+new, better-grounded thresholds would run it at HIGH F1 0.48 where v6 gets
+0.68, because v5 learned a ladder that no longer exists.
+
+### The regression led somewhere more useful
+
+Looking for the cause turned up something the documentation had been wrong
+about for the life of the project. This file claimed the training used
+"inverse-frequency class weights". **It never did.** `scripts/13` ran
+`cls.fit(Xtr, ytr_s)` with no `sample_weight` at all.
+
+That is not a cosmetic error. CRITICAL is about 0.4% of rows, so an
+unweighted multiclass fit optimises a log-loss dominated by the 99% of hours
+in which nothing is happening. Measured on official gauges alone
+(`scripts/42`, 90 stations, 1.08M rows, two seeds):
+
+| | CRITICAL precision | CRITICAL recall |
+|---|---|---|
+| T+1h | 0.980 | 0.687 |
+| T+6h | 0.969 | **0.552** |
+
+The model almost never says CRITICAL and is nearly always right when it does.
+For a system whose stated principle is that over-warning is recoverable and
+under-warning is not, that is backwards: it means **missing 45% of the most
+severe events six hours out** to protect a precision nobody asked for.
+
+### Weighting buys recall at no cost in precision
+
+Four schemes, same rows, only the weights differing:
+
+| Scheme | T+1h CRIT F1 | T+6h CRIT F1 | T+1h HIGH F1 |
+|---|---|---|---|
+| none (shipped through v6) | 0.8074 | 0.7028 | 0.8962 |
+| **inverse frequency** | **0.8393** | **0.7456** | **0.9074** |
+| sqrt-inverse | 0.8309 | 0.7344 | 0.9002 |
+| inverse, capped at 50× | 0.8393 | 0.7456 | 0.9074 |
+
+Precision holds while recall moves: CRITICAL 0.687 → 0.733 at T+1h and
+0.552 → 0.606 at T+6h. That is the unusual case where there is no trade to
+argue about. sqrt-inverse is a weaker version of the same effect, and a 50×
+cap never binds at these frequencies, so plain inverse frequency is the
+choice.
+
+The T+1h deltas clear the seed-to-seed spread. The T+6h CRITICAL delta
+(+0.043) sits right at its edge (0.043), so on its own it would be "no
+evidence" — but the direction is consistent across all four measurements and
+the mechanism is coherent rather than a coin flip.
+
+### What this means for the retrain
+
+The expected +0.032 and +0.043 on official CRITICAL F1 are larger than the
+−0.012 and −0.017 v6 gave up. So the honest sequence is:
+
+1. The stage rebuild improved the **thresholds**, measured against real NWS
+   stages, and that stands on its own (§5j).
+2. It did **not** improve the model, and cost a little official CRITICAL
+   precision. v6 alone was not worth shipping on its metrics.
+3. Chasing that regression found a real defect that predates all of it, and
+   fixing it should buy back more than was lost — on the class that matters
+   most, in the direction that matters most.
+
+A retrain with weights enabled is under way. Until its numbers are in, no
+claim here about v7 is settled.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
