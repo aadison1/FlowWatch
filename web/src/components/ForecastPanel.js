@@ -377,26 +377,41 @@ function Empty() {
 }
 
 function ErrorCard({ error, station }) {
+  // A refusal the API explained is not a fault — 41 Texas gauges report
+  // water-surface elevation rather than stage above a local datum, are
+  // excluded from the model's training set, and get a 422 saying so. Painting
+  // that in alarm red under "Forecast unavailable" reads as a broken service
+  // rather than a deliberate, correct decision not to guess.
+  const detail = typeof error === 'string' ? error : error?.message;
+  const explained = typeof error === 'object' && error?.explained;
+  const tone = explained
+    ? { bg: 'rgba(245,158,11,0.10)', border: 'var(--warn)', text: 'var(--warn)',
+        title: 'No forecast for this gauge' }
+    : { bg: 'rgba(239,68,68,0.10)', border: 'var(--bad)', text: 'var(--bad)',
+        title: 'Forecast unavailable' };
+
   return (
     <div style={{ padding: 'var(--s4)' }}>
       <div style={{
         padding: 'var(--s4)',
-        background: 'rgba(239,68,68,0.10)',
-        border: '1px solid var(--bad)',
+        background: tone.bg,
+        border: `1px solid ${tone.border}`,
         borderRadius: 'var(--r2)',
       }}>
         <div style={{
           fontFamily: 'var(--font-label)', fontSize: 12, fontWeight: 700,
-          letterSpacing: '0.1em', color: 'var(--bad)',
+          letterSpacing: '0.1em', color: tone.text,
         }}>
-          Forecast unavailable
+          {tone.title}
         </div>
         <p style={{ fontSize: 12, color: 'var(--silt)', marginTop: 6, lineHeight: 1.5 }}>
-          {station ? `Gauge ${station} did not return a forecast. ` : ''}
-          {error}
+          {!explained && station ? `Gauge ${station} did not return a forecast. ` : ''}
+          {detail}
         </p>
         <p style={{ fontSize: 12, color: 'var(--silt-dim)', marginTop: 6 }}>
-          Pick the gauge again to retry, or check that the forecast service is running.
+          {explained
+            ? 'Its current reading is still shown on the map; only the model forecast is withheld.'
+            : 'Pick the gauge again to retry, or check that the forecast service is running.'}
         </p>
       </div>
     </div>

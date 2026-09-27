@@ -32,14 +32,29 @@ export function useForecast(apiBase, station) {
         };
 
     fetch(url, opts)
-      .then(r => {
-        if (!r.ok) throw new Error(`API error: ${r.status}`);
+      .then(async (r) => {
+        if (!r.ok) {
+          // The API answers some refusals with an explanation worth reading —
+          // a 422 for a gauge outside the model's trained range says exactly
+          // which gauges those are and why no forecast follows. Throwing away
+          // the body turned that into "API error: 422".
+          let detail = null;
+          try {
+            const body = await r.json();
+            detail = body?.detail || null;
+          } catch { /* not JSON; fall through to the status line */ }
+          const err = new Error(detail || `API error: ${r.status}`);
+          err.status = r.status;
+          err.explained = Boolean(detail);
+          throw err;
+        }
         return r.json();
       })
       .then(data => { setForecast(data); setLoading(false); })
       .catch(err => {
         if (err.name !== 'AbortError') {
-          setError(err.message);
+          setError({ message: err.message, status: err.status || null,
+                     explained: Boolean(err.explained) });
           setLoading(false);
         }
       });
