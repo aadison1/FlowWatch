@@ -1284,4 +1284,10 @@ def run():
 
 
 if __name__ == "__main__":
+    # Training is launched detached (nohup ... > log), where stdout is a file
+    # and Python block-buffers it: the v7 run's log sat empty for hours while
+    # training was healthy, indistinguishable from a hang. Line-buffer so the
+    # log is the progress record it is supposed to be.
+    import sys
+    sys.stdout.reconfigure(line_buffering=True)
     run()
