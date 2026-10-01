@@ -118,7 +118,7 @@ def test_post_retrain_covers_every_artefact_that_goes_stale():
     """
     seq = import_module("43_post_retrain")
     ids = {s[0] for s in seq.STEPS}
-    for needed in ("20", "18", "28", "29", "30", "32", "27"):
+    for needed in ("20", "18", "28", "29", "30", "32", "46", "27"):
         assert needed in ids, f"post-retrain sequence is missing scripts/{needed}"
 
 
@@ -130,6 +130,10 @@ def test_post_retrain_runs_the_bundle_export_last():
     seq = import_module("43_post_retrain")
     order = [s[0] for s in seq.STEPS]
     assert order.index("32") < order.index("27")
+    assert order.index("46") < order.index("27"), (
+        "scripts/46 writes the confidence correction into the bundle; "
+        "exporting first ships a bundle that overstates its confidence")
+    assert order.index("46") in [order.index(s) for s in seq.BUNDLE_WRITERS]
     assert order.index("29") < order.index("30"), (
         "scripts/30 reads the interval cache scripts/29 writes")
 
@@ -144,3 +148,19 @@ def test_post_retrain_keys_its_checkpoint_to_the_model():
     src = Path("scripts/43_post_retrain.py").read_text()
     assert "model_fingerprint" in src
     assert 'state.get("model") != fp' in src
+
+
+def test_bundle_export_expands_home_when_run_without_a_shell(tmp_path, monkeypatch):
+    """
+    scripts/43 invokes the export as a subprocess argv, so no shell expands
+    "~". The first v7 export wrote 169 MB into a directory literally named
+    "~" inside the repo. The export has to expand it itself.
+    """
+    exp = import_module("27_export_runtime_bundle")
+    seen = {}
+    monkeypatch.setattr(exp, "export", lambda dest: seen.setdefault("dest", dest) and 0)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("sys.argv", ["27", "~/flowwatch-runtime"])
+    exp.main()
+    assert "~" not in str(seen["dest"])
+    assert str(seen["dest"]).startswith(str(tmp_path))

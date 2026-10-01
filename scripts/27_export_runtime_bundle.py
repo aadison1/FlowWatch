@@ -136,7 +136,11 @@ def main() -> int:
     ap.add_argument("--check", action="store_true",
                     help="verify an existing bundle instead of writing one")
     args = ap.parse_args()
-    dest = Path(args.dest)
+    # expanduser: scripts/43 runs this as a subprocess with no shell, so a
+    # "~/flowwatch-runtime" argument arrives unexpanded — and the first v7
+    # export duly created a directory literally named "~" inside the repo
+    # and put 169 MB in it, while the real ~/flowwatch-runtime stayed empty.
+    dest = Path(args.dest).expanduser()
     return check(dest) if args.check else export(dest)
 
 
