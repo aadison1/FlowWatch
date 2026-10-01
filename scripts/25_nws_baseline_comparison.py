@@ -91,7 +91,7 @@ PHENOMENA = {"FF": "Flash Flood Warning", "FL": "Flood Warning"}
 #
 # Coordinates are from the USGS site service, not the project's own
 # flood_stages.csv, so this script runs without the external drive mounted.
-MODEL_VERSION = "v5 (trained 2026-09-20, logs/18_backtest_v5.log)"
+MODEL_VERSION = "v7 (trained 2026-09-28, logs/post_retrain_18.log)"
 
 EVENTS = [
     {
@@ -116,7 +116,7 @@ EVENTS = [
         "county":     "Harris County, TX",
         "window":     ("2017-08-24", "2017-09-01"),
         "peak_utc":               "2017-08-28 06:00",
-        "model_first_alert_utc":  "2017-08-28 06:00",
+        "model_first_alert_utc":  "2017-08-27 17:00",   # v5: 08-28 06:00 (0 h)
     },
     {
         "name":       "Halloween Flood 2013 (Onion Creek nr Driftwood)",
@@ -325,7 +325,7 @@ def run():
     print("A negative delta means NWS warned first.")
     print("\nSee docs/nws_baseline_comparison.md for what this does and does not")
     print("support — FF.W is an area product and this model is a point forecast,")
-    print("and false-alarm rates are NOT compared here.")
+    print("and false-alarm rates are compared separately, by scripts/44.")
 
     try:
         OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
