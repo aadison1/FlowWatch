@@ -428,13 +428,18 @@ function ModelBadge({ health }) {
   // alone rather than falling back to the misleading one.
   const v = health.official_validation;
   const f1 = typeof v?.high_f1 === 'number' ? v.high_f1.toFixed(2) : null;
+  // The API serves the chronological-holdout figure when it has one and
+  // otherwise scripts/20's, which reads ~0.1 F1 higher than forecasting
+  // unseen time does (docs §5k). Say which, rather than let them look alike.
+  const unseen = /holdout/i.test(v?.method || '');
 
   return (
     <span
       title={
         `${health.model_type} · ${health.stations_with_stages} stations` +
         (health.mean_height_mae_ft ? ` · height MAE ${health.mean_height_mae_ft} ft` : '') +
-        (f1 ? `\nHIGH F1 ${f1} / CRITICAL F1 ${v.critical_f1.toFixed(2)} at T+1h, on ${v.population}`
+        (f1 ? `\nHIGH F1 ${f1} / CRITICAL F1 ${v.critical_f1.toFixed(2)} at T+1h, on ${v.population}` +
+              (v.method ? `\nMeasured by: ${v.method}` : '')
             : '')
       }
       style={{
@@ -450,7 +455,7 @@ function ModelBadge({ health }) {
       {f1 && (
         <span className="num" style={{ color: 'var(--silt-dim)' }}>
           HIGH F1 {f1}
-          <span style={{ opacity: 0.7 }}> · NWS-stage gauges</span>
+          <span style={{ opacity: 0.7 }}> · NWS-stage gauges{unseen ? ', unseen time' : ''}</span>
         </span>
       )}
     </span>
