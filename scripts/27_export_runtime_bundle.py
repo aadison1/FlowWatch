@@ -40,6 +40,7 @@ FILES = [
     (DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv", "data/raw/precipitation/asos/_usgs_to_asos_map.csv", False),
     (DATA_DIR / "raw/gauge_horizon_reliability.csv",           "data/raw/gauge_horizon_reliability.csv",           False),
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
+    (DATA_DIR / "holdout_validation.json",                     "data/holdout_validation.json",                     False),
 ]
 
 OPTIONAL_NOTE = {
@@ -52,6 +53,9 @@ OPTIONAL_NOTE = {
         "at a flash-prone creek is served at full confidence (scripts/32, docs 5d)",
     "data/backtest_results.json":
         "the dashboard's HIGH F1 badge renders nothing without it",
+    "data/holdout_validation.json":
+        "the badge falls back to scripts/20's figures, which read ~0.1 F1 "
+        "higher than forecasting unseen time (scripts/45, docs 5k)",
 }
 
 

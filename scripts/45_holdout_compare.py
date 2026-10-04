@@ -60,20 +60,30 @@ def f1_from_cm(cm: np.ndarray, k: int):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("old")
-    ap.add_argument("new")
-    ap.add_argument("--labels", nargs=2, default=["old", "new"])
+    ap.add_argument("bundles", nargs="+", metavar="BUNDLE",
+                    help="OLD NEW to compare, or just one bundle to measure")
+    ap.add_argument("--labels", nargs="+", default=None)
+    ap.add_argument("--publish", action="store_true",
+                    help="write the LAST bundle's official-gauge figures to "
+                         "data/holdout_validation.json, which /health serves "
+                         "and the dashboard badge shows — only for the live bundle")
     ap.add_argument("--limit", type=int, default=None)
     args = ap.parse_args()
-    la, lb = args.labels
+    if len(args.bundles) > 2:
+        ap.error("one or two bundles")
+    labels = args.labels or (["old", "new"] if len(args.bundles) == 2 else ["live"])
+    if len(labels) != len(args.bundles):
+        ap.error("one label per bundle")
+    lb = labels[-1]
+    la = labels[0] if len(labels) == 2 else None
 
     cutoff = pd.Timestamp(json.loads(
         (MODELS_DIR / "forecast_training_summary.json").read_text())["train_test_cutoff"])
     print(f"cutoff {cutoff} — scoring only rows after it")
 
-    bundles = {la: joblib.load(args.old), lb: joblib.load(args.new)}
+    bundles = {lab: joblib.load(path) for lab, path in zip(labels, args.bundles)}
     for b in bundles.values():
-        assert b["feature_cols"] == bundles[la]["feature_cols"], "feature sets differ"
+        assert b["feature_cols"] == bundles[lb]["feature_cols"], "feature sets differ"
     source_map = train_mod._load_station_source_map()
 
     # per-station confusion matrices: [model][h][station] -> 5x5
@@ -105,35 +115,62 @@ def main():
             print(f"  {i+1}/{len(files)}")
 
     rng = np.random.default_rng(0)
-    out = {"cutoff": str(cutoff), "labels": [la, lb], "n_boot": N_BOOT, "results": {}}
-    print(f"\n{'scope':10s} {'h':>4s} {'class':9s} {la:>8s} {lb:>8s} {'delta':>8s}  95% CI (station bootstrap)")
+    out = {"cutoff": str(cutoff), "labels": labels, "n_boot": N_BOOT, "results": {}}
+    if la:
+        print(f"\n{'scope':10s} {'h':>4s} {'class':9s} {la:>8s} {lb:>8s} {'delta':>8s}  95% CI (station bootstrap)")
+    else:
+        print(f"\n{'scope':10s} {'h':>4s} {'class':9s} {lb:>8s}  95% CI (station bootstrap)")
     for scope, srcs in SCOPES.items():
         sids = [s for s, src in station_source.items() if src in srcs]
         for h in HORIZONS:
-            A = np.stack([cms[la][h][s] for s in sids])
             B = np.stack([cms[lb][h][s] for s in sids])
+            A = np.stack([cms[la][h][s] for s in sids]) if la else None
             for k in (3, 4):
-                pa, ra, fa = f1_from_cm(A.sum(0), k)
                 pb, rb, fb = f1_from_cm(B.sum(0), k)
+                support = int(B.sum(0)[k, :].sum())
                 boots = []
                 for _ in range(N_BOOT):
                     idx = rng.integers(0, len(sids), len(sids))
-                    boots.append(f1_from_cm(B[idx].sum(0), k)[2] - f1_from_cm(A[idx].sum(0), k)[2])
+                    fbb = f1_from_cm(B[idx].sum(0), k)[2]
+                    boots.append(fbb - f1_from_cm(A[idx].sum(0), k)[2] if la else fbb)
                 lo, hi = np.nanpercentile(boots, [2.5, 97.5])
-                verdict = "better" if lo > 0 else "worse" if hi < 0 else "no evidence"
-                support = int(A.sum(0)[k, :].sum())
-                out["results"].setdefault(scope, {}).setdefault(f"T+{h}h", {})[CLASSES[k]] = {
-                    "stations": len(sids), "support": support,
-                    la: {"precision": pa, "recall": ra, "f1": fa},
-                    lb: {"precision": pb, "recall": rb, "f1": fb},
-                    "delta_f1": fb - fa, "ci95": [lo, hi], "verdict": verdict}
-                print(f"{scope:10s} T+{h}h {CLASSES[k]:9s} {fa:8.4f} {fb:8.4f} {fb-fa:+8.4f}  "
-                      f"[{lo:+.4f}, {hi:+.4f}] {verdict:12s} "
-                      f"P {pa:.3f}→{pb:.3f} R {ra:.3f}→{rb:.3f} n={support:,} ({len(sids)} stn)")
+                row = {"stations": len(sids), "support": support,
+                       lb: {"precision": pb, "recall": rb, "f1": fb}}
+                if la:
+                    pa, ra, fa = f1_from_cm(A.sum(0), k)
+                    verdict = "better" if lo > 0 else "worse" if hi < 0 else "no evidence"
+                    row.update({la: {"precision": pa, "recall": ra, "f1": fa},
+                                "delta_f1": fb - fa, "ci95": [lo, hi], "verdict": verdict})
+                    print(f"{scope:10s} T+{h}h {CLASSES[k]:9s} {fa:8.4f} {fb:8.4f} {fb-fa:+8.4f}  "
+                          f"[{lo:+.4f}, {hi:+.4f}] {verdict:12s} "
+                          f"P {pa:.3f}→{pb:.3f} R {ra:.3f}→{rb:.3f} n={support:,} ({len(sids)} stn)")
+                else:
+                    row["f1_ci95"] = [lo, hi]
+                    print(f"{scope:10s} T+{h}h {CLASSES[k]:9s} {fb:8.4f}  [{lo:.4f}, {hi:.4f}]  "
+                          f"P {pb:.3f} R {rb:.3f} n={support:,} ({len(sids)} stn)")
+                out["results"].setdefault(scope, {}).setdefault(f"T+{h}h", {})[CLASSES[k]] = row
 
-    dest = Path(f"data/holdout_compare_{la}_{lb}.json")
+    dest = Path(f"data/holdout_compare_{la}_{lb}.json" if la else f"data/holdout_{lb}.json")
     dest.write_text(json.dumps(out, indent=2, default=float))
     print(f"\n✓ Saved {dest}")
+
+    if args.publish:
+        nws = out["results"]["nws"]
+        pub = {
+            "method": "chronological holdout — rows after the training cutoff "
+                      "only, never seen in training (scripts/45)",
+            "cutoff": str(cutoff),
+            "population": "gauges with official NWS flood stages",
+            "stations": nws["T+1h"]["HIGH"]["stations"],
+            "by_horizon": {h: {c: {"f1": round(v[lb]["f1"], 3),
+                                   "precision": round(v[lb]["precision"], 3),
+                                   "recall": round(v[lb]["recall"], 3),
+                                   "support": v["support"]}
+                               for c, v in cl.items()}
+                           for h, cl in nws.items()},
+        }
+        Path("data/holdout_validation.json").write_text(json.dumps(pub, indent=2))
+        print("✓ Published data/holdout_validation.json (served by /health)")
 
 
 if __name__ == "__main__":

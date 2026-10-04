@@ -311,6 +311,26 @@ def _load_official_validation() -> dict:
     state a real-flood number with the population it applies to, and so it
     stays empty rather than stale if the backtest hasn't been re-run.
     """
+    # Prefer the chronological holdout. scripts/20's "unseen" rows sit an
+    # hour from training rows at the same gauge and read ~0.1 F1 higher than
+    # forecasting truly unseen time does (v7, official CRITICAL at T+1h: 0.906
+    # there, 0.809 on the holdout — docs/nws_baseline_comparison.md §5k).
+    holdout = DATA_DIR / "holdout_validation.json"
+    if holdout.exists():
+        try:
+            v = json.loads(holdout.read_text())
+            h1 = v["by_horizon"]["T+1h"]
+            return {
+                "population": f"{v['population']}, on time after the training cutoff",
+                "method":     v["method"],
+                "horizon_h":  1,
+                "high_f1":     h1["HIGH"]["f1"],
+                "critical_f1": h1["CRITICAL"]["f1"],
+                "rows":        h1["HIGH"].get("support"),
+            }
+        except (json.JSONDecodeError, KeyError, TypeError, OSError):
+            pass
+
     path = DATA_DIR / "backtest_results.json"
     if not path.exists():
         return {}
@@ -322,6 +342,7 @@ def _load_official_validation() -> dict:
             return {}
         return {
             "population": "gauges with official NWS flood stages",
+            "method":     "scripts/20 backtest rows (optimistic — see §5k)",
             "horizon_h":  1,
             "high_f1":     round(h1["HIGH"]["f1"], 3),
             "critical_f1": round(h1["CRITICAL"]["f1"], 3),
@@ -664,6 +685,39 @@ def build_forecast_features(reading: GaugeReading) -> dict:
     return feats
 
 
+def reported_probability(probs: np.ndarray, horizon: int, code: int) -> float:
+    """
+    The probability to state for severity `code` — something an emergency
+    manager can read as a probability.
+
+    From v7 the severity classifier is trained with inverse-frequency class
+    weights, which is what buys its HIGH/CRITICAL recall and which also
+    inflates the probabilities confidence_pct is read from: measured on
+    unseen time, v7 stated 0.82 on HIGH+ calls that were right 0.73 of the
+    time at T+1h, and LOW/MODERATE calls at T+6h stated 0.81 for 0.58.
+    scripts/46 fits a partial prior-shift correction (p ∝ q · m^alpha) per
+    horizon, with separate exponents for HIGH+ and lower calls because the
+    two are distorted differently, and stores it in the bundle. Only the
+    stated number changes: the call itself stays cls.predict(), the weighted
+    model's decision.
+
+    A bundle without the key (v6 and earlier, unweighted) is read raw.
+    """
+    if code >= len(probs):
+        return float("nan")
+    corr = (BUNDLE or {}).get("class_prior_correction")
+    if not corr:
+        return float(probs[code])
+    m = corr["multiplier"].get(horizon)
+    alpha = corr["alpha"].get(horizon)
+    if m is None or alpha is None:
+        return float(probs[code])
+    a = alpha["high"] if code >= 3 else alpha["low"]
+    p = probs * np.power(np.maximum(np.asarray(m, dtype=float)[: len(probs)], 1e-12), a)
+    s = p.sum()
+    return float(p[code] / s) if s > 0 else float(probs[code])
+
+
 def height_to_severity_code(height: float, stages: dict) -> int:
     major    = stages.get("major_stage")
     moderate = stages.get("moderate_stage")
@@ -1000,7 +1054,7 @@ def run_forecast(
             # probability is low — which is the honest signal that this is a
             # threshold-driven call rather than a confident model one.
             if probs is not None and sev_code < len(probs):
-                conf = float(probs[sev_code]) * 100
+                conf = reported_probability(probs, h, sev_code) * 100
             else:
                 conf = 70.0
             if lstm_h is not None and model_choice == "lstm":

@@ -632,6 +632,17 @@ def train_xgboost(
         "severity_names":      SEVERITY_NAMES,
         "n_train":             int(len(train_df)),
         "n_test":              int(len(test_df)),
+        # The classifier's probabilities are inflated on the rare classes by
+        # the weighting, and undoing that needs the class counts it was fit
+        # on. v7 didn't store them and scripts/46 had to reconstruct them
+        # from the sampling seed; store them. scripts/46 then fits the
+        # correction the API applies (class_prior_correction) — re-run it.
+        "class_weighting":     "inverse_frequency",
+        "training_class_counts": {
+            h: np.bincount(train_df[f"target_severity_{h}h"].dropna().astype(int),
+                           minlength=5)[:5].tolist()
+            for h in FORECAST_HORIZONS
+        },
     }
 
     out_path = MODELS_DIR / "forecast_model_xgb.pkl"

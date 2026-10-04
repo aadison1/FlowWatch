@@ -175,3 +175,39 @@ def test_cv_phase_is_checkpointed():
     assert "forecast_cv.checkpoint.pkl" in src
     assert "CV already checkpointed, skipping" in src
     assert src.count("joblib.dump(cv_metrics, cv_checkpoint_path)") == 1
+
+
+# ─── Confidence under class weighting (scripts/46) ──────────────────────────
+
+Q = [0.1, 0.1, 0.2, 0.4, 0.2]
+M = [1.0, 0.01, 0.01, 0.001, 0.0005]
+
+
+def test_unweighted_bundle_probabilities_pass_through(api_module, monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(api_module, "BUNDLE", {"horizon_models_cls": {}})
+    q = np.array(Q)
+    for code in range(5):
+        assert api_module.reported_probability(q, 1, code) == q[code]
+
+
+def test_prior_correction_deflates_rare_class_confidence(api_module, monkeypatch):
+    import numpy as np
+    corr = {"multiplier": {1: M}, "alpha": {1: {"high": 0.5, "low": 0.5}}}
+    monkeypatch.setattr(api_module, "BUNDLE", {"class_prior_correction": corr})
+    q = np.array(Q)
+    assert api_module.reported_probability(q, 1, 3) < q[3]
+    assert api_module.reported_probability(q, 1, 4) < q[4]
+    assert api_module.reported_probability(q, 1, 0) > q[0]
+    # a horizon with no fitted correction is read raw rather than guessed at
+    assert api_module.reported_probability(q, 6, 3) == q[3]
+
+
+def test_the_exponent_follows_the_reported_class(api_module, monkeypatch):
+    """HIGH+ and LOW/MODERATE calls are distorted differently, so each uses its own."""
+    import numpy as np
+    corr = {"multiplier": {1: M}, "alpha": {1: {"high": 0.0, "low": 1.0}}}
+    monkeypatch.setattr(api_module, "BUNDLE", {"class_prior_correction": corr})
+    q = np.array(Q)
+    assert abs(api_module.reported_probability(q, 1, 3) - q[3]) < 1e-12   # alpha 0 = raw
+    assert api_module.reported_probability(q, 1, 2) < q[2]                # alpha 1 = full shift

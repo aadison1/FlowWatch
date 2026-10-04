@@ -456,3 +456,29 @@ def test_a_deliberate_status_is_not_relabelled_as_a_500(client):
     })
     assert r.status_code == 422, r.status_code
     assert "trained range" in r.json()["detail"]
+
+
+def test_official_validation_prefers_the_chronological_holdout(api_module, tmp_path, monkeypatch):
+    """
+    scripts/20's rows sit an hour from training rows and read ~0.1 F1 higher
+    than unseen time does (§5k). When the holdout figure exists, it is the one
+    served — and the response says which measurement it is.
+    """
+    backtest = {"by_threshold_source": {"nws": {"1": {
+        "n": 1, "HIGH": {"f1": 0.926}, "CRITICAL": {"f1": 0.906}}}}}
+    holdout = {"method": "chronological holdout", "cutoff": "2023-11-17 15:00:00",
+               "population": "gauges with official NWS flood stages", "stations": 331,
+               "by_horizon": {"T+1h": {"HIGH": {"f1": 0.873, "support": 13781},
+                                       "CRITICAL": {"f1": 0.809, "support": 3371}}}}
+    (tmp_path / "backtest_results.json").write_text(json.dumps(backtest))
+    (tmp_path / "holdout_validation.json").write_text(json.dumps(holdout))
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+
+    got = api_module._load_official_validation()
+    assert (got["high_f1"], got["critical_f1"]) == (0.873, 0.809)
+    assert "after the training cutoff" in got["population"]
+    assert "holdout" in got["method"]
+
+    # an unreadable holdout file falls back rather than blanking the badge
+    (tmp_path / "holdout_validation.json").write_text("{ nope")
+    assert api_module._load_official_validation()["high_f1"] == 0.926

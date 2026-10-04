@@ -17,6 +17,11 @@ What it runs, and why each one goes stale:
   29  county alert load           §5c, the Dallas numbers the pitch quotes
   30  false-alarm decomposition   §5c, reads 29's interval cache
   32  per-gauge horizon profile   the API loads this to cap live confidence
+  45  holdout F1                  the honest headline: post-cutoff rows only;
+                                  publishes what /health and the badge show
+  46  confidence calibration      fits the correction for the class-weighted
+                                  classifier's inflated probabilities and
+                                  writes it INTO the bundle (so before 27)
   27  runtime bundle export       a stale bundle serves the old model silently
 
 Deliberately NOT run here:
@@ -57,9 +62,20 @@ STEPS = [
      ["scripts/29_county_alert_load.py", "--horizons", "1,3,6"], 20),
     ("30", "false-alarm decomposition",
      ["scripts/30_near_miss_decomposition.py"], 3),
+    ("45", "holdout F1 on unseen time (publishes the dashboard's figure)",
+     ["scripts/45_holdout_compare.py", "models/forecast_model_xgb.pkl",
+      "--labels", "live", "--publish"], 25),
+    ("46", "confidence calibration (writes the correction into the bundle)",
+     ["scripts/46_confidence_calibration.py", "models/forecast_model_xgb.pkl",
+      "--labels", "old", "live", "--write-bundle"], 25),
     ("27", "runtime bundle export",
      ["scripts/27_export_runtime_bundle.py", "~/flowwatch-runtime"], 2),
 ]
+
+
+# Steps that modify models/forecast_model_xgb.pkl in place. They must run
+# before 27, which exports the bundle, and they change its fingerprint.
+BUNDLE_WRITERS = {"46"}
 
 
 def storage_ok() -> bool:
@@ -148,6 +164,10 @@ def main():
             return 1
         done[sid] = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                      "minutes": round(mins_taken, 1)}
+        if sid in BUNDLE_WRITERS:
+            # this step rewrote the bundle itself; that is not a new model,
+            # so re-key the checkpoint rather than restart the sequence
+            state["model"] = model_fingerprint()
         save_state(state)
         print(f"  ✓ {sid} done in {mins_taken:.1f} min  ({log})")
 
