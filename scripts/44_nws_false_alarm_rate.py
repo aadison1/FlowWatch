@@ -534,6 +534,7 @@ def main():
     result = {
         "window_utc": [str(cutoff), str(window_end)],
         "gauges": len(series),
+        "gauge_ids": sorted(series),   # scripts/47 --stations-from scores the model on exactly these
         "gauge_years": round(gauge_years, 1),
         "truth": "hourly-mean USGS gage height (the model's own label series); "
                  "'+instant' re-checks hourly misses against 15-min readings",

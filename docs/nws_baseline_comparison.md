@@ -1072,6 +1072,173 @@ claim here about v7 is settled.
 
 ---
 
+## 5k. v7: the weighted retrain, and what "unseen" had been meaning
+
+v7 is v6's dataset and features with inverse-frequency class weights on the
+severity classifier — nothing else changed (height MAE is identical to v6 to
+four decimals, as it should be: the regressors are untouched).
+
+### On scripts/20, the gain was too large to believe
+
+Scored the usual way (`scripts/20` + `41`, same dataset), v7 beat v6 on every
+decided comparison, and by a lot on official gauges: HIGH F1 +0.054 and
+CRITICAL +0.067 at T+1h. That was two to five times what the controlled
+ablation (`scripts/42`) predicted, which is what an artefact would look like,
+and there was a specific candidate. Script 20's "unseen" rows are the hours
+training's 8% subsample skipped — mostly an hour away from a training hour at
+the same gauge. Rare-class weighting makes a model fit flood hours 50-250×
+harder, so it could score better on their unsampled neighbours without
+forecasting any better.
+
+### On genuinely unseen time, the gain is larger, not smaller
+
+`scripts/45` scores both bundles only after the training cutoff and puts a
+95% interval on the difference by resampling whole stations (hours at one
+gauge are not independent; a row bootstrap would be several times too
+narrow). Official-stage gauges, 331 stations:
+
+| Horizon | Class | v6 | v7 | Δ | 95% CI | Precision | Recall |
+|---|---|---|---|---|---|---|---|
+| T+1h | HIGH | 0.771 | **0.873** | +0.102 | [+0.073, +0.126] | 0.779 → 0.845 | 0.764 → 0.902 |
+| T+1h | CRITICAL | 0.614 | **0.809** | +0.195 | [+0.078, +0.326] | 0.687 → 0.794 | 0.555 → 0.825 |
+| T+3h | HIGH | 0.755 | 0.845 | +0.089 | [+0.057, +0.121] | 0.751 → 0.808 | 0.760 → 0.884 |
+| T+3h | CRITICAL | 0.599 | 0.763 | +0.163 | [+0.076, +0.280] | 0.682 → 0.836 | 0.534 → 0.702 |
+| T+6h | HIGH | 0.705 | 0.798 | +0.092 | [+0.057, +0.129] | 0.713 → 0.756 | 0.697 → 0.844 |
+| T+6h | CRITICAL | 0.555 | 0.675 | +0.120 | [+0.028, +0.226] | 0.667 → 0.765 | 0.476 → 0.603 |
+
+Every interval excludes zero, at estimated gauges too (HIGH +0.08 to +0.19).
+Precision rose with recall at every row — the weighting is not buying
+detection with false alarms at the hourly level. The artefact hypothesis was
+tested and is rejected. **v7 ships.**
+
+### What this exposed about every number quoted so far
+
+The same table puts v7's T+1h official CRITICAL F1 at **0.809** on unseen
+time and **0.906** on `scripts/20`. That gap is not v7's — it is the
+row-neighbour effect, and it has been in every severity number this project
+has published, including v5's headline 0.851. Script 20 measures how well the
+model interpolates between hours it was trained beside; the chronological
+holdout measures forecasting. **From here on, the number to quote is
+`scripts/45`'s, and `scripts/20`'s are for comparing two bundles on the same
+footing, not for describing performance.** The scorecard is updated to the
+holdout figures.
+
+### The cost, which only shows up at the episode level
+
+Hourly precision rose, but episodes are what an operator receives
+(`scripts/28`, shipped rule, official gauges, post-cutoff — labels at these
+gauges did not change between v5 and v7, so this is like-for-like):
+
+| | v5 FAR | v7 FAR | v5 POD | v7 POD | v5 alerts/gauge-yr | v7 |
+|---|---|---|---|---|---|---|
+| T+1h | 36.6% | **32.5%** | 0.978 | **0.994** | 0.59 | **0.53** |
+| T+3h | 46.5% | 51.0% | 0.927 | 0.965 | 0.69 | 0.73 |
+| T+6h | 52.3% | **64.2%** | 0.861 | 0.896 | 0.80 | **1.00** |
+
+At T+1h v7 is better on every axis at once. At T+6h it buys 3.5 points of
+detection for 25% more alerts and 52% more false ones — short episodes
+(median 4 h) where the weighted classifier briefly tips into HIGH. That is the
+same weighting, viewed where it costs: a classifier pushed toward the rare
+class flickers into it more at the horizon where it is least sure.
+
+### The confidence score had been inflated too
+
+Weighting a class by w multiplies the probability the model puts on it by
+roughly w, and `confidence_pct` is read straight off those probabilities.
+Measured on unseen time (`scripts/46`), v7 stated 0.82 on HIGH+ calls that
+were right 0.73 of the time at T+1h. A per-horizon prior-shift correction —
+fitted on the first half of the post-cutoff period, scored on the second —
+brings stated confidence back in line; the call itself is unchanged, so the
+recall above is kept. Details and the residual in §5m.
+
+
+## 5l. NWS's own false alarm rate, measured on the model's footing
+
+Every comparative claim about over-warning was blocked on this (§7 item 1).
+`scripts/44` measures it for the river Flood Warning (FL.W), the NWS product
+that is actually comparable: it is issued for a specific forecast point, and
+its H-VTEC line says which category NWS expects that point to reach.
+
+| this model | NWS |
+|---|---|
+| HIGH+ alert episode: "moderate stage or worse" | FL.W while its H-VTEC severity is 2 or 3: the same claim |
+| — | any FL.W, against observed minor flooding: the warning's own claim |
+
+**Footing.** Same 336 official-stage gauges (every `nws`-source gauge NWS maps
+to a USGS site), the same post-cutoff window (2023-11-17 → 2026-07-03, 874
+gauge-years), the same flood stages, and the same hourly gauge series the
+model's labels are built from.
+
+**Why product text and not IEM's summary table.** The table carries one
+severity per event, and it is not the maximum. Fort Worth's event 112 of 2024
+at CART2 was issued *minor*, upgraded to *moderate* four hours later, and
+eased back; the table says minor. **152 of 1,003 warnings were upgraded to
+moderate+ after issuance** and would have been mis-scored. Every FLW/FLS
+product is parsed instead, pairing each segment's P-VTEC (the event) with its
+H-VTEC (the point and the category forecast at that moment). The parse was
+checked against IEM's independent event table and matches it: Fort Worth
+346/346 events, Austin/San Antonio 65/65, Houston 187/187, Shreveport 415/414
+(one event spanning New Year, which the parser splits). Brownsville and El
+Paso issued no river Flood Warnings in the window — confirmed against the
+same table, not a parsing gap.
+
+### Result
+
+| | NWS moderate+ FL.W | NWS any FL.W |
+|---|---|---|
+| warnings | 277 | 1,006 |
+| **false alarm rate** | **26.7%** (74) | 29.5% (297) |
+| … re-checked on 15-min readings | 26.0% | 28.5% |
+| warnings per gauge-year | 0.32 (0.09 false) | 1.15 (0.34 false) |
+| observed floods warned for | 243 of 304 (POD 0.80) | 744 of 994 (POD 0.75) |
+| … with the warning out *before* onset | 0.67 | 0.57 |
+| median lead, from the warning saying so to onset | **11.8 h** | 6.8 h |
+
+Checks that came back clean, and are worth stating because each could have
+quietly favoured one side:
+
+- **Hourly means do not penalise NWS.** An hourly mean clips short crests,
+  which would count some correct warnings as false. Every hourly miss was
+  re-checked against USGS instantaneous readings: 2 of 74 moderate false
+  alarms flip. The hourly series is a fair ground truth here.
+- **The matching tolerance barely matters** (26.7% at ±1 h, 26.4% at ±24 h),
+  because NWS warnings run for days and a real crest anywhere in them counts.
+  This cuts the other way for the model, whose episodes are hours long — see
+  the caveat below.
+- **Gauge outages were not scored as NWS errors.** A warning with no gauge
+  reading anywhere in its window is excluded as unverifiable (2 of 1,006),
+  as the model is never scored on hours without data.
+- **NWS's false warnings are near-misses too**, as the model's are (§5c): of
+  72 false moderate warnings, the median river fell 1.52 ft short, 27 were
+  within a foot, and 43 reached minor flooding — one class below.
+
+### Against the model — pending
+
+The model's numbers must be produced on the **same 336 gauges** and through
+**the dispatcher's actual gating** (25% confidence floor at official gauges,
+with v7's corrected confidence) before they go next to these. `scripts/47`
+does exactly that (`--stations-from data/nws_false_alarm_rate.json`); it had
+not completed when this was written because the external drive dropped out.
+The ungated, slightly different population in §5k is *not* the comparison:
+quoting 32.5% (T+1h) or 64.2% (T+6h) against NWS's 26.7% would mix a raw
+model stream with a human-issued, human-cancelled one.
+
+What can be said already is the shape of the comparison:
+
+- NWS's warning is a **long, human-maintained product** — issued, upgraded,
+  extended and cancelled by a forecaster watching the river — and one
+  warning typically spans a whole flood. The model's episodes are hours long
+  and machine-generated. Episode counts per gauge-year are therefore not
+  comparable one-for-one; FAR and POD, which are ratios, are.
+- NWS's median 11.8 h of lead for a moderate flood is far beyond the model's
+  6-hour horizon by construction. **"We warn before NWS" stays dead** (§6).
+  The model's case remains per-gauge specificity — height, interval,
+  confidence, per hour — at gauges and moments NWS does not cover: NWS warned
+  for 80% of observed moderate floods at its own forecast points, so 1 in 5
+  went unwarned, and the 434 estimated-stage gauges have no FL.W at all.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -1129,12 +1296,13 @@ specifically:**
 
 ## 7. Next steps this opens up
 
-1. **Measure NWS's false alarm rate on the same basis** (§5a covers the
-   model's own). This is the blocker for any comparative over-warning claim.
-   IEM has the full warning archive and the model has full history, so a
-   region-year comparison is tractable with what's already downloaded — the
-   hard part is defining a ground truth that doesn't unfairly penalise FF.W
-   for warning about road and creek flooding that no river gauge records.
+1. ~~**Measure NWS's false alarm rate on the same basis.**~~ **NWS side done
+   2026-09-28** — `scripts/44`, §5l: river Flood Warnings forecasting
+   moderate+ are false 26.7% of the time at official gauges, with POD 0.80
+   and 11.8 h median lead. The model's population-matched, dispatcher-gated
+   counterpart (`scripts/47`) is still to run. FF.W remains unmeasured, and
+   deliberately so: it warns for road and creek flooding no river gauge
+   records, so a gauge ground truth would penalise it unfairly.
 2. ~~**Measure episode-level false alarm rate.**~~ **Done 2026-09-20** —
    `scripts/28` and §5b. Episode FAR is 36.7% at T+1h on official gauges
    (2.4× the row-level figure), at 0.59 alerts/gauge-yr of which 0.22 are
@@ -1222,6 +1390,24 @@ python3 scripts/36_precip_coverage_audit.py --compare-aorc # ~2 min, §5g
 python3 scripts/37_download_aorc_precip.py --by-station     # ~26 min, gridded rain
 python3 scripts/39_rainfall_ablation.py --seeds 42,7,1234   # ~25 min, §5h
 ```
+
+§5k–§5m — the v7 evaluation and the NWS false-alarm comparison:
+
+```bash
+python3 scripts/45_holdout_compare.py models/forecast_model_xgb_v6.pkl \
+    models/forecast_model_xgb_v7.pkl --labels v6 v7      # ~25 min, §5k
+python3 scripts/44_nws_false_alarm_rate.py              # ~40 min first run (network), §5l
+python3 scripts/46_confidence_calibration.py models/forecast_model_xgb.pkl \
+    --compare models/forecast_model_xgb_v6.pkl --labels v6 v7   # ~40 min, §5m
+python3 scripts/47_gated_alert_stream.py --bundle v5=models/forecast_model_xgb_v5.pkl \
+    --bundle v7=models/forecast_model_xgb.pkl \
+    --stations-from data/nws_false_alarm_rate.json      # §5l, the model's side
+```
+
+Script 44 caches every NWS product under `data/raw/nws_products/` and every
+15-min USGS re-check under `data/raw/usgs_iv_instant/`; re-runs need no
+network. Script 46 checkpoints its scoring pass to `.local_checkpoints/` and
+resumes after a drive drop.
 
 `--compare-aorc` needs `pip install zarr s3fs`, which are deliberately not in
 `requirements.txt` — it is an investigation, not part of the pipeline.
