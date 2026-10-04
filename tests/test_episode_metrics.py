@@ -203,3 +203,30 @@ def test_non_monotone_stages_do_not_invert_the_ladder():
     """
     got = ep.height_to_severity(np.array([13.0]), [10.0, 12.0, 11.0, 20.0])
     assert 0 <= int(got[0]) <= 4
+
+
+# ─── scripts/47: persistence gating ──────────────────────────────────────────
+
+def test_persistence_requires_consecutive_hours_and_a_gap_breaks_the_run():
+    import numpy as np
+    from importlib import import_module
+    gated = import_module("47_gated_alert_stream")
+    flag = np.array([1, 1, 0, 1, 1, 1, 1, 0], bool)
+    hours = np.array([0, 1, 2, 3, 4, 6, 7, 8])      # no reading at hour 5
+    assert gated.persisted(flag, hours, 1).tolist() == flag.tolist()
+    assert gated.persisted(flag, hours, 2).astype(int).tolist() == [0, 1, 0, 0, 1, 0, 1, 0]
+    # a one-hour flicker never pages under k=2
+    assert not gated.persisted(np.array([0, 1, 0], bool), np.arange(3), 2).any()
+
+
+def test_api_confidence_matches_the_server_formula():
+    import numpy as np
+    from importlib import import_module
+    gated = import_module("47_gated_alert_stream")
+    # crossed quantiles are sorted and widened to contain the prediction,
+    # then the width penalty applies, then the [10, 99] clip — as in scripts/14
+    conf = gated.api_confidence(np.array([0.9]), np.array([10.0]), np.array([12.0]),
+                                np.array([9.0]), np.array([10.0]))
+    assert np.isclose(conf[0], 90 - min(30, (12 - 9) / 10 * 30))
+    assert gated.api_confidence(np.array([0.01]), np.array([1.0]), np.array([1.0]),
+                                np.array([1.0]), np.array([1.0]))[0] == 10.0
