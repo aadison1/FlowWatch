@@ -4,41 +4,54 @@ One page on what this system does well, where it does not, and how much of
 each claim is actually backed. Written to be read before any of the deep-dive
 docs, and to be calibrating rather than flattering.
 
-**Model v5**, trained 2026-09-20 on 735 stations / 7.6M sampled rows,
-2007-10-03 → 2026-07-02. Chronological train/test cutoff 2023-11-17 15:00.
+**Model v7**, trained 2026-09-28 on 735 stations / 7.6M sampled rows,
+2007-10-03 → 2026-07-02, with inverse-frequency class weights on the
+severity classifier. Chronological train/test cutoff 2023-11-17 15:00.
+
+**Every figure below is measured on time after that cutoff** — chronologically
+unseen — unless it says otherwise. Earlier versions of this page quoted
+`scripts/20`, whose "unseen" rows sit an hour away from training rows at the
+same gauge; it reads about 0.1 F1 higher than forecasting genuinely unseen
+time does, and is now used only to compare two bundles on equal footing
+(`nws_baseline_comparison.md` §5k).
 
 ---
 
 ## What is solid
 
 **Short-horizon severity at gauges with real NWS flood stages.** This is the
-product. On the 366 official-stage gauges, from the full-dataset backtest on
-rows excluded from training (`scripts/20`):
+product. On 331 official-stage gauges, post-cutoff rows only (`scripts/45`):
 
-| Horizon | macro F1 | HIGH F1 | CRITICAL F1 | Height MAE |
+| Horizon | HIGH F1 | CRITICAL F1 | HIGH P / R | CRITICAL P / R |
 |---|---|---|---|---|
-| T+1h | 0.915 | 0.866 | 0.851 | 0.067 ft |
-| T+3h | 0.904 | 0.848 | 0.837 | — |
-| T+6h | 0.886 | 0.824 | 0.821 | 0.140 ft |
+| T+1h | 0.873 | 0.809 | 0.85 / 0.90 | 0.79 / 0.83 |
+| T+3h | 0.845 | 0.763 | 0.81 / 0.88 | 0.84 / 0.70 |
+| T+6h | 0.798 | 0.675 | 0.76 / 0.84 | 0.77 / 0.60 |
 
-The original target was F1 > 0.82 on HIGH/CRITICAL. It clears that at every
-horizon on official-stage gauges. (v4 never actually did — its apparent pass
-came from percentile labels. See `fallback_threshold_calibration.md`.)
+Station-bootstrap 95% intervals on v7's gain over the unweighted v6 exclude
+zero at every row (e.g. T+1h CRITICAL +0.195, [+0.078, +0.326]); precision
+rose with recall throughout. The original target — F1 > 0.82 on HIGH and
+CRITICAL — is met for HIGH through T+3h and for CRITICAL at T+1h, and is
+**not** met for CRITICAL beyond T+1h on unseen time. (v5's published
+"cleared at every horizon" rested on `scripts/20`.)
+
+**At one hour ahead, v7 alerts less and catches more.** Episode-level, shipped
+rule, official gauges: false alarm rate 32.5% (v5: 36.6%), detection 0.994
+(v5: 0.978), 0.53 alerts per gauge-year (v5: 0.59), 0.17 of them false.
 
 **Detection holds up at six hours where the river allows it.** On slow-rising
 gauges, detection only falls from 0.99 at T+1h to 0.95 at T+6h.
 
-**Alert volume is measured, not guessed.** 0.59 alert episodes per official
-gauge-year, 0.22 of them false. Across Dallas County's five official gauges
-that is roughly 14 alerts a year. Replaying three real floods through the
-actual alerting pipeline produced **14 messages across 1,380 polls** — Harvey's
-multi-day catastrophe generated ten, not 668.
+**False alarms at one hour ahead are near-misses, not fabrications.** Of v7's
+148 false alarms at official gauges at T+1h, **zero** were raised on a quiet
+river; 82% came with the river one severity class below the alert. This does
+**not** hold at six hours ahead — see below.
 
-**False alarms are near-misses, not fabrications.** Of the 185 false alarms at
-official gauges at T+1h, **zero** were raised on a quiet river; 83% came with
-the river one severity class below the alert. The clearest case: Trinity at
-Dallas scores a 100% false alarm rate having peaked 0.95 ft under its moderate
-stage.
+**NWS's own false alarm rate is now measured** (`scripts/44`, §5l): river
+Flood Warnings forecasting moderate flooding or worse are false 26.7% of the
+time at the same official gauges over the same period, with POD 0.80 and a
+median 11.8 h of lead. That is the benchmark; the model's matched,
+dispatcher-gated figure on the same gauges is still to be produced.
 
 **The system knows what it cannot do.** Every forecast carries per-gauge
 `horizon_reliability` and caps its own confidence where the watershed cannot
@@ -51,6 +64,20 @@ than gauges it clears, having never seen a post-cutoff flood.
 ---
 
 ## What is weak, and by how much
+
+**v7's six-hour alerts flicker.** The class weighting that bought v7's recall
+also makes its long-horizon classifier tip briefly into HIGH. At T+6h on
+official gauges the episode false alarm rate rose from 52.3% (v5) to 64.2%,
+alerts per gauge-year from 0.80 to 1.00, and — the part that matters most —
+false alarms raised on a river that never left its banks went from 16 (4.5%)
+to 173 (31%). Two remedies are built and awaiting measurement (`scripts/47`):
+calibrated confidence under the dispatcher's existing 25% floor, and requiring
+a call to persist across two hourly sweeps. Until that lands, **treat v7's
+T+6h HIGH calls as a watch signal, not a page.**
+
+**Confidence had been inflated by the weighting.** v7 stated 0.82 on HIGH+
+calls that were right 0.73 of the time (T+1h, unseen time). A fitted
+correction (`scripts/46`) is in the API; it ships once fitted on the drive.
 
 **Flash-prone gauges get little or no warning.** This is physics, not a defect:
 a creek that goes from below action stage to major flooding in ninety minutes
@@ -72,8 +99,10 @@ level: the worst case went from reading HIGH+ for 27.4% of its record to 1.4%,
 and spurious HIGH+ labelling across all estimated gauges fell 0.687% → 0.498%.
 
 Still much weaker than official stages, and still flagged `estimated`
-everywhere they surface. CRITICAL recall there is ~0.47 at T+1h against 0.81 at
-official gauges (measured pre-improvement; a retrain is in flight).
+everywhere they surface. On unseen time v7 reaches HIGH F1 0.73 there at
+T+1h (official: 0.87), but CRITICAL recall is still only 0.48 (official:
+0.83) at precision 0.91 — near-record events at estimated gauges are missed
+about half the time, retrain or not.
 
 **Episode-level false alarms are 2.4× the row-level figure.** 36.7% at T+1h on
 official gauges, against the 15.2% per-station-hour number. The episode figure
@@ -126,7 +155,7 @@ skewed impression to omit the audits that found nothing wrong.
 
 ---
 
-## Bugs found and fixed in the 2026-09-21/22 audit
+## Bugs found and fixed in the 2026-09-21/22 and 2026-09-28 audits
 
 Listed because a system's trustworthiness rests partly on what its own
 maintenance has caught.
@@ -142,6 +171,10 @@ maintenance has caught.
 | Horizon profile gated on the gauge's own onset count | rejected exactly the rare gauges the feature exists for |
 | Estimated stages placed below the gauge's own everyday level | one gauge read HIGH+ for 27.4% of its record; real flooding is ~0.5% |
 | `GaugeReading` capped height at 600 ft | 41 gauges reporting water-surface *elevation* returned 500; widening the bound instead produced a confident wrong answer (762.94 ft in → 199.10 ft out, NONE, 93% confidence) |
+| Class weights documented, never applied | CRITICAL recall 0.55 at T+6h; fixed in v7 |
+| `scripts/20` treated as "unseen" | every published F1 ~0.1 high; holdout now quoted |
+| Confidence read off class-weighted probabilities | v7 overstated HIGH+ confidence by ~0.09 |
+| `~` unexpanded in the bundle export path | the pipeline "exported" 169 MB into a folder named `~` in the repo |
 | `except Exception → 500` in both `/forecast` handlers | swallowed deliberate statuses, relabelling a precise 422 refusal as "something broke" |
 
 ---
