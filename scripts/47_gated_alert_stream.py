@@ -108,7 +108,11 @@ def main():
     cal_path = Path(args.calibration)
     if cal_path.exists():
         c = json.loads(cal_path.read_text())
-        corr = {int(h): (np.array(c["multiplier"][h]), c["alpha"][h]) for h in c["alpha"]}
+        # an early scripts/46 stored one exponent per horizon; it now stores
+        # one for HIGH+ calls and one for the rest
+        corr = {int(h): (np.array(c["multiplier"][h]),
+                         a if isinstance(a, dict) else {"high": a, "low": a})
+                for h, a in c["alpha"].items()}
         variants[f"{last}_cal"] = (last, corr)
         print(f"calibration for {last}: alpha {c['alpha']}")
 
