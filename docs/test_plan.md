@@ -1,0 +1,94 @@
+# Test plan — week of 2026-10-12
+
+The model is frozen at v7. This week is about proving the **system** does
+what the docs say, on real data, and finding what breaks before a judge or an
+emergency manager does. Every item has a command and a pass criterion; log
+results in the table at the bottom as you go.
+
+Run everything from a runtime bundle (`scripts/48_serve.py`), not the drive,
+except where a step says it needs the drive.
+
+---
+
+## Day 1 — automated suites and a clean start
+
+| # | What | Command | Pass |
+|---|---|---|---|
+| 1.1 | Python suite | `python3 -m pytest tests/ -q` | all pass (211+) |
+| 1.2 | Dashboard suite | `cd web && CI=true npx react-scripts test --watchAll=false` | all pass (20+) |
+| 1.3 | Bundle complete | `python3 scripts/27_export_runtime_bundle.py ~/flowwatch-runtime --check` | exit 0 |
+| 1.4 | Cold start | `python3 scripts/48_serve.py` with the drive **unplugged** | "API ready" in < 60 s |
+| 1.5 | System check, fresh | `python3 scripts/49_system_check.py --skip-slow` right after start | only WARNs are the not-yet-landed sweep |
+| 1.6 | System check, warm | same, ~25 min later, without `--skip-slow` | 0 FAIL |
+
+## Day 2 — soak: leave it running 24 h
+
+| # | What | How | Pass |
+|---|---|---|---|
+| 2.1 | Stays up | `logs/serve.log` | no unexplained API restarts |
+| 2.2 | Sweep keeps pace | `grep "phases" logs/serve_api.log` | total < 900 s per sweep, or the slow phase is named |
+| 2.3 | Coverage holds | `grep "stations forecast" logs/serve_api.log` | ≥ 85% every sweep; any "failed" count explained |
+| 2.4 | Memory flat | `ps -o rss -p <api pid>` every few hours | no steady climb |
+| 2.5 | Check every 6 h | `scripts/49 --json logs/check_<time>.json` | 0 FAIL each time |
+
+## Day 3 — dashboard, by hand and by browser
+
+Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
+
+- [ ] Map loads with gauges coloured by severity; legend matches colours
+- [ ] Time slider: Now → T+6h scrubs smoothly; colours never blend between categories
+- [ ] Map freshness label reports the **older** of the two layers
+- [ ] Search finds Trinity Rv at Dallas, Buffalo Bayou, Blanco at Wimberley
+- [ ] Forecast panel: staff gauge, all 6 hours, depth, confidence, interval, severity source
+- [ ] An estimated-stage gauge is visibly marked as estimated
+- [ ] A LIMITED-horizon gauge (e.g. White Rk Ck) shows its reliable horizon
+- [ ] Counties panel: Dallas shows "N of 18 in this sweep", worst gauge first
+- [ ] Model badge: F1 from **unseen time**, tooltip names the measurement
+- [ ] Phone width (Chrome devtools, 390 px): usable, no horizontal scroll
+- [ ] Stop the API with the page open: page says offline, does not show stale data as live
+
+## Day 4 — alerting
+
+| # | What | How | Pass |
+|---|---|---|---|
+| 4.1 | Dry run on live data | `python3 scripts/33_alert_dispatcher.py --dry-run` | runs, numbers plausible vs §5l (~0.5 alerts/gauge-yr) |
+| 4.2 | Real floods replayed | `python3 scripts/34_replay_alerts.py` (drive) | Harvey/Memorial Day/Halloween: one NEW per episode, reminders not repeats |
+| 4.3 | Webhook end to end | run a local receiver (`python3 -m http.server` won't do — use `nc -l 9999`) and `--webhook http://localhost:9999` | payload arrives, contains TX-FloodForecast-1.0 |
+| 4.4 | Stale sweep refusal | stop the API's refresh (or wait out a USGS outage) | dispatcher exits 3, says why |
+| 4.5 | County that can't be polled | `--counties 48113,99999` | exits non-zero naming 99999, still dispatches Dallas |
+| 4.6 | Persistence rule | `pytest tests/test_alert_dispatcher.py -k confirm` and read a dry-run log for "held for confirmation" | long-horizon HIGH held, CRITICAL and < 4 h never |
+
+## Day 5 — failure injection
+
+| # | Break this | Expected |
+|---|---|---|
+| 5.1 | Kill the API process (`kill <pid>`) | scripts/48 restarts it within ~30 s, logs it |
+| 5.2 | Wi-Fi off for 10 min | forecasts degrade with data_quality STALE/OUTAGE, confidence capped; nothing crashes; recovers when back |
+| 5.3 | Unplug NO NAME while serving | **nothing happens** (bundle) |
+| 5.4 | Corrupt `<bundle>/var/alert_state.json` | dispatcher warns, starts fresh, keeps running |
+| 5.5 | Fuzz the API | `python3 scripts/21_api_fuzz_test.py` | no 500s |
+
+## Day 6 — numbers audit
+
+Every number in `docs/model_scorecard.md` and the pitch must trace to a log
+or JSON produced by a script on the v7 bundle. Go line by line:
+
+- [ ] Holdout F1 table → `data/holdout_v7.json` / `logs/post_retrain_45.log`
+- [ ] Episode FAR/POD → `data/episode_false_alarms.json`
+- [ ] Model vs NWS → `data/gated_alert_stream_nws336.json` + `data/nws_false_alarm_rate.json`
+- [ ] Calibration → `data/confidence_calibration.json`
+- [ ] Three named floods → `logs/post_retrain_18.log` (and they are **in-sample** — say so)
+- [ ] Nothing anywhere quotes `scripts/20` numbers as performance
+
+## Day 7 — hosting (needs a decision first)
+
+Pick a host (see `docs/deploy.md`), build the image once, then repeat 1.5–1.6
+and 2.5 against the hosted URL.
+
+---
+
+## Results log
+
+| Date | Item | Result | Notes |
+|---|---|---|---|
+| | | | |
