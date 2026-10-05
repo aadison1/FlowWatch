@@ -550,7 +550,27 @@ class BatchForecastResponse(BaseModel):
 
 # ─── Feature Engineering ──────────────────────────────────────────────────────
 
+def _feat(stage: Optional[float]) -> float:
+    """A stage as a model input. Training (scripts/12 -> 13) left a stage NWS
+    never defined as NaN and then fillna(0)'d every feature, so a missing
+    stage must reach the model as 0.0 — not the generic 15/20 ft this API
+    used to substitute, which also made it a live CRITICAL (see below)."""
+    return 0.0 if stage is None else float(stage)
+
+
 def _get_stage(station_id: str, key: str, fallback: float = None) -> Optional[float]:
+    """
+    A station's flood stage, or None where none is defined.
+
+    No generic fallback. Five official NWS gauges define only action and
+    minor stages (Cedar Bayou nr Crosby, Clear Ck at Mykawa, Luce Bayou,
+    Village Ck at Everman, Middle Wichita nr Guthrie). This used to fill the
+    gaps with 15/20 ft, giving Cedar Bayou a ladder of action 50.4, minor
+    53.4, moderate 15, major 20 — so an ordinary 36.8 ft read CRITICAL, and
+    the dispatcher paged three of them as CRITICAL floods every six hours
+    through the first overnight soak. A category NWS has not defined cannot
+    be reached; height_to_severity_code already skips None.
+    """
     """Get a flood stage value for a station."""
     stages = STAGES.get(station_id, {})
     val = stages.get(key)
@@ -600,12 +620,12 @@ def build_forecast_features(reading: GaugeReading) -> dict:
     frac_above = reading.frac_above_action_48h or 0.0
 
     # Stage thresholds
-    action   = _get_stage(sid, "action_stage",   fallback=5.0)
-    minor    = _get_stage(sid, "minor_stage",     fallback=10.0)
-    moderate = _get_stage(sid, "moderate_stage",  fallback=15.0)
-    major    = _get_stage(sid, "major_stage",     fallback=20.0)
+    action   = _get_stage(sid, "action_stage")
+    minor    = _get_stage(sid, "minor_stage")
+    moderate = _get_stage(sid, "moderate_stage")
+    major    = _get_stage(sid, "major_stage")
 
-    depth_above_action = h - (action or 0.0)
+    depth_above_action = h - action if action is not None else 0.0
     pct_rank = (h - (action * 0.6)) / max((major - action * 0.6), 0.001) if major and action else 0.5
     pct_rank = float(np.clip(pct_rank, 0.0, 1.0))
 
@@ -663,10 +683,10 @@ def build_forecast_features(reading: GaugeReading) -> dict:
         **_assign_region_flags(lat, lon),
 
         # Stage thresholds
-        "action_stage":   action   or 5.0,
-        "minor_stage":    minor    or 10.0,
-        "moderate_stage": moderate or 15.0,
-        "major_stage":    major    or 20.0,
+        "action_stage":   _feat(action),
+        "minor_stage":    _feat(minor),
+        "moderate_stage": _feat(moderate),
+        "major_stage":    _feat(major),
 
         # Historical baseline (from stages file or defaults)
         "hist_p10":   stage_meta.get("hist_p10",  h * 0.5),
@@ -959,10 +979,10 @@ def run_forecast(
     # Stage thresholds for this station
     sid    = reading.station_id
     stages = STAGES.get(sid, {})
-    action   = _get_stage(sid, "action_stage",   fallback=5.0)
-    minor    = _get_stage(sid, "minor_stage",     fallback=10.0)
-    moderate = _get_stage(sid, "moderate_stage",  fallback=15.0)
-    major    = _get_stage(sid, "major_stage",     fallback=20.0)
+    action   = _get_stage(sid, "action_stage")
+    minor    = _get_stage(sid, "minor_stage")
+    moderate = _get_stage(sid, "moderate_stage")
+    major    = _get_stage(sid, "major_stage")
 
     # Current severity
     cur_sev_code = height_to_severity_code(reading.current_height_ft, {
@@ -2137,13 +2157,13 @@ def build_features_from_live_series(
     hist_std  = float(np.nanstd(h))
 
     stages = STAGES.get(station_id, {})
-    action   = _get_stage(station_id, "action_stage",   fallback=5.0)
-    minor    = _get_stage(station_id, "minor_stage",     fallback=10.0)
-    moderate = _get_stage(station_id, "moderate_stage",  fallback=15.0)
-    major    = _get_stage(station_id, "major_stage",     fallback=20.0)
+    action   = _get_stage(station_id, "action_stage")
+    minor    = _get_stage(station_id, "minor_stage")
+    moderate = _get_stage(station_id, "moderate_stage")
+    major    = _get_stage(station_id, "major_stage")
 
-    depth_above_action = current - (action or 0.0)
-    n_above_action = float(np.sum(h >= (action or 0.0))) / len(h)
+    depth_above_action = current - action if action is not None else 0.0
+    n_above_action = float(np.sum(h >= action)) / len(h) if action is not None else 0.0
     pct_rank = float(np.clip((current - hist_p10) / max(hist_p90 - hist_p10, 0.001), 0.0, 1.0))
     accel = rate_1h - (prev_1h - prev_3h)
 
@@ -2198,10 +2218,10 @@ def build_features_from_live_series(
         "elevation_ft":       stage_meta.get("elevation_ft", 500.0) or 500.0,
         "coastal_flag":       int(lat < 29.5),
         "hill_country_flag":  int(29.5 <= lat <= 31.5 and -100 <= lon <= -98),
-        "action_stage":   action   or 5.0,
-        "minor_stage":    minor    or 10.0,
-        "moderate_stage": moderate or 15.0,
-        "major_stage":    major    or 20.0,
+        "action_stage":   _feat(action),
+        "minor_stage":    _feat(minor),
+        "moderate_stage": _feat(moderate),
+        "major_stage":    _feat(major),
         "hist_p10":  hist_p10,
         "hist_p25":  hist_p25,
         "hist_p50":  hist_p50,
@@ -2416,7 +2436,34 @@ def _fetch_current_severity_bulk(station_ids: List[str]) -> Dict[str, dict]:
     the map's time slider can interpolate smoothly between "now" and the
     first modeled hour, rather than jump-cutting.
     """
-    live_batch = fetch_live_usgs_batch(station_ids)
+    return _current_severity_from_batch(station_ids, fetch_live_usgs_batch(station_ids))
+
+
+# /severity/current is what the dashboard loads first, and computing it means
+# a 48 h USGS fetch for all 800 gauges — over two minutes measured live, long
+# enough that the map's "now" layer sat blank, and run concurrently with the
+# statewide sweep's own 800-gauge fetch it drew connection resets from USGS.
+# So it is cached briefly, one fetch at a time, and the statewide sweep
+# refreshes it from the batch it has already pulled.
+CURRENT_SEVERITY_TTL_S = 300
+_CURRENT_SEVERITY_CACHE: Dict[str, Any] = {"at": 0.0, "data": None}
+_CURRENT_SEVERITY_LOCK = threading.Lock()
+
+
+def _current_severity_cached(station_ids: List[str]) -> Dict[str, dict]:
+    """Every station is fetched whatever the caller asked for: a cache filled
+    by /counties' county-mapped subset would otherwise show the remaining
+    gauges as not reporting on the map for five minutes."""
+    with _CURRENT_SEVERITY_LOCK:
+        c = _CURRENT_SEVERITY_CACHE
+        if c["data"] is None or time.time() - c["at"] > CURRENT_SEVERITY_TTL_S:
+            c["data"] = _fetch_current_severity_bulk(list(STAGES.keys()))
+            c["at"] = time.time()
+        data = c["data"]
+    return {sid: data[sid] for sid in station_ids if sid in data}
+
+
+def _current_severity_from_batch(station_ids: List[str], live_batch: Dict[str, dict]) -> Dict[str, dict]:
     result = {}
     for sid in station_ids:
         live = live_batch.get(sid)
@@ -2487,7 +2534,7 @@ def severity_current():
     or per-station requests client-side.
     """
     station_ids = list(STAGES.keys())
-    severities = _fetch_current_severity_bulk(station_ids)
+    severities = _current_severity_cached(station_ids)
 
     stations_out = {}
     for sid in station_ids:
@@ -2587,6 +2634,10 @@ def run_statewide_forecast_refresh() -> None:
     phase["precip"], t = time.time() - t, time.time()
     live_batch = fetch_live_usgs_batch(station_ids)
     phase["usgs"], t = time.time() - t, time.time()
+    # the map's "now" layer, refreshed for free from the same fetch
+    with _CURRENT_SEVERITY_LOCK:
+        _CURRENT_SEVERITY_CACHE["data"] = _current_severity_from_batch(station_ids, live_batch)
+        _CURRENT_SEVERITY_CACHE["at"] = time.time()
 
     snapshot: Dict[str, dict] = {}
     no_data, failed = 0, {}
@@ -2802,7 +2853,7 @@ def counties_geojson():
         county_stations.setdefault(county, []).append(sid)
 
     all_station_ids = [sid for ids in county_stations.values() for sid in ids]
-    severities = _fetch_current_severity_bulk(all_station_ids)
+    severities = _current_severity_cached(all_station_ids)
 
     features = []
     for fips, station_ids in county_stations.items():

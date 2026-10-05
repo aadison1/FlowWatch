@@ -482,3 +482,33 @@ def test_official_validation_prefers_the_chronological_holdout(api_module, tmp_p
     # an unreadable holdout file falls back rather than blanking the badge
     (tmp_path / "holdout_validation.json").write_text("{ nope")
     assert api_module._load_official_validation()["high_f1"] == 0.926
+
+
+def test_an_undefined_nws_stage_is_never_reached(api_module, client, monkeypatch):
+    """
+    Five official gauges define only action and minor stages. The API used to
+    fill moderate/major with a generic 15/20 ft, so Cedar Bayou nr Crosby
+    (action 50.4, minor 53.4) read CRITICAL at an ordinary 36.8 ft and the
+    dispatcher paged it every six hours through the first overnight soak.
+    """
+    nan = float("nan")
+    stages = dict(api_module.STAGES["00000001"])
+    stages.update(action_stage=50.4, minor_stage=53.4, moderate_stage=nan, major_stage=nan)
+    monkeypatch.setitem(api_module.STAGES, "00000001", stages)
+
+    r = client.post("/forecast", json={"station_id": "00000001", "current_height_ft": 36.8,
+                                       "latitude": 32.5, "longitude": -96.5})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["current_severity"] == "NONE"            # below action stage
+    assert d["moderate_stage_ft"] is None and d["major_stage_ft"] is None
+    # above minor, the worst reachable class is MODERATE (minor flooding)
+    r = client.post("/forecast", json={"station_id": "00000001", "current_height_ft": 60.0,
+                                       "latitude": 32.5, "longitude": -96.5})
+    assert r.json()["current_severity"] == "MODERATE"
+
+
+def test_missing_stage_reaches_the_model_as_training_saw_it(api_module):
+    """scripts/12 left it NaN and scripts/13 fillna(0)'d every feature."""
+    assert api_module._feat(None) == 0.0
+    assert api_module._feat(53.4) == 53.4

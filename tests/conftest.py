@@ -36,3 +36,16 @@ def client(api_module):
     minutes; no test in this suite wants that running in the background."""
     from fastapi.testclient import TestClient
     return TestClient(api_module.app)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_current_severity_cache():
+    """
+    /severity/current and /counties share a 5-minute cache of the live USGS
+    fetch. Within a test session that would hand one test's faked fetch to
+    the next, so every test starts with it empty.
+    """
+    mod = sys.modules.get("14_forecast_api")
+    if mod is not None and hasattr(mod, "_CURRENT_SEVERITY_CACHE"):
+        mod._CURRENT_SEVERITY_CACHE.update({"at": 0.0, "data": None})
+    yield
