@@ -2589,9 +2589,11 @@ def run_statewide_forecast_refresh() -> None:
     phase["usgs"], t = time.time() - t, time.time()
 
     snapshot: Dict[str, dict] = {}
+    no_data, failed = 0, {}
     for sid in station_ids:
         live = live_batch.get(sid)
         if live is None or not live.get("heights_1h"):
+            no_data += 1
             continue
         try:
             feats = build_features_from_live_series(
@@ -2648,12 +2650,19 @@ def run_statewide_forecast_refresh() -> None:
                     for hf in fc.hourly_forecast
                 ],
             }
-        except Exception:
+        except Exception as e:
+            # Skipped, not fatal — a partial map beats none — but counted and
+            # named. A bare `continue` here meant a code fault that broke
+            # every station would present as an empty map with no reason.
+            failed.setdefault(f"{type(e).__name__}: {e}"[:160], []).append(sid)
             continue
 
     phase["inference"] = time.time() - t
     print("[statewide] phases: " + ", ".join(f"{k} {v:.0f}s" for k, v in phase.items())
-          + f" — {len(snapshot)}/{len(station_ids)} stations forecast")
+          + f" — {len(snapshot)}/{len(station_ids)} stations forecast, "
+          f"{no_data} without live data, {sum(map(len, failed.values()))} failed")
+    for err, sids in sorted(failed.items(), key=lambda kv: -len(kv[1]))[:5]:
+        print(f"[statewide]   {len(sids)} x {err}  (e.g. {', '.join(sids[:3])})")
 
     # How many gauges each county HAS, not how many made it into this
     # snapshot. A station with no live data is omitted above, so without this
