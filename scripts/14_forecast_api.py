@@ -1702,7 +1702,56 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
         return None
 
 
-def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
+# Raw USGS timeseries per site, kept between sweeps so each sweep only asks
+# for what is new. A statewide sweep used to re-download 48 h of 15-min
+# readings for all 800 gauges every 15 minutes — ~47 of those 48 hours
+# unchanged — and under that load USGS answered most of one sweep with 503s:
+# 390 of 800 gauges went dark (2026-10-05). Now a site with a recent cache
+# asks for the last USGS_INCREMENTAL_PERIOD and merges it in; only new or
+# long-silent sites pay for the full window.
+_RAW_IV: Dict[str, dict] = {}            # site -> raw NWIS timeSeries (merged)
+_RAW_IV_LOCK = threading.Lock()
+USGS_INCREMENTAL_PERIOD = "PT4H"
+USGS_INCREMENTAL_MAX_AGE_H = 3.0          # newer cache than this -> incremental
+USGS_WINDOW_H = 48
+
+
+def _ts_points(ts: dict) -> List[dict]:
+    try:
+        return list(ts["values"][0]["value"])
+    except (KeyError, IndexError, TypeError):
+        return []
+
+
+def _newest_reading(ts: dict) -> Optional[datetime]:
+    times = [_parse_usgs_dt(v.get("dateTime")) for v in _ts_points(ts)]
+    times = [t for t in times if t is not None]
+    return max(times) if times else None
+
+
+def _merge_timeseries(old: Optional[dict], new: dict, now: datetime) -> dict:
+    """
+    `new`'s readings merged over `old`'s by timestamp (new wins: USGS revises
+    provisional values), trimmed to the last USGS_WINDOW_H hours, oldest
+    first — the same shape a single PT48H response has, so
+    _parse_usgs_timeseries() cannot tell the difference.
+    """
+    by_time: Dict[datetime, dict] = {}
+    for src in (old, new):
+        for v in _ts_points(src or {}):
+            t = _parse_usgs_dt(v.get("dateTime"))
+            if t is not None:
+                by_time[t] = v
+    cutoff = now - timedelta(hours=USGS_WINDOW_H)
+    merged = [by_time[t] for t in sorted(by_time) if t >= cutoff]
+    base = dict(new)
+    values = [dict(new["values"][0])] if new.get("values") else [{}]
+    values[0]["value"] = merged
+    base["values"] = values
+    return base
+
+
+def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> Dict[str, dict]:
     """
     Fetch 48h of 15-min gauge readings for MANY stations in as few USGS
     requests as possible — USGS's `sites` param accepts a comma-separated
@@ -1710,6 +1759,14 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
     requests. Used for upstream-gauge context on a single forecast and for
     the /counties bulk endpoints, where doing this one station at a time
     would be both slow and liable to get rate-limited.
+
+    Incremental: see _RAW_IV. With allow_cached (the default, used by the
+    statewide sweep and bulk endpoints), a site USGS fails to answer this
+    time is still returned from its cached series — its reading timestamp is
+    the last one actually received, so assess_data_quality() reports it
+    STALE/OUTAGE and caps confidence, rather than the gauge vanishing from
+    the map. allow_cached=False (a single /live request) returns only what
+    USGS answered just now.
     """
     import requests
     results: Dict[str, dict] = {}
@@ -1720,29 +1777,56 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
     CHUNK = 90
     RETRY_BACKOFF_S = 3.0
     unique_ids = list(dict.fromkeys(station_ids))  # de-dupe, preserve order
+    now = _utcnow().replace(tzinfo=None)
 
-    def fetch_chunk(chunk: List[str]) -> bool:
+    with _RAW_IV_LOCK:
+        cached = {sid: _RAW_IV.get(sid) for sid in unique_ids}
+    incremental, full = [], []
+    for sid in unique_ids:
+        newest = _newest_reading(cached[sid]) if cached[sid] else None
+        if newest is not None and (now - newest).total_seconds() / 3600 < USGS_INCREMENTAL_MAX_AGE_H:
+            incremental.append(sid)
+        else:
+            full.append(sid)
+    answered: set = set()
+
+    def fetch_chunk(chunk: List[str], period: str) -> bool:
         """True if the request succeeded; results are merged in place."""
         try:
             r = requests.get(url, params={
                 "sites":       ",".join(chunk),
                 "parameterCd": "00065",
-                "period":      "PT48H",
+                "period":      period,
                 "format":      "json",
             }, timeout=60, headers={"User-Agent": "TX-FloodForecast-API/1.0"})
             r.raise_for_status()
             data = r.json()
         except Exception as e:
-            print(f"[usgs] chunk of {len(chunk)} failed: {type(e).__name__}: {e}")
+            print(f"[usgs] chunk of {len(chunk)} ({period}) failed: {type(e).__name__}: "
+                  f"{str(e)[:120]}")
             return False
         for ts in data.get("value", {}).get("timeSeries", []):
             try:
                 site_id = ts["sourceInfo"]["siteCode"][0]["value"]
             except (KeyError, IndexError):
                 continue
-            parsed = _parse_usgs_timeseries(ts)
+            with _RAW_IV_LOCK:
+                merged = _merge_timeseries(_RAW_IV.get(site_id), ts, now)
+                _RAW_IV[site_id] = merged
+            answered.add(site_id)
+            parsed = _parse_usgs_timeseries(merged)
             if parsed is not None:
                 results[site_id] = parsed
+        # A successful incremental request omits sites with no readings in
+        # the period. That is USGS saying "nothing new", not a failure: keep
+        # the cached series (its timestamp ages it honestly) rather than let
+        # a quiet gauge vanish from the map.
+        for sid in chunk:
+            if sid not in answered and cached.get(sid):
+                answered.add(sid)
+                parsed = _parse_usgs_timeseries(cached[sid])
+                if parsed is not None:
+                    results[sid] = parsed
         return True
 
     # A failed chunk used to be swallowed whole and silently: 90 gauges would
@@ -1752,42 +1836,57 @@ def fetch_live_usgs_batch(station_ids: List[str]) -> Dict[str, dict]:
     # an empty space on the map reads as "no gauge here", not "we could not
     # reach it". So: log it, then retry the failed sites in smaller pieces,
     # since a chunk that times out at 90 often succeeds at 30.
-    failed: List[str] = []
-    for i in range(0, len(unique_ids), CHUNK):
-        chunk = unique_ids[i:i + CHUNK]
-        if not fetch_chunk(chunk):
-            failed.extend(chunk)
+    failed: List[tuple] = []
+    for ids, period in ((incremental, USGS_INCREMENTAL_PERIOD), (full, f"PT{USGS_WINDOW_H}H")):
+        for i in range(0, len(ids), CHUNK):
+            chunk = ids[i:i + CHUNK]
+            if not fetch_chunk(chunk, period):
+                failed.extend((sid, period) for sid in chunk)
 
     if failed:
         # Back off before retrying. Nearly every observed failure is a USGS
         # 503, which means we are being rate-limited, and an immediate retry
         # of the same sites is simply a second helping of the same answer —
         # measured: 17 503s in one sweep and 6 gauges still lost after a
-        # zero-delay retry. A couple of seconds costs nothing on a sweep that
-        # already runs ~20 minutes.
+        # zero-delay retry.
         time.sleep(RETRY_BACKOFF_S)
         print(f"[usgs] retrying {len(failed)} site(s) in smaller chunks "
               f"after {RETRY_BACKOFF_S}s")
-        still_failed: List[str] = []
         RETRY_CHUNK = 30
-        for i in range(0, len(failed), RETRY_CHUNK):
-            chunk = failed[i:i + RETRY_CHUNK]
-            if not fetch_chunk(chunk):
-                still_failed.extend(chunk)
-        if still_failed:
-            # Named, not just counted. "3 gauges unreachable" is a number;
-            # knowing WHICH ones is what lets someone check whether the one
-            # that matters today is among them.
-            print(f"[usgs] {len(still_failed)} site(s) unreachable after retry: "
-                  f"{','.join(sorted(still_failed)[:20])}"
-                  f"{' …' if len(still_failed) > 20 else ''}")
+        for period in {p for _, p in failed}:
+            ids = [sid for sid, p in failed if p == period]
+            for i in range(0, len(ids), RETRY_CHUNK):
+                fetch_chunk(ids[i:i + RETRY_CHUNK], period)
 
+    still_failed = [sid for sid, _ in failed if sid not in answered]
+    from_cache = 0
+    if allow_cached:
+        for sid in still_failed:
+            if cached.get(sid):
+                parsed = _parse_usgs_timeseries(cached[sid])
+                if parsed is not None:
+                    results[sid] = parsed
+                    from_cache += 1
+    if still_failed:
+        # Named, not just counted. "3 gauges unreachable" is a number;
+        # knowing WHICH ones is what lets someone check whether the one
+        # that matters today is among them.
+        print(f"[usgs] {len(still_failed)} site(s) unreachable after retry "
+              f"({from_cache} served from their last good series, marked stale "
+              f"by age): {','.join(sorted(still_failed)[:20])}"
+              f"{' …' if len(still_failed) > 20 else ''}")
+    if incremental or full:
+        print(f"[usgs] {len(incremental)} incremental ({USGS_INCREMENTAL_PERIOD}), "
+              f"{len(full)} full (PT{USGS_WINDOW_H}H), {len(answered)} answered")
     return results
 
 
 def fetch_live_usgs(station_id: str) -> Optional[dict]:
     """Fetch 48h of 15-min gauge readings for a single station from USGS NWIS."""
-    batch = fetch_live_usgs_batch([station_id])
+    # allow_cached=False: a single-gauge /live request is the "live USGS on
+    # every forecast request" non-negotiable, so it gets what USGS answers
+    # now or nothing — never the sweep's fallback.
+    batch = fetch_live_usgs_batch([station_id], allow_cached=False)
     result = batch.get(station_id)
     if result is None:
         return None
