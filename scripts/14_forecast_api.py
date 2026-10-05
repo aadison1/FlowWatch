@@ -198,6 +198,20 @@ def load_stages():
     return df.set_index("station_id").to_dict(orient="index")
 
 
+def _usgs_site(sid) -> str:
+    """
+    A USGS site number as USGS expects it: 8 digits, or 10 for the longer
+    sites. Upstream gauge ids arrive with their leading zero stripped
+    (upstream_pairs.json), and a bare zfill(8) left "810464660" — really
+    0810464660 — as a 9-digit id USGS does not recognise. Found in the live
+    sweep log on 2026-10-05: three upstream gauges requested every sweep and
+    never answered, so every station downstream of them was missing its
+    upstream features. Gotcha #13 again, in the one place its fix missed.
+    """
+    s = str(sid).strip()
+    return s.zfill(8) if len(s) <= 8 else s.zfill(10)
+
+
 def _norm_sid(sid: str) -> str:
     """
     Leading-zero-insensitive station key.
@@ -2180,7 +2194,7 @@ def _prefetch_upstream_live_for_stations(station_ids: List[str]) -> None:
     for sid in station_ids:
         lookup_id = sid.lstrip("0") or sid
         for uw in (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]:
-            all_upstream_ids.add(str(uw["upstream_id"]).zfill(8))
+            all_upstream_ids.add(_usgs_site(uw["upstream_id"]))
 
     to_fetch = [
         uid for uid in all_upstream_ids
@@ -2226,7 +2240,7 @@ def _live_precip_and_upstream_features(
 
     # Upstream gauges (mirrors script 12's add_upstream_features)
     upstream_pairs = (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]
-    upstream_ids = [str(uw["upstream_id"]).zfill(8) for uw in upstream_pairs]
+    upstream_ids = [_usgs_site(uw["upstream_id"]) for uw in upstream_pairs]
     upstream_live = fetch_live_usgs_batch_cached(upstream_ids) if upstream_ids else {}
 
     surge_flag = 0.0
@@ -2234,7 +2248,7 @@ def _live_precip_and_upstream_features(
         prefix = f"up{i}"
         if i <= len(upstream_pairs):
             uw = upstream_pairs[i - 1]
-            up_id = str(uw["upstream_id"]).zfill(8)
+            up_id = _usgs_site(uw["upstream_id"])
             up_live = upstream_live.get(up_id)
             travel = uw.get("travel_time_h", 6)
             up_action = uw.get("action_stage", action_stage)

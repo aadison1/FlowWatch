@@ -26,6 +26,10 @@ export default function StationSearch({ stations, onSelect, selected }) {
           type="text"
           value={query}
           onChange={e => setQuery(e.target.value)}
+          // The panel only exists once "Find a gauge" is clicked, so focus
+          // it: the next thing anyone does is type a gauge name.
+          autoFocus
+          aria-label="Search gauges by station ID or name"
           placeholder="Search by station ID or name..."
           style={{
             width: '100%',

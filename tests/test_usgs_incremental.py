@@ -120,3 +120,9 @@ def test_unreadable_raw_cache_means_a_cold_start_not_a_crash(api_module, tmp_pat
     (tmp_path / "cache").mkdir()
     (tmp_path / "cache" / "usgs_raw_iv.json").write_text("{ broken")
     assert api_module.load_raw_iv() == 0
+
+
+def test_ten_digit_upstream_sites_get_their_leading_zero_back(api_module):
+    assert api_module._usgs_site("8057000") == "08057000"
+    assert api_module._usgs_site("810464660") == "0810464660"      # was "810464660"
+    assert api_module._usgs_site("0810464660") == "0810464660"
