@@ -1,0 +1,15 @@
+# data/ and models/ are symlinks to the external drive; the container serves
+# from runtime_bundle/ instead, and never needs the drive.
+data
+models
+.git
+.local_checkpoints
+logs
+web/node_modules
+web/build
+**/__pycache__
+.pytest_cache
+tests
+docs
+*.md
+!README.md

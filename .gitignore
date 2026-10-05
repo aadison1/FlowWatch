@@ -56,3 +56,6 @@ runtime_bundle/
 # AORC gridded rainfall lives on the external drive with the rest of data/
 # (data/ is already a symlink and ignored); listed here only as a reminder
 # that scripts/37 writes there and it is not a repo artifact.
+
+# Runtime bundle exported for a container build (scripts/27) — ~170 MB
+runtime_bundle/
