@@ -30,10 +30,15 @@ Gating defaults are set from this project's own measurements rather than taste:
   --min-confidence  25%. Interacts with the horizon-reliability caps added
                     2026-09-21: a T+6h call at a creek that floods in two
                     hours is served at ~30% confidence and will not page.
+  --confirm-minutes 60, at horizons >= 4 h. v7's class-weighted classifier
+                    flickers into HIGH six hours out; a new long-horizon HIGH
+                    must hold for an hour before it pages. Never delays
+                    CRITICAL or a call under 4 h away.
 
-Expected volume, measured not guessed (5b/5c): about 0.59 alert episodes per
-official gauge per year, of which ~0.22 are false. Across Dallas County's five
-official gauges that is roughly 14 alerts/year. If this dispatcher is producing
+Expected volume, measured not guessed (5l, scripts/47, v7 with these gates):
+about 0.47-0.58 alert episodes per official gauge per year depending on the
+triggering horizon, ~0.13-0.24 of them false. NWS's moderate+ river warnings
+run 0.32/gauge-yr at the same gauges. If this dispatcher is producing
 dramatically more than that, something is wrong -- check --stats.
 
 Sinks are opt-in except the audit log. Nothing leaves this machine unless a
@@ -440,9 +445,12 @@ def main():
                          "they produce most unsupported alerts)")
     ap.add_argument("--counties", default="", help="comma-separated FIPS, e.g. 48113")
     ap.add_argument("--renotify-hours", type=float, default=6.0)
-    ap.add_argument("--confirm-minutes", type=float, default=0.0,
+    ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="a NEW long-horizon HIGH must hold this long before it "
-                         "pages (0 = page on first sight). Never delays CRITICAL")
+                         "pages (0 = page on first sight). Never delays CRITICAL. "
+                         "60 measured by scripts/47: with it, v7 at T+6h runs "
+                         "41.8%% FAR / 0.822 POD / 0.58 alerts per gauge-yr "
+                         "against v5's 43.5%% / 0.816 / 0.67 (docs §5l)")
     ap.add_argument("--confirm-min-horizon", type=int, default=4,
                     help="calls at horizons below this are never delayed")
     ap.add_argument("--clear-polls", type=int, default=2,
