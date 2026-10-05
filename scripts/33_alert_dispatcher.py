@@ -315,6 +315,38 @@ def decide(episode: dict | None, sev_code: int, now: datetime,
     return "SILENT"
 
 
+def confirmed(pending: dict | None, sev_code: int, horizon: int, now: datetime,
+              confirm_minutes: float, confirm_min_horizon: int) -> bool:
+    """
+    Whether a NEW call has held long enough to page.
+
+    v7's class-weighted classifier flickers into HIGH at long horizons: at
+    T+6h, 31% of its false alarms at official gauges were raised on a river
+    that never left its banks (v5: 4.5%) — short episodes a real flood does
+    not produce. A flicker does not persist, so a long-horizon call must hold
+    for `confirm_minutes` before it pages.
+
+    Measured in time, not polls: the dispatcher polls every 15 min but a
+    statewide sweep takes ~20, so two consecutive polls can read the same
+    sweep and "two polls" would confirm nothing.
+
+    Never delayed: CRITICAL (consistent with the confidence floor, which
+    never suppresses it), and any call at a horizon shorter than
+    `confirm_min_horizon` — a T+1h call is imminent, and waiting an hour
+    spends its entire lead.
+    """
+    if confirm_minutes <= 0 or sev_code >= SEV_CODE["CRITICAL"] or horizon < confirm_min_horizon:
+        return True
+    if not pending:
+        return False
+    try:
+        first = datetime.strptime(pending["first_seen_utc"],
+                                  "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, ValueError):
+        return True           # unreadable: page rather than go quiet
+    return now - first >= timedelta(minutes=confirm_minutes)
+
+
 def was_checked(episode: dict, polled_counties: set | None) -> bool:
     """
     Whether this episode's gauge was actually looked at this cycle.
@@ -408,6 +440,11 @@ def main():
                          "they produce most unsupported alerts)")
     ap.add_argument("--counties", default="", help="comma-separated FIPS, e.g. 48113")
     ap.add_argument("--renotify-hours", type=float, default=6.0)
+    ap.add_argument("--confirm-minutes", type=float, default=0.0,
+                    help="a NEW long-horizon HIGH must hold this long before it "
+                         "pages (0 = page on first sight). Never delays CRITICAL")
+    ap.add_argument("--confirm-min-horizon", type=int, default=4,
+                    help="calls at horizons below this are never delayed")
     ap.add_argument("--clear-polls", type=int, default=2,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
@@ -497,6 +534,7 @@ def main():
 
 
     episodes = state["episodes"]
+    pending = state.setdefault("pending", {})
     seen = set()
     fired = 0
 
@@ -525,6 +563,14 @@ def main():
 
         seen.add(sid)
         ep = episodes.get(sid)
+        if ep is None and not confirmed(pending.get(sid), c["peak_code"], horizon, now,
+                                        args.confirm_minutes, args.confirm_min_horizon):
+            pending.setdefault(sid, {"first_seen_utc": iso(now), "county": c.get("county", "")})
+            print(f"    .. {sid} {severity} at T+{horizon}h held for confirmation "
+                  f"(since {pending[sid]['first_seen_utc']}, needs "
+                  f"{args.confirm_minutes:.0f} min)")
+            continue
+        pending.pop(sid, None)
         kind = decide(ep, c["peak_code"], now, args.renotify_hours)
 
         if ep is None:
@@ -550,6 +596,12 @@ def main():
         dispatch(build_event(kind, sid, detail, horizon, severity, conf,
                              reliability, low_confidence=low_confidence), args)
         fired += 1
+
+    # A held call that is no longer at threshold was a flicker: forget it —
+    # but only if its gauge was actually looked at this cycle.
+    for sid in list(pending):
+        if sid not in seen and was_checked(pending[sid], polled_counties):
+            del pending[sid]
 
     # ── clears ────────────────────────────────────────────────
     for sid in list(episodes):

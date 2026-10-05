@@ -276,3 +276,36 @@ def test_exit_codes_are_distinct_and_documented():
     doc = (__import__("pathlib").Path("docs/alerting.md")).read_text()
     for code in ("2", "3", "4"):
         assert code in doc
+
+
+# ── confirmation of long-horizon NEW calls ───────────────────────────
+
+CT0 = datetime(2026, 10, 5, 12, 0, tzinfo=timezone.utc)
+C_HIGH, C_CRIT = d.SEV_CODE["HIGH"], d.SEV_CODE["CRITICAL"]
+
+
+def _pending(minutes_ago):
+    return {"first_seen_utc": (CT0 - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def test_confirmation_off_pages_on_first_sight():
+    assert d.confirmed(None, C_HIGH, 6, CT0, 0, 4)
+
+
+def test_long_horizon_high_waits_until_it_has_held():
+    assert not d.confirmed(None, C_HIGH, 6, CT0, 60, 4)            # first sighting
+    assert not d.confirmed(_pending(30), C_HIGH, 6, CT0, 60, 4)    # held 30 of 60 min
+    assert d.confirmed(_pending(60), C_HIGH, 6, CT0, 60, 4)        # held long enough
+
+
+def test_critical_and_short_horizons_are_never_delayed():
+    # CRITICAL is never suppressed by the confidence floor; it is never delayed either
+    assert d.confirmed(None, C_CRIT, 6, CT0, 60, 4)
+    # a T+1h call is imminent: waiting an hour would spend its whole lead
+    assert d.confirmed(None, C_HIGH, 1, CT0, 60, 4)
+    assert d.confirmed(None, C_HIGH, 3, CT0, 60, 4)
+    assert not d.confirmed(None, C_HIGH, 4, CT0, 60, 4)
+
+
+def test_unreadable_pending_timestamp_pages_rather_than_goes_quiet():
+    assert d.confirmed({"first_seen_utc": "garbage"}, C_HIGH, 6, CT0, 60, 4)
