@@ -1212,39 +1212,99 @@ quietly favoured one side:
   72 false moderate warnings, the median river fell 1.52 ft short, 27 were
   within a foot, and 43 reached minor flooding — one class below.
 
-### Against the model — pending
+### Against the model, on the same gauges and through the real gates
 
-The model's numbers must be produced on the **same 336 gauges** and through
-**the dispatcher's actual gating** (25% confidence floor at official gauges,
-with v7's corrected confidence) before they go next to these. `scripts/47`
-does exactly that (`--stations-from data/nws_false_alarm_rate.json`); it had
-not completed when this was written because the external drive dropped out.
-The ungated, slightly different population in §5k is *not* the comparison:
-quoting 32.5% (T+1h) or 64.2% (T+6h) against NWS's 26.7% would mix a raw
-model stream with a human-issued, human-cancelled one.
+`scripts/47` scores the model on exactly the 336 gauges above, over the same
+window, as the dispatcher would actually page: shipped severity, the API's
+own confidence formula, the 25% confidence floor (never applied to
+CRITICAL), and — from v7 — a new HIGH at 4 h or more must persist for an
+hour before it pages. Each horizon is a separate stream: "T+6h" is the alert
+an operator would get if the dispatcher only looked six hours out.
 
-What can be said already is the shape of the comparison:
+| | FAR | POD | alerts / gauge-yr | false / gauge-yr |
+|---|---|---|---|---|
+| **NWS moderate+ FL.W** | **26.7%** | **0.80** (0.67 before onset) | 0.32 | 0.09 |
+| v7, T+1h | 27.1% | 0.947 | 0.47 | 0.13 |
+| v7, T+3h | 37.3% | 0.928 | 0.55 | 0.21 |
+| v7, T+6h (1-h persistence) | 41.8% | 0.822 | 0.58 | 0.24 |
+| v5 as shipped, T+1h | 36.1% | 0.934 | 0.57 | 0.21 |
+| v5 as shipped, T+6h | 43.5% | 0.816 | 0.67 | 0.29 |
 
-- NWS's warning is a **long, human-maintained product** — issued, upgraded,
-  extended and cancelled by a forecaster watching the river — and one
-  warning typically spans a whole flood. The model's episodes are hours long
-  and machine-generated. Episode counts per gauge-year are therefore not
-  comparable one-for-one; FAR and POD, which are ratios, are.
-- NWS's median 11.8 h of lead for a moderate flood is far beyond the model's
-  6-hour horizon by construction. **"We warn before NWS" stays dead** (§6).
-  The model's case remains per-gauge specificity — height, interval,
-  confidence, per hour — at gauges and moments NWS does not cover: NWS warned
-  for 80% of observed moderate floods at its own forecast points, so 1 in 5
-  went unwarned, and the 434 estimated-stage gauges have no FL.W at all.
+What this supports, and what it does not:
+
+- **At one hour out, the model's false alarm rate matches NWS's** (27.1% vs
+  26.7%) **while catching more of the floods** (0.947 vs 0.80). That is the
+  strongest comparative statement this project can make, and it is a
+  statement about specificity at short range — NWS's warning was out a median
+  11.8 h before onset; the model's is out one hour before.
+- **At six hours out the model over-warns relative to NWS** (41.8% vs
+  26.7%, and 0.58 vs 0.32 alerts per gauge-year) for similar detection. Do
+  not claim parity there.
+- **v7 with these gates beats v5 as it shipped at every horizon on every
+  measure**, which is the point of §5k's weighting: the recall is kept and
+  the six-hour flicker it introduced is removed by the persistence rule
+  rather than by giving the recall back.
+
+How much each gate does, at T+6h (v7): no gates 64.3% FAR / 0.98 alerts per
+gauge-yr → 25% floor on raw confidence 54.2% / 0.81 → on calibrated
+confidence 51.5% / 0.73 → plus persistence 41.8% / 0.58. Persistence does
+most of the work; honest confidence makes the floor bite where it should.
+The cost of honest confidence is at T+1h, where the floor now holds back
+some correct calls: POD 0.974 on raw confidence, 0.947 calibrated. That was
+kept — a confidence score that overstates is a non-negotiable failure, a
+2.7-point detection cost is a disclosed trade.
+
+**Caveats.** The gates were not tuned on this data: the 25% floor is from
+§5b and the persistence rule (1 hour, ≥4 h horizons) was fixed in the
+dispatcher before `scripts/47` ran. The calibration it uses was fitted on the
+first half of this window. Episode counts per gauge-year are not comparable
+one-for-one with NWS's — one long human-maintained warning versus several
+machine episodes — which is why FAR and POD, both ratios, lead the table.
 
 ---
+
+## 5m. Making the confidence score honest after class weighting
+
+Weighting a class by w multiplies the odds the model puts on it by roughly w,
+and `confidence_pct` is read straight off those probabilities. v7 overstated
+— on unseen time, the calls an emergency manager acts on read high:
+
+| | HIGH+ calls: stated / right | LOW–MODERATE calls: stated / right |
+|---|---|---|
+| T+1h, v7 raw | 0.823 / 0.729 | 0.936 / 0.871 |
+| T+6h, v7 raw | 0.698 / 0.558 | 0.813 / 0.582 |
+| T+1h, v7 corrected | **0.737 / 0.729** | **0.902 / 0.871** |
+| T+6h, v7 corrected | **0.626 / 0.558** | **0.610 / 0.582** |
+| T+1h, v6 (unweighted) | 0.748 / 0.686 | 0.903 / 0.876 |
+
+The textbook repair divides each class's probability by its training weight.
+In full it overshoots — HIGH+ calls at T+6h then state 0.395 for 0.558 —
+because a regularised, depth-limited booster never reaches the weighted
+optimum the formula assumes. So `scripts/46` applies a fraction α of it,
+fitted per horizon on the **first half** of the post-cutoff period and scored
+on the **second**, with separate α for HIGH+ calls and lower ones: they are
+distorted differently (α_high 0.50 → 0.25 from T+1h to T+6h; α_low 0.7–0.8).
+Calibration error on HIGH+ calls roughly halves at every horizon (T+1h
+0.098 → 0.046, T+6h 0.140 → 0.068), and on lower calls falls from up to 0.23
+to ~0.03 — v7 corrected is now better calibrated than the unweighted v6 it
+replaced.
+
+Only the stated probability changes. The call is still the weighted model's
+`predict()`, so §5k's recall is untouched. The training class counts the
+correction needs were never saved in the v7 bundle and were reconstructed
+from the sampling seed; `scripts/13` now saves them.
 
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
 and an emergency manager would find that out immediately.
 
-The defensible framing is **specificity, not speed**:
+The defensible framing is **specificity, not speed** — and as of §5l it has
+a number behind it. On the same official gauges over the same unseen period,
+one hour out, the model's false alarm rate equals NWS's own moderate-flood
+river warnings (27.1% vs 26.7%) while it catches more of the floods (0.947 vs
+0.80). Six hours out it over-warns relative to NWS; say so.
+
 
 - NWS tells Dallas County that flash flooding is occurring somewhere inside a
   polygon. It does not tell them *this gauge will reach 13.1 ft in three hours,

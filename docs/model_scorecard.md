@@ -47,11 +47,12 @@ gauges, detection only falls from 0.99 at T+1h to 0.95 at T+6h.
 river; 82% came with the river one severity class below the alert. This does
 **not** hold at six hours ahead — see below.
 
-**NWS's own false alarm rate is now measured** (`scripts/44`, §5l): river
-Flood Warnings forecasting moderate flooding or worse are false 26.7% of the
-time at the same official gauges over the same period, with POD 0.80 and a
-median 11.8 h of lead. That is the benchmark; the model's matched,
-dispatcher-gated figure on the same gauges is still to be produced.
+**One hour out, the model's false alarm rate matches NWS's and it catches
+more floods.** On the same 336 official gauges over the same unseen period,
+through the dispatcher's real gates (`scripts/47`, §5l): 27.1% false alarms
+and 0.947 detection, against NWS moderate+ river warnings' 26.7% and 0.80.
+NWS's warning comes a median 11.8 h before onset and this one an hour
+before — the comparison is about specificity, not speed.
 
 **The system knows what it cannot do.** Every forecast carries per-gauge
 `horizon_reliability` and caps its own confidence where the watershed cannot
@@ -65,19 +66,20 @@ than gauges it clears, having never seen a post-cutoff flood.
 
 ## What is weak, and by how much
 
-**v7's six-hour alerts flicker.** The class weighting that bought v7's recall
-also makes its long-horizon classifier tip briefly into HIGH. At T+6h on
-official gauges the episode false alarm rate rose from 52.3% (v5) to 64.2%,
-alerts per gauge-year from 0.80 to 1.00, and — the part that matters most —
-false alarms raised on a river that never left its banks went from 16 (4.5%)
-to 173 (31%). Two remedies are built and awaiting measurement (`scripts/47`):
-calibrated confidence under the dispatcher's existing 25% floor, and requiring
-a call to persist across two hourly sweeps. Until that lands, **treat v7's
-T+6h HIGH calls as a watch signal, not a page.**
+**Six hours out, the model over-warns relative to NWS.** With the shipped
+gates, T+6h runs a 41.8% false alarm rate at 0.58 alerts per gauge-year,
+against NWS's 26.7% and 0.32, for similar detection (0.82 vs 0.80). v7's
+class weighting had made this worse (64% FAR raw, 31% of false alarms on a
+quiet river); a one-hour persistence rule on new long-horizon calls brought
+it back below v5 as shipped (43.5%). It is no longer a regression, but it is
+not parity with NWS either.
 
-**Confidence had been inflated by the weighting.** v7 stated 0.82 on HIGH+
-calls that were right 0.73 of the time (T+1h, unseen time). A fitted
-correction (`scripts/46`) is in the API; it ships once fitted on the drive.
+**Confidence had been inflated by the weighting, and is corrected.** v7
+stated 0.82 on HIGH+ calls that were right 0.73 of the time (T+1h). A
+correction fitted on the first half of unseen time and checked on the second
+brings that to 0.74 / 0.73, and v7 is now better calibrated than v6 was
+(§5m). It costs 2.7 points of T+1h detection, because honest confidence falls
+under the 25% paging floor more often.
 
 **Flash-prone gauges get little or no warning.** This is physics, not a defect:
 a creek that goes from below action stage to major flooding in ninety minutes
