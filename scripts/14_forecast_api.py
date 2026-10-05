@@ -413,6 +413,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# The dashboard, served from this same process when its production build is
+# present (scripts/48 builds it). One origin, one port, one thing to host:
+# an EM opening /app/ gets the map without a second server or any CORS. In
+# development the dashboard still runs separately on :3000, and without a
+# build this mounts nothing.
+WEB_BUILD_DIR = Path(os.environ.get("FLOODWATCH_WEB_DIR", "web/build"))
+if (WEB_BUILD_DIR / "index.html").exists():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/app", StaticFiles(directory=str(WEB_BUILD_DIR), html=True), name="dashboard")
+
 
 # ─── Request / Response Schemas ───────────────────────────────────────────────
 
@@ -2852,7 +2862,8 @@ def example():
 def root():
     return {
         "service":   "Texas Flood Forecast API v1.0",
-        "docs":      "http://localhost:8001/docs",
+        "docs":      "/docs",
+        "dashboard": "/app/" if (WEB_BUILD_DIR / "index.html").exists() else None,
         "model":     BUNDLE["model_type"] if BUNDLE else "not loaded",
         "endpoints": [
             "/health", "/stations", "/forecast", "/forecast/batch",

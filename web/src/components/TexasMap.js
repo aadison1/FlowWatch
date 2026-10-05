@@ -279,9 +279,13 @@ export default function TexasMap({
 
     let cancelled = false;
 
+    // PUBLIC_URL, not a root-relative path: served by the API the app lives
+    // under /app/ (scripts/48), and '/geo/...' 404'd there while working
+    // fine on the dev server, where PUBLIC_URL is empty.
+    const base = process.env.PUBLIC_URL || '';
     Promise.all([
-      fetch('/geo/tx_fema_zones.simplified.geojson').then(r => r.json()),
-      fetch('/geo/tx_streams.tagged.geojson').then(r => r.json()),
+      fetch(`${base}/geo/tx_fema_zones.simplified.geojson`).then(r => r.json()),
+      fetch(`${base}/geo/tx_streams.tagged.geojson`).then(r => r.json()),
     ]).then(([zonesGeoJson, streamsGeoJson]) => {
       if (cancelled) return;
 

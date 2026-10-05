@@ -14,7 +14,9 @@ import { useCounties } from './hooks/useCounties';
 import { useHealth } from './hooks/useHealth';
 import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR } from './constants/severity';
 
-const API_BASE = process.env.REACT_APP_API_URL || 'http://localhost:8001';
+// `??`, not `||`: a build served by the API itself (scripts/48) sets this to
+// the empty string, meaning "same origin", which `||` would discard.
+const API_BASE = process.env.REACT_APP_API_URL ?? 'http://localhost:8001';
 
 export default function App() {
   const [selectedStation, setSelectedStation] = useState(null);
