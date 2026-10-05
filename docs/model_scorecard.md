@@ -119,6 +119,19 @@ creek that barely moves.
 
 ## What is not known
 
+- **How well the live system forecast before 2026-10-05.** Every number on
+  this page comes from rows built by `scripts/12` — the inputs the model was
+  trained on. Until 2026-10-05 the live API did not build those inputs: it
+  invented each gauge's long-term statistics from the last 48 hours, served
+  a drainage area of 0, and filled the upstream-gauge slots in a different
+  order and with different fallbacks than training. On one quiet gauge that
+  turned a correct 161.6 ft forecast into 180.5 ft. Fixed and verified
+  (`scripts/50`, `51`; a scan of all 84 inputs at 665 live gauges finds no
+  remaining systematic mismatch), and on a quiet day the median predicted
+  one-hour change across 715 live gauges fell from 0.063 to 0.016 ft. But
+  the live system's accuracy before that date was never what this page
+  reports, and was never measured.
+
 - **NWS's own false alarm rate on a comparable basis.** This blocks any
   "we over-warn less than NWS" claim. Not measured.
 - **Whether the 41 elevation-datum gauges could be modelled at all.**
@@ -176,6 +189,10 @@ maintenance has caught.
 | Class weights documented, never applied | CRITICAL recall 0.55 at T+6h; fixed in v7 |
 | `scripts/20` treated as "unseen" | every published F1 ~0.1 high; holdout now quoted |
 | Confidence read off class-weighted probabilities | v7 overstated HIGH+ confidence by ~0.09 |
+| Live API served long-term station statistics from 48 h, drainage area 0 | quiet gauges forecast to jump 20 ft in an hour live; training-row forecasts were fine |
+| Live upstream slots ordered and filled differently from training | the model saw upstream inputs it never learned (182 of 775 slots) |
+| Undefined NWS moderate/major stages filled with 15/20 ft | three official Houston gauges paged CRITICAL all night |
+| USGS sweep re-downloaded 48 h for 800 gauges each cycle | 503s blacked out 390 gauges in one sweep |
 | `~` unexpanded in the bundle export path | the pipeline "exported" 169 MB into a folder named `~` in the repo |
 | `except Exception → 500` in both `/forecast` handlers | swallowed deliberate statuses, relabelling a precise 422 refusal as "something broke" |
 
