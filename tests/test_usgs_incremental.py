@@ -103,3 +103,20 @@ def test_merge_trims_to_the_window_and_prefers_revised_values(api_module):
     assert min(times) >= NOW - timedelta(hours=48)
     assert times == sorted(times)
     assert float(pts[-1]["value"]) >= 9.0       # revised/new values win
+
+
+def test_raw_cache_survives_a_restart(api_module, usgs, tmp_path, monkeypatch):
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+    api_module.fetch_live_usgs_batch(["A"])
+    api_module.save_raw_iv()
+    api_module._RAW_IV.clear()                       # "restart"
+    assert api_module.load_raw_iv() == 1
+    api_module.fetch_live_usgs_batch(["A"])
+    assert usgs.calls[-1]["period"] == api_module.USGS_INCREMENTAL_PERIOD
+
+
+def test_unreadable_raw_cache_means_a_cold_start_not_a_crash(api_module, tmp_path, monkeypatch):
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "usgs_raw_iv.json").write_text("{ broken")
+    assert api_module.load_raw_iv() == 0

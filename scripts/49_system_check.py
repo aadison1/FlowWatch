@@ -221,7 +221,11 @@ def main() -> int:
         record("FAIL", "/severity/current", f"HTTP {e.code}")
     co, _ = get(base, "/counties", timeout=60)
     feats = (co.get("features") or co.get("geojson", {}).get("features") or []) if isinstance(co, dict) else []
-    record("PASS" if len(feats) == 254 else "FAIL", "/counties", f"{len(feats)} Texas counties (254 expected)")
+    # one feature per county that HAS a gauge (196 of Texas's 254); geometry
+    # is null by design — consumers join on fips
+    n_gauges = sum((f.get("properties") or {}).get("gauge_count", 0) for f in feats)
+    record("PASS" if len(feats) >= 190 and n_gauges >= args.min_stations else "FAIL", "/counties",
+           f"{len(feats)} gauged counties, {n_gauges} gauges")
     al, _ = get(base, "/alerts/dallas", timeout=120)
     record("PASS", "/alerts/dallas", f"{len(al.get('alerts', al)) if isinstance(al, (dict, list)) else '?'} at WARNING+")
     if not args.skip_slow:

@@ -1716,6 +1716,43 @@ USGS_INCREMENTAL_MAX_AGE_H = 3.0          # newer cache than this -> incremental
 USGS_WINDOW_H = 48
 
 
+def _raw_iv_path() -> Path:
+    return DATA_DIR / "cache" / "usgs_raw_iv.json"
+
+
+def save_raw_iv() -> None:
+    """Persist the per-site series so a restart is warm. Best effort: a
+    failure costs one cold sweep, never a crash."""
+    try:
+        with _RAW_IV_LOCK:
+            snapshot = dict(_RAW_IV)
+        path = _raw_iv_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(snapshot))
+        tmp.replace(path)
+    except OSError as e:
+        print(f"[usgs] raw cache not persisted ({e})")
+
+
+def load_raw_iv() -> int:
+    """
+    Reload the series a previous run saved. A restarted server used to start
+    cold: its first sweep asked USGS for 48 h at all 800 gauges at once —
+    exactly the load USGS answers with 503s — and 414 gauges stayed dark
+    until a later sweep. Entries too old to extend incrementally are simply
+    refetched in full, so a stale file is harmless.
+    """
+    try:
+        data = json.loads(_raw_iv_path().read_text())
+    except (OSError, json.JSONDecodeError):
+        return 0
+    with _RAW_IV_LOCK:
+        for sid, ts in data.items():
+            _RAW_IV.setdefault(sid, ts)
+    return len(data)
+
+
 def _ts_points(ts: dict) -> List[dict]:
     try:
         return list(ts["values"][0]["value"])
@@ -2835,6 +2872,7 @@ def run_statewide_forecast_refresh() -> None:
 
     with _STATEWIDE_CACHE_LOCK:
         _STATEWIDE_CACHE = result
+    save_raw_iv()
 
     # Persisting the cache is a nice-to-have (it survives a restart); the
     # in-memory copy above is what actually serves /forecast/statewide. This
@@ -2875,6 +2913,9 @@ def _run_startup_tasks() -> None:
     """Called once from the `_lifespan` context manager defined near the top
     of this file, at actual server startup (not at module-import time)."""
     global _STATEWIDE_CACHE
+    n = load_raw_iv()
+    if n:
+        print(f"[usgs] warm start: {n} gauges' recent readings reloaded")
     if STATEWIDE_CACHE_FILE.exists():
         try:
             cached = json.loads(STATEWIDE_CACHE_FILE.read_text())
@@ -2933,8 +2974,12 @@ def forecast_statewide():
 @app.get("/counties")
 def counties_geojson():
     """
-    GeoJSON FeatureCollection for all TX counties with current risk level.
-    Designed for Leaflet.js choropleth map integration.
+    GeoJSON FeatureCollection, one feature per Texas county that has at
+    least one gauge (196 of 254) — a county with no gauge has no reading to
+    report, and is absent rather than shown as safe. `geometry` is null by
+    design: consumers join on `fips` to their own boundary file (the bundle
+    does not carry the 460 MB of boundaries). The dashboard does not use this
+    endpoint; it rolls counties up from /forecast/statewide.
 
     Each feature includes both an overall worst-case severity across every
     gauge in the county AND an "official-only" worst-case computed from just
