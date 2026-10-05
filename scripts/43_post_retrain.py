@@ -19,6 +19,9 @@ What it runs, and why each one goes stale:
   32  per-gauge horizon profile   the API loads this to cap live confidence
   45  holdout F1                  the honest headline: post-cutoff rows only;
                                   publishes what /health and the badge show
+  50  station constants           the long-term statistics training used —
+  51  upstream layout             and its upstream slots; both REQUIRED in the
+                                  bundle, both stale after a dataset rebuild
   46  confidence calibration      fits the correction for the class-weighted
                                   classifier's inflated probabilities and
                                   writes it INTO the bundle (so before 27)
@@ -68,6 +71,10 @@ STEPS = [
     ("46", "confidence calibration (writes the correction into the bundle)",
      ["scripts/46_confidence_calibration.py", "models/forecast_model_xgb.pkl",
       "--labels", "old", "live", "--write-bundle"], 25),
+    ("50", "per-station training constants the API serves (train/serve parity)",
+     ["scripts/50_station_static_features.py"], 3),
+    ("51", "upstream slot layout the API fills like training (parity)",
+     ["scripts/51_upstream_layout.py"], 3),
     ("27", "runtime bundle export",
      ["scripts/27_export_runtime_bundle.py", "~/flowwatch-runtime"], 2),
 ]

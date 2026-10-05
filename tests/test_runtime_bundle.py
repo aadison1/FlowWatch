@@ -118,7 +118,7 @@ def test_post_retrain_covers_every_artefact_that_goes_stale():
     """
     seq = import_module("43_post_retrain")
     ids = {s[0] for s in seq.STEPS}
-    for needed in ("20", "18", "28", "29", "30", "32", "46", "27"):
+    for needed in ("20", "18", "28", "29", "30", "32", "46", "50", "51", "27"):
         assert needed in ids, f"post-retrain sequence is missing scripts/{needed}"
 
 
@@ -130,6 +130,7 @@ def test_post_retrain_runs_the_bundle_export_last():
     seq = import_module("43_post_retrain")
     order = [s[0] for s in seq.STEPS]
     assert order.index("32") < order.index("27")
+    assert order.index("50") < order.index("27") and order.index("51") < order.index("27")
     assert order.index("46") < order.index("27"), (
         "scripts/46 writes the confidence correction into the bundle; "
         "exporting first ships a bundle that overstates its confidence")
