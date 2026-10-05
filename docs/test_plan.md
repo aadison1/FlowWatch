@@ -20,6 +20,7 @@ except where a step says it needs the drive.
 | 1.4 | Cold start | `python3 scripts/48_serve.py` with the drive **unplugged** | "API ready" in < 60 s |
 | 1.5 | System check, fresh | `python3 scripts/49_system_check.py --skip-slow` right after start | only WARNs are the not-yet-landed sweep |
 | 1.6 | System check, warm | same, ~25 min later, without `--skip-slow` | 0 FAIL |
+| 1.7 | Train/serve parity | `FLOODWATCH_MODELS_DIR=~/flowwatch-runtime/models python3 scripts/53_feature_parity_scan.py` (drive) | exit 0: no feature out of range at > 10% of gauges |
 
 ## Day 2 — soak: leave it running 24 h
 
