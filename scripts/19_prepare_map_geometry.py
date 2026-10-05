@@ -39,6 +39,7 @@ OUT_DIR   = Path("web/public/geo")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 STREAMS_IN  = BOUND_DIR / "tx_streams.geojson"
+COUNTIES_IN = BOUND_DIR / "tx_counties.geojson"
 ZONES_IN    = BOUND_DIR / "tx_fema_flood_zones.geojson"
 BASIN_INFO  = NHD_DIR / "station_basin_info.json"
 
@@ -53,6 +54,7 @@ MANIFEST_OUT  = OUT_DIR / "geo_manifest.json"
 TX_ALBERS = "EPSG:3083"
 
 MAX_ZONE_STREAM_DIST_KM    = 20.0
+BORDER_KEEP_KM             = 5.0
 MAX_STREAM_STATION_DIST_KM = 40.0
 
 
@@ -160,6 +162,22 @@ def run():
 
     print("\n[2/5] Loading + tagging streams...")
     streams = gpd.read_file(STREAMS_IN)
+    # Clip to Texas. The NHD extract follows whole river basins across the
+    # state line, so the map used to draw 4,828 New Mexico segments — 4,672
+    # in the "no gauge nearby" colour, dense enough near Santa Fe to read as
+    # a flood colour, and 152 tagged to Texas gauges, which would paint New
+    # Mexico with a Texas forecast. This system is Texas-only (CLAUDE.md §2).
+    #
+    # Not a hard cut at the state line: Texas's borders ARE rivers (Sabine,
+    # Red, Rio Grande), and cutting there dropped border-river segments that
+    # Texas-side flood zones are tagged through — 128 zones lost their gauge.
+    # Whole segments within BORDER_KEEP_KM of Texas are kept.
+    texas = (gpd.read_file(COUNTIES_IN).to_crs(TX_ALBERS).dissolve()
+             .buffer(BORDER_KEEP_KM * 1000).to_crs(streams.crs))
+    n_before = len(streams)
+    streams = streams[streams.intersects(texas.iloc[0])].reset_index(drop=True)
+    print(f"  kept segments within {BORDER_KEEP_KM:g} km of Texas: "
+          f"{n_before} -> {len(streams)}")
     tagged_streams = tag_streams(streams, stations)
     n_huc8 = (tagged_streams["tag_method"] == "huc8").sum()
     n_fallback = (tagged_streams["tag_method"] == "nearest_fallback").sum()
@@ -170,6 +188,12 @@ def run():
 
     print("\n[3/5] Loading + tagging FEMA zones...")
     zones = gpd.read_file(ZONES_IN)
+    # Same basin-shaped extract as the streams: 2,300 of 5,799 zones were
+    # outside Texas. A zone that touches Texas is kept whole.
+    tx_exact = gpd.read_file(COUNTIES_IN).to_crs(zones.crs).dissolve().iloc[0].geometry
+    n_before = len(zones)
+    zones = zones[zones.intersects(tx_exact)].reset_index(drop=True)
+    print(f"  kept zones touching Texas: {n_before} -> {len(zones)}")
     tagged_zones = tag_zones(zones, tagged_streams)
     n_zone_tagged = int(tagged_zones["station_id"].notna().sum())
     print(f"  {len(tagged_zones)} zones: {n_zone_tagged} tagged, "
