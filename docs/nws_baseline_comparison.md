@@ -1294,6 +1294,48 @@ Only the stated probability changes. The call is still the weighted model's
 correction needs were never saved in the v7 bundle and were reconstructed
 from the sampling seed; `scripts/13` now saves them.
 
+## 5n. Train/serve parity, and why it does not need a retrain
+
+Running the live system overnight surfaced quiet gauges forecast to move
+20+ ft in an hour, which the same model did not do on those gauges'
+training rows. Two mismatches between how `scripts/12` built inputs for
+training and how the API built them live (CLAUDE.md gotcha 15b):
+
+- **Long-term station statistics** (hist_p10…p90, mean, std) came from the
+  last 48 h live instead of the gauge's whole record, and drainage area was
+  served as 0. `scripts/50` now ships the trained values.
+- **Upstream slots** were filled in pair order with real readings, where
+  training skipped pairs with no history file and, when a loaded upstream
+  had no reading in a window, substituted the station's own height with
+  `has_data` still 1 — 25% of all upstream training values. `scripts/51`
+  ships the layout training used and the API fills slots the same way.
+
+On a quiet day across 715 live gauges, the predicted one-hour change fell
+from a median 0.063 to 0.016 ft (p99 7.08 → 1.41 ft; gauges forecast to
+move > 5 ft, 12 → 3). `scripts/53` re-checks parity on demand.
+
+**Would fixing the training side help?** The has_data defect could instead
+be fixed in the dataset and the model retrained. `scripts/52` tested that
+without the 5-hour rebuild: the fallback rows are identifiable, so both
+encodings were trained on identical rows (80 affected official gauges,
+960k rows, 27% of upstream slot-rows rewritten), split and seeds:
+
+| | as trained | honest flag | Δ | seed noise |
+|---|---|---|---|---|
+| T+1h HIGH | 0.9385 | 0.9425 | +0.004 | 0.004 |
+| T+1h CRITICAL | 0.9655 | 0.9653 | −0.000 | 0.008 |
+| T+6h HIGH | 0.9140 | 0.9221 | +0.008 | 0.008 |
+| T+6h CRITICAL | 0.8451 | 0.8379 | −0.007 | 0.025 |
+
+Nothing clears its own noise except a +0.004 that only just does. **No
+retrain.** It also says why the serving fix was the right one: the model
+leans little on those slots, so what mattered was feeding it what it had
+learned, not re-teaching it. (This ablation's absolute F1s are higher than
+§5k's because it samples flood-heavy official gauges; only the deltas
+between its arms mean anything.)
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
