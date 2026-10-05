@@ -34,6 +34,7 @@ Usage:
 
 import json
 import math
+import re
 import os
 import sys
 import threading
@@ -2853,7 +2854,10 @@ def run_statewide_forecast_refresh() -> None:
             # Skipped, not fatal — a partial map beats none — but counted and
             # named. A bare `continue` here meant a code fault that broke
             # every station would present as an empty map with no reason.
-            failed.setdefault(f"{type(e).__name__}: {e}"[:160], []).append(sid)
+            # grouped with numbers masked, so 36 elevation gauges refused at
+            # 36 different heights read as one cause, not 36
+            key = re.sub(r"\d+(\.\d+)?", "#", f"{type(e).__name__}: {e}")[:160]
+            failed.setdefault(key, []).append(sid)
             continue
 
     phase["inference"] = time.time() - t
