@@ -1857,59 +1857,107 @@ def fetch_live_precip(icao: str) -> Optional[dict]:
     }
 
 
+IEM_ASOS_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
+PRECIP_BATCH_SIZE = 50
+
+
+def _hourly_precip_from_rows(rows: List[tuple], end: datetime) -> Optional[list]:
+    """
+    48 hourly precip totals (oldest first) from one station's (timestamp,
+    value) report strings, or None if there were no reports at all.
+
+    ASOS reports p01i every ~5min; script 12's historical pipeline does
+    `.resample("1h").sum()` over all sub-hourly reports in each clock hour, so
+    live has to sum here too — not just keep the latest reading — or these
+    features won't mean what the model was trained to expect (verified
+    against data/raw/precipitation/asos/*.parquet, which shows hourly maxes up
+    to 18in from exactly this summing). Shared by the single-station and the
+    batched fetch so the two cannot drift apart.
+    """
+    hourly = {}
+    for ts_str, val_str in rows:
+        try:
+            ts = datetime.strptime(ts_str.strip(), "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        try:
+            val = 0.0 if val_str.strip() in ("M", "T", "") else float(val_str)
+        except ValueError:
+            continue
+        hour_bucket = ts.replace(minute=0, second=0)
+        hourly[hour_bucket] = hourly.get(hour_bucket, 0.0) + val
+    if not hourly:
+        return None
+    # Contiguous 48-point series ending at the current hour, zero-filling any
+    # hour with no report (dry hours just aren't logged).
+    end_hour = end.replace(minute=0, second=0, microsecond=0, tzinfo=None)
+    return [hourly.get(end_hour - timedelta(hours=i), 0.0) for i in range(47, -1, -1)]
+
+
+def _parse_asos_csv(text: str) -> Dict[str, List[tuple]]:
+    """IEM ASOS CSV ("AUS,2026-07-13 20:45,0.02") -> {station: [(ts, value), ...]}."""
+    out: Dict[str, List[tuple]] = {}
+    lines = [l for l in text.strip().splitlines() if l and not l.startswith("#")]
+    for line in lines[1:]:                      # first line is the header
+        parts = line.split(",")
+        if len(parts) < 3:
+            continue
+        out.setdefault(parts[0].strip(), []).append((parts[1], parts[2]))
+    return out
+
+
+def _asos_request(stations: List[str], end: datetime, timeout: int):
+    import requests
+    start = end - timedelta(hours=48)
+    params = [("station", st) for st in stations] + list({
+        "data": "p01i",
+        "year1": start.year, "month1": start.month, "day1": start.day,
+        "year2": end.year, "month2": end.month, "day2": end.day,
+        "tz": "UTC", "format": "comma", "latlon": "no",
+        "direct": "no", "report_type": "1",
+    }.items())
+    r = requests.get(IEM_ASOS_URL, params=params, timeout=timeout)
+    r.raise_for_status()
+    return r.text
+
+
 def _fetch_live_precip_uncached(icao: str) -> Optional[list]:
     """Hit IEM's ASOS endpoint for the last 48h, return an hourly precip-inches
     list (oldest first, zero-filled for any missing hour) or None on failure."""
     try:
-        import requests
         end = _utcnow()
-        start = end - timedelta(hours=48)
-        r = requests.get(
-            "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py",
-            params={
-                "station": icao, "data": "p01i",
-                "year1": start.year, "month1": start.month, "day1": start.day,
-                "year2": end.year, "month2": end.month, "day2": end.day,
-                "tz": "UTC", "format": "comma", "latlon": "no",
-                "direct": "no", "report_type": "1",
-            },
-            timeout=20,
-        )
-        r.raise_for_status()
-        lines = [l for l in r.text.strip().splitlines() if not l.startswith("#")]
-        if len(lines) < 2:
-            return None
-
-        # lines look like: "AUS,2026-07-13 20:45,0.02" (or "M" for missing/none)
-        # ASOS reports p01i every ~5min; script 12's historical pipeline does
-        # `.resample("1h").sum()` over all sub-hourly reports in each clock
-        # hour, so live has to sum here too — not just keep the latest
-        # reading — or these features won't mean what the model was trained
-        # to expect (verified against data/raw/precipitation/asos/*.parquet,
-        # which shows hourly maxes up to 18in from exactly this summing).
-        hourly = {}
-        for line in lines[1:]:
-            parts = line.split(",")
-            if len(parts) < 3:
-                continue
-            ts_str, val_str = parts[1], parts[2]
-            try:
-                ts = datetime.strptime(ts_str.strip(), "%Y-%m-%d %H:%M")
-            except ValueError:
-                continue
-            val = 0.0 if val_str.strip() in ("M", "T", "") else float(val_str)
-            hour_bucket = ts.replace(minute=0, second=0)
-            hourly[hour_bucket] = hourly.get(hour_bucket, 0.0) + val
-
-        if not hourly:
-            return None
-
-        # Build a contiguous 48-point hourly series ending at the current hour,
-        # zero-filling any hour with no report (dry hours just aren't logged).
-        end_hour = end.replace(minute=0, second=0, microsecond=0)
-        return [hourly.get(end_hour - timedelta(hours=i), 0.0) for i in range(47, -1, -1)]
+        rows = _parse_asos_csv(_asos_request([icao], end, timeout=20)).get(icao)
+        return _hourly_precip_from_rows(rows, end) if rows else None
     except Exception:
         return None
+
+
+def _fetch_live_precip_batch(icaos: List[str]) -> Dict[str, list]:
+    """
+    The same series for many ASOS stations in a few requests.
+
+    A statewide sweep needs ~150 ASOS stations, and fetching them one request
+    at a time with a politeness delay was the slowest part of a sweep that
+    ran ~20 min against a 15-min interval. IEM's endpoint takes repeated
+    `station=` parameters and returns one CSV keyed by station. Stations that
+    a batch does not return are simply absent here; the caller falls back to
+    the single-station fetch for them.
+    """
+    out: Dict[str, list] = {}
+    end = _utcnow()
+    for i in range(0, len(icaos), PRECIP_BATCH_SIZE):
+        chunk = icaos[i:i + PRECIP_BATCH_SIZE]
+        try:
+            by_station = _parse_asos_csv(_asos_request(chunk, end, timeout=90))
+        except Exception as e:
+            print(f"[precip] batch of {len(chunk)} failed ({e}); falling back per station")
+            continue
+        for icao in chunk:
+            series = _hourly_precip_from_rows(by_station.get(icao) or [], end)
+            if series is not None:
+                out[icao] = series
+        time.sleep(1.0)
+    return out
 
 
 def _prefetch_precip_for_stations(station_ids: List[str], delay_s: float = 0.15) -> None:
@@ -1931,7 +1979,15 @@ def _prefetch_precip_for_stations(station_ids: List[str], delay_s: float = 0.15)
         if icao:
             icaos.add(icao)
 
-    for icao in icaos:
+    stale = [icao for icao in sorted(icaos)
+             if (_PRECIP_CACHE.get(icao) is None
+                 or (time.time() - _PRECIP_CACHE[icao][0]) >= _PRECIP_CACHE_TTL_S)]
+    for icao, hourly in _fetch_live_precip_batch(stale).items():
+        _PRECIP_CACHE[icao] = (time.time(), hourly)
+
+    # Whatever the batch did not return, the old way — so a batch failure
+    # costs speed, never coverage.
+    for icao in stale:
         cached = _PRECIP_CACHE.get(icao)
         if cached is not None and (time.time() - cached[0]) < _PRECIP_CACHE_TTL_S:
             continue
@@ -2521,9 +2577,16 @@ def run_statewide_forecast_refresh() -> None:
     global _STATEWIDE_CACHE
 
     station_ids = list(STAGES.keys())
+    # Per-phase timing. A full sweep was measured at ~20 min against a 15-min
+    # interval, and which phase owns that time decides what to optimise —
+    # IEM's rate limit, USGS batching, or 800 x 24 single-row predicts.
+    phase, t = {}, time.time()
     _prefetch_upstream_live_for_stations(station_ids)
+    phase["upstream"], t = time.time() - t, time.time()
     _prefetch_precip_for_stations(station_ids)
+    phase["precip"], t = time.time() - t, time.time()
     live_batch = fetch_live_usgs_batch(station_ids)
+    phase["usgs"], t = time.time() - t, time.time()
 
     snapshot: Dict[str, dict] = {}
     for sid in station_ids:
@@ -2587,6 +2650,10 @@ def run_statewide_forecast_refresh() -> None:
             }
         except Exception:
             continue
+
+    phase["inference"] = time.time() - t
+    print("[statewide] phases: " + ", ".join(f"{k} {v:.0f}s" for k, v in phase.items())
+          + f" — {len(snapshot)}/{len(station_ids)} stations forecast")
 
     # How many gauges each county HAS, not how many made it into this
     # snapshot. A station with no live data is omitted above, so without this
