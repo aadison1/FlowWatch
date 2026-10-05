@@ -1972,6 +1972,22 @@ _PRECIP_CACHE_TTL_S = 900              # 15 min — IEM rate-limits aggressively
                                         # so refetching more often adds nothing.
 
 
+# "No data" is cached too, briefly. Profiled 2026-10-05: 81% of a sweep's
+# forecast phase was IEM requests made one at a time inside the per-gauge
+# loop, because an ASOS station with no reports returned None, None was never
+# cached, and every gauge mapped to that station asked again — every sweep.
+# A shorter TTL than for real data, so a transient failure is retried soon.
+_PRECIP_NEG_TTL_S = 600
+
+
+def _precip_cache_fresh(icao: str, now: float) -> bool:
+    cached = _PRECIP_CACHE.get(icao)
+    if cached is None:
+        return False
+    ttl = _PRECIP_CACHE_TTL_S if cached[1] is not None else _PRECIP_NEG_TTL_S
+    return (now - cached[0]) < ttl
+
+
 def fetch_live_precip(icao: str) -> Optional[dict]:
     """
     Fetch the last 48h of hourly precipitation (inches) for one ASOS station
@@ -1982,14 +1998,15 @@ def fetch_live_precip(icao: str) -> Optional[dict]:
     repeated calls.
     """
     now = time.time()
-    cached = _PRECIP_CACHE.get(icao)
-    if cached is not None and (now - cached[0]) < _PRECIP_CACHE_TTL_S:
-        hourly = cached[1]
-    else:
-        hourly = _fetch_live_precip_uncached(icao)
+    if _precip_cache_fresh(icao, now):
+        hourly = _PRECIP_CACHE[icao][1]
         if hourly is None:
             return None
+    else:
+        hourly = _fetch_live_precip_uncached(icao)
         _PRECIP_CACHE[icao] = (now, hourly)
+        if hourly is None:
+            return None
 
     arr = np.array(hourly, dtype=float)
     n = len(arr)
@@ -2135,21 +2152,16 @@ def _prefetch_precip_for_stations(station_ids: List[str], delay_s: float = 0.15)
         if icao:
             icaos.add(icao)
 
-    stale = [icao for icao in sorted(icaos)
-             if (_PRECIP_CACHE.get(icao) is None
-                 or (time.time() - _PRECIP_CACHE[icao][0]) >= _PRECIP_CACHE_TTL_S)]
+    stale = [icao for icao in sorted(icaos) if not _precip_cache_fresh(icao, time.time())]
     for icao, hourly in _fetch_live_precip_batch(stale).items():
         _PRECIP_CACHE[icao] = (time.time(), hourly)
 
     # Whatever the batch did not return, the old way — so a batch failure
     # costs speed, never coverage.
     for icao in stale:
-        cached = _PRECIP_CACHE.get(icao)
-        if cached is not None and (time.time() - cached[0]) < _PRECIP_CACHE_TTL_S:
+        if _precip_cache_fresh(icao, time.time()):
             continue
-        hourly = _fetch_live_precip_uncached(icao)
-        if hourly is not None:
-            _PRECIP_CACHE[icao] = (time.time(), hourly)
+        _PRECIP_CACHE[icao] = (time.time(), _fetch_live_precip_uncached(icao))
         time.sleep(delay_s)
 
 

@@ -40,3 +40,15 @@ def test_batched_fetch_matches_single_station_fetch(api_module, monkeypatch):
         assert batch[icao] == api_module._fetch_live_precip_uncached(icao)
     # a station the batch did not return is absent, so the caller falls back
     assert "XXX" not in batch
+
+
+def test_a_station_with_no_data_is_asked_once_not_once_per_gauge(api_module, monkeypatch):
+    """81% of a sweep's forecast phase was re-asking IEM about silent stations."""
+    calls = []
+    monkeypatch.setattr(api_module, "_fetch_live_precip_uncached",
+                        lambda icao: calls.append(icao) or None)
+    api_module._PRECIP_CACHE.pop("ZZZ", None)
+    for _ in range(5):                      # five gauges mapped to one silent station
+        assert api_module.fetch_live_precip("ZZZ") is None
+    assert calls == ["ZZZ"]
+    api_module._PRECIP_CACHE.pop("ZZZ", None)
