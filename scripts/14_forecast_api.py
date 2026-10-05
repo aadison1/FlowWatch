@@ -258,6 +258,70 @@ def load_horizon_reliability() -> Dict[str, dict]:
 BUNDLE      = load_forecast_model()
 LSTM_BUNDLE = load_lstm_model()
 STAGES = load_stages()
+
+
+def load_static_features() -> Dict[str, dict]:
+    """
+    Per-gauge constants exactly as the model was trained on them
+    (scripts/50 reads them off the training dataset): the long-term height
+    percentiles, mean and spread, drainage area, elevation.
+
+    Without this file the API made them up, and the model was served inputs
+    it never saw in training: hist_* from the last 48 h instead of the
+    gauge's record (Piney Ck: hist_std 0.015 ft live vs 3.35 trained) and a
+    drainage area of 0. On that gauge the same model forecast 161.6 ft from a
+    training row and 180.5 ft live — a 20 ft rise in an hour on a quiet day.
+    Missing file -> the old fallbacks, loudly.
+    """
+    import pandas as pd
+    path = DATA_DIR / "raw" / "station_static_features.csv"
+    try:
+        df = pd.read_csv(path, dtype={"station_id": str})
+    except (OSError, ValueError):
+        print(f"[static] {path} missing — serving 48 h stand-ins for long-term station "
+              f"statistics, which the model was NOT trained on (run scripts/50)")
+        return {}
+    out = {}
+    for rec in df.to_dict("records"):
+        sid = _norm_sid(rec.pop("station_id"))
+        out[sid] = {k: float(v) for k, v in rec.items() if pd.notna(v)}
+    return out
+
+
+STATIC_FEATURES = load_static_features()
+
+
+def load_upstream_layout() -> Optional[Dict[str, list]]:
+    """scripts/51's record of the upstream slots training used; None (and a
+    loud warning) when absent, in which case slots follow pair order."""
+    import pandas as pd
+    path = DATA_DIR / "raw" / "upstream_training_layout.csv"
+    try:
+        df = pd.read_csv(path, dtype={"station_id": str, "upstream_id": str})
+    except (OSError, ValueError):
+        print(f"[upstream] {path} missing — upstream slots follow pair order, which "
+              f"is NOT how the model was trained at every gauge (run scripts/51)")
+        return None
+    out: Dict[str, list] = {}
+    for rec in df.sort_values(["station_id", "slot"]).to_dict("records"):
+        out.setdefault(_norm_sid(rec["station_id"]), []).append({
+            "upstream_id": _usgs_site(rec["upstream_id"]),
+            "travel_h": float(rec["travel_h"]),
+            # learned mostly from scripts/12's own-height fallback: serve that
+            "fallback": float(rec["frac_fallback"]) > 0.5,
+        })
+    return out
+
+
+UPSTREAM_LAYOUT = load_upstream_layout()
+
+
+def _upstream_slots(station_id: str, lookup_id: str) -> list:
+    if UPSTREAM_LAYOUT is not None:
+        return UPSTREAM_LAYOUT.get(_norm_sid(station_id), [])
+    return [{"upstream_id": _usgs_site(uw["upstream_id"]),
+             "travel_h": float(uw.get("travel_time_h", 6)), "fallback": False}
+            for uw in (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]]
 HORIZON_RELIABILITY = load_horizon_reliability()
 
 
@@ -644,8 +708,9 @@ def build_forecast_features(reading: GaugeReading) -> dict:
     pct_rank = (h - (action * 0.6)) / max((major - action * 0.6), 0.001) if major and action else 0.5
     pct_rank = float(np.clip(pct_rank, 0.0, 1.0))
 
-    # Static station info from stages file
-    stage_meta = STAGES.get(sid, {})
+    # Static station info: the training constants (scripts/50) over the
+    # stages file
+    stage_meta = {**STAGES.get(sid, {}), **STATIC_FEATURES.get(_norm_sid(sid), {})}
     drain_area = float(stage_meta.get("drainage_area_sq_mi") or 0)
 
     feats = {
@@ -2193,8 +2258,9 @@ def _prefetch_upstream_live_for_stations(station_ids: List[str]) -> None:
     all_upstream_ids = set()
     for sid in station_ids:
         lookup_id = sid.lstrip("0") or sid
-        for uw in (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]:
-            all_upstream_ids.add(_usgs_site(uw["upstream_id"]))
+        for slot in _upstream_slots(sid, lookup_id):
+            if not slot["fallback"]:
+                all_upstream_ids.add(slot["upstream_id"])
 
     to_fetch = [
         uid for uid in all_upstream_ids
@@ -2238,23 +2304,28 @@ def _live_precip_and_upstream_features(
             feats[col] = 0.0
         feats["has_precip_data"] = 0.0
 
-    # Upstream gauges (mirrors script 12's add_upstream_features)
-    upstream_pairs = (UPSTREAM_PAIRS.get(lookup_id) or [])[:3]
-    upstream_ids = [_usgs_site(uw["upstream_id"]) for uw in upstream_pairs]
+    # Upstream gauges, slot by slot exactly as scripts/12 filled them for
+    # training (UPSTREAM_LAYOUT, from scripts/51) — which gauge sits in each
+    # slot, and whether the model learned that slot from real readings or
+    # from scripts/12's own-height fallback.
+    layout = _upstream_slots(station_id, lookup_id)
+    upstream_ids = [slot["upstream_id"] for slot in layout if not slot["fallback"]]
     upstream_live = fetch_live_usgs_batch_cached(upstream_ids) if upstream_ids else {}
 
     surge_flag = 0.0
     for i in range(1, 4):
         prefix = f"up{i}"
-        if i <= len(upstream_pairs):
-            uw = upstream_pairs[i - 1]
-            up_id = _usgs_site(uw["upstream_id"])
-            up_live = upstream_live.get(up_id)
-            travel = uw.get("travel_time_h", 6)
-            up_action = uw.get("action_stage", action_stage)
-        else:
-            up_live, travel, up_action = None, 0.0, action_stage
-
+        slot = layout[i - 1] if i <= len(layout) else None
+        if slot is None:
+            # no upstream series in training: own rate and maxima, has_data 0
+            feats[f"{prefix}_height"]   = current
+            feats[f"{prefix}_rate_3h"]  = rate_3h
+            feats[f"{prefix}_max_6h"]   = max_12h
+            feats[f"{prefix}_max_24h"]  = max_24h
+            feats[f"{prefix}_travel_h"] = 0.0
+            feats[f"{prefix}_has_data"] = 0.0
+            continue
+        up_live = None if slot["fallback"] else upstream_live.get(slot["upstream_id"])
         if up_live and up_live.get("heights_1h"):
             up_h = np.array(up_live["heights_1h"], dtype=float)
             up_curr  = float(np.nanmean(up_h[-3:]))
@@ -2263,17 +2334,23 @@ def _live_precip_and_upstream_features(
             feats[f"{prefix}_rate_3h"]  = up_curr - up_prev3
             feats[f"{prefix}_max_6h"]   = float(np.nanmax(up_h[-6:]))
             feats[f"{prefix}_max_24h"]  = float(np.nanmax(up_h[-24:])) if len(up_h) >= 24 else float(np.nanmax(up_h))
-            feats[f"{prefix}_travel_h"] = float(travel)
-            feats[f"{prefix}_has_data"] = 1.0
+            # surge is judged against the UPSTREAM gauge's own action stage,
+            # as scripts/12 does, falling back to this station's
+            up_action = _get_stage(slot["upstream_id"], "action_stage")
+            if up_action is None:
+                up_action = action_stage
             if up_action is not None and up_curr >= up_action:
                 surge_flag = 1.0
         else:
+            # scripts/12's in-slot fallback: a loaded upstream with no reading
+            # in the window reads as this station's height, rate 0 (NaN, then
+            # fillna), maxima = current — and has_data stays 1
             feats[f"{prefix}_height"]   = current
-            feats[f"{prefix}_rate_3h"]  = rate_3h
-            feats[f"{prefix}_max_6h"]   = max_12h
-            feats[f"{prefix}_max_24h"]  = max_24h
-            feats[f"{prefix}_travel_h"] = 0.0
-            feats[f"{prefix}_has_data"] = 0.0
+            feats[f"{prefix}_rate_3h"]  = 0.0
+            feats[f"{prefix}_max_6h"]   = current
+            feats[f"{prefix}_max_24h"]  = current
+        feats[f"{prefix}_travel_h"] = slot["travel_h"]
+        feats[f"{prefix}_has_data"] = 1.0
 
     feats["upstream_surge_flag"] = surge_flag
     return feats
@@ -2310,14 +2387,17 @@ def build_features_from_live_series(
     min_12h = float(np.nanmin(h[-12:])) if len(h) >= 12 else current
     min_24h = float(np.nanmin(h[-24:])) if len(h) >= 24 else current
 
-    # Historical percentiles from the 48hr window (best available in real-time)
-    hist_p10  = float(np.percentile(h, 10))
-    hist_p25  = float(np.percentile(h, 25))
-    hist_p50  = float(np.percentile(h, 50))
-    hist_p75  = float(np.percentile(h, 75))
-    hist_p90  = float(np.percentile(h, 90))
-    hist_mean = float(np.nanmean(h))
-    hist_std  = float(np.nanstd(h))
+    # Long-term station statistics, as trained (scripts/50). The 48 h window
+    # is only a last resort for a gauge with no training record: it is NOT
+    # what the model learned these features as (load_static_features()).
+    static = STATIC_FEATURES.get(_norm_sid(station_id), {})
+    hist_p10  = static.get("hist_p10",  float(np.percentile(h, 10)))
+    hist_p25  = static.get("hist_p25",  float(np.percentile(h, 25)))
+    hist_p50  = static.get("hist_p50",  float(np.percentile(h, 50)))
+    hist_p75  = static.get("hist_p75",  float(np.percentile(h, 75)))
+    hist_p90  = static.get("hist_p90",  float(np.percentile(h, 90)))
+    hist_mean = static.get("hist_mean", float(np.nanmean(h)))
+    hist_std  = static.get("hist_std",  float(np.nanstd(h)))
 
     stages = STAGES.get(station_id, {})
     action   = _get_stage(station_id, "action_stage")
@@ -2325,8 +2405,11 @@ def build_features_from_live_series(
     moderate = _get_stage(station_id, "moderate_stage")
     major    = _get_stage(station_id, "major_stage")
 
-    depth_above_action = current - action if action is not None else 0.0
-    n_above_action = float(np.sum(h >= action)) / len(h) if action is not None else 0.0
+    # scripts/12 measures these against the action stage, or, where NWS set
+    # none, against the gauge's long-term 75th percentile (else 10 ft)
+    action_ref = action if action is not None else (hist_p75 if static else 10.0)
+    depth_above_action = current - action_ref
+    n_above_action = float(np.sum(h >= action_ref)) / len(h)
     pct_rank = float(np.clip((current - hist_p10) / max(hist_p90 - hist_p10, 0.001), 0.0, 1.0))
     accel = rate_1h - (prev_1h - prev_3h)
 
@@ -2340,7 +2423,7 @@ def build_features_from_live_series(
     hour  = ts.hour
     year  = ts.year
 
-    stage_meta = STAGES.get(station_id, {})
+    stage_meta = {**STAGES.get(station_id, {}), **static}
     drain_area = float(stage_meta.get("drainage_area_sq_mi") or 0)
 
     feats = {

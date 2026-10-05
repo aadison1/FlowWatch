@@ -39,6 +39,12 @@ FILES = [
     (DATA_DIR / "raw/nhd/upstream_pairs.json",                 "data/raw/nhd/upstream_pairs.json",                 False),
     (DATA_DIR / "raw/precipitation/asos/_usgs_to_asos_map.csv", "data/raw/precipitation/asos/_usgs_to_asos_map.csv", False),
     (DATA_DIR / "raw/gauge_horizon_reliability.csv",           "data/raw/gauge_horizon_reliability.csv",           False),
+    # Required: without it the model is served long-term station statistics
+    # it was never trained on (scripts/50 explains what that did).
+    (DATA_DIR / "raw/station_static_features.csv",             "data/raw/station_static_features.csv",             True),
+    # Required for the same reason: which upstream gauge fills each slot as
+    # training filled it (scripts/51).
+    (DATA_DIR / "raw/upstream_training_layout.csv",            "data/raw/upstream_training_layout.csv",            True),
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
     (DATA_DIR / "holdout_validation.json",                     "data/holdout_validation.json",                     False),
 ]
