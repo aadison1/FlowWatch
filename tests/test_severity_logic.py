@@ -174,7 +174,7 @@ def test_cv_phase_is_checkpointed():
     src = Path("scripts/13_train_forecast_model.py").read_text()
     assert "forecast_cv.checkpoint.pkl" in src
     assert "CV already checkpointed, skipping" in src
-    assert src.count("joblib.dump(cv_metrics, cv_checkpoint_path)") == 1
+    assert src.count("atomic_dump(cv_metrics, cv_checkpoint_path)") == 1
 
 
 # ─── Confidence under class weighting (scripts/46) ──────────────────────────
