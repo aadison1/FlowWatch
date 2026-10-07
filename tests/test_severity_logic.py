@@ -239,3 +239,23 @@ def test_offline_scripts_and_api_agree_on_delta_bundles(api_module):
 
     b = {"height_target": "delta", "horizon_models_reg": {1: Fixed()}}
     assert np.allclose(train.predict_height(b, "reg", 1, None, [12.0, 5.0]), [12.4, 4.8])
+
+
+def test_a_failed_checkpoint_write_leaves_the_previous_one_intact(tmp_path, monkeypatch):
+    """ENOSPC mid-dump truncated v8's only checkpoint on 2026-10-07."""
+    import joblib
+    from importlib import import_module
+    train = import_module("13_train_forecast_model")
+    ckpt = tmp_path / "c.pkl"
+    train.atomic_dump({"h": 1}, ckpt)
+
+    def full_disk(obj, path, *a, **k):
+        open(path, "wb").write(b"partial")
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(train.joblib, "dump", full_disk)
+    try:
+        train.atomic_dump({"h": 2}, ckpt)
+    except OSError:
+        pass
+    monkeypatch.undo()
+    assert joblib.load(ckpt) == {"h": 1}

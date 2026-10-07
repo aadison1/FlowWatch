@@ -47,7 +47,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 train_mod = import_module("13_train_forecast_model")
 
 MODELS_DIR = Path("models")
-CKPT = Path(".local_checkpoints/height_delta.checkpoint.pkl")
+# On the external drive, not the laptop: the internal disk had ~3 GB free,
+# training pushes macOS swap (which lives on that disk) to ~6 GB, and the
+# first full run died with ENOSPC writing its T+2h checkpoint. If the drive
+# drops mid-run the final bundle cannot be saved to models/ either, so this
+# adds no new failure mode.
+CKPT = Path("models").resolve().parent / "checkpoints" / "height_delta.checkpoint.pkl"
 OUT = MODELS_DIR / "forecast_model_xgb_v8.pkl"
 
 
@@ -125,7 +130,7 @@ def main() -> int:
         del reg, y_tr, w_tr, pred, lo, hi, y_te, cur_te
         gc.collect()
         CKPT.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(done, CKPT)
+        train_mod.atomic_dump(done, CKPT)
         print(f"    ✓ checkpointed T+{h}h — peak RSS {train_mod._rss_mb()} MB")
 
     bundle = dict(base)
@@ -137,7 +142,7 @@ def main() -> int:
         "lineage": f"v8 = height models retrained on change-in-height (scripts/56) "
                    f"+ classifiers, scaler, calibration from {Path(args.base).name}",
     })
-    joblib.dump(bundle, OUT)
+    train_mod.atomic_dump(bundle, OUT)
     print(f"\n✓ Saved {OUT} (not deployed)")
     print(json.dumps({str(h): {k: round(v, 4) for k, v in e.items()}
                       for h, e in done["eval"].items()}, indent=2))

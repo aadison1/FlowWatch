@@ -439,7 +439,7 @@ def train_xgboost(
             "f1_std":   round(float(np.std(fold_f1s)), 4) if fold_f1s else None,
             "n_folds":  len(fold_maes),
         }
-        joblib.dump(cv_metrics, cv_checkpoint_path)
+        atomic_dump(cv_metrics, cv_checkpoint_path)
         assert_storage_present(f"end of CV horizon T+{h}h")
 
     # ── Final production model: trained on ALL of train_df, evaluated on
@@ -548,7 +548,7 @@ def train_xgboost(
         gc.collect()
 
         try:
-            joblib.dump({
+            atomic_dump({
                 "horizon_models_reg": horizon_models_reg,
                 "horizon_models_cls": horizon_models_cls,
                 "horizon_models_q10": horizon_models_q10,
@@ -646,7 +646,7 @@ def train_xgboost(
     }
 
     out_path = MODELS_DIR / "forecast_model_xgb.pkl"
-    joblib.dump(bundle, out_path)
+    atomic_dump(bundle, out_path)
     print(f"\n  ✓ Saved XGBoost bundle to {out_path}")
 
     if checkpoint_path.exists():
@@ -1155,6 +1155,22 @@ def assert_storage_present(where: str) -> None:
                 f"checkpoints in {LOCAL_CHECKPOINT_DIR}/ let this resume "
                 f"rather than restart."
             )
+
+
+def atomic_dump(obj, path) -> None:
+    """
+    joblib.dump to a temp file, then rename over the target.
+
+    Dumping straight onto a checkpoint path means a failed write destroys the
+    previous good checkpoint along with the new one: on 2026-10-07 a full
+    disk (macOS swap had eaten it) interrupted the T+2h save of v8's height
+    retrain, and the T+1h checkpoint underneath it was left truncated —
+    EOFError, an hour of training gone. A rename is atomic on one filesystem.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    joblib.dump(obj, tmp)
+    tmp.replace(path)
 
 
 def predict_height(bundle: dict, kind: str, h: int, X, current) -> np.ndarray:
