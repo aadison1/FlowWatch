@@ -49,9 +49,14 @@ HORIZONS = (1, 6)
 
 
 def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--model", default=str(MODELS_DIR / "forecast_model_xgb.pkl"))
+    ap.add_argument("--out", default=str(OUT_FILE))
+    args = ap.parse_args()
     cutoff = pd.Timestamp(json.loads(
         (MODELS_DIR / "forecast_training_summary.json").read_text())["train_test_cutoff"])
-    b = joblib.load(MODELS_DIR / "forecast_model_xgb.pkl")
+    b = joblib.load(args.model)
     fc = b["feature_cols"]
     rows = []
     files = sorted(f for f in DATASET_DIR.glob("*.parquet") if not f.name.startswith("."))
@@ -77,9 +82,9 @@ def main() -> int:
         if (i + 1) % 100 == 0:
             print(f"  {i+1}/{len(files)}")
     out = pd.DataFrame(rows)
-    OUT_FILE.write_text(out.to_csv(index=False))
+    Path(args.out).write_text(out.to_csv(index=False))
     poor = out[out.status == "POOR"].sort_values("skill_1h")
-    print(f"\n✓ {len(out)} gauges scored on post-cutoff rows -> {OUT_FILE}")
+    print(f"\n✓ {len(out)} gauges scored on post-cutoff rows -> {args.out}")
     print(f"  skill at T+1h: median {out.skill_1h.median():.3f}; "
           f"at T+6h: median {out.skill_6h.median():.3f}")
     print(f"  POOR (worse than persistence at T+1h): {len(poor)}")

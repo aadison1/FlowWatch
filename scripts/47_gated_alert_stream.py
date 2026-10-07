@@ -84,8 +84,8 @@ def persisted(flag: np.ndarray, hours: np.ndarray, k: int) -> np.ndarray:
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bundle", action="append", required=True, help="label=path")
-    ap.add_argument("--calibration", default="data/confidence_calibration.json",
-                    help="scripts/46 output; adds a '<label>_cal' variant for the last bundle")
+    ap.add_argument("--calibration", default=None,
+                    help="optional scripts/46 JSON; adds a '<label>_cal' variant for the last bundle")
     ap.add_argument("--floors", default="0,25")
     ap.add_argument("--persist", default="1,2",
                     help="consecutive hourly runs a call must hold before it pages; "
@@ -104,9 +104,20 @@ def main():
     bundles = {k: joblib.load(v) for k, v in bundles.items()}
     last = list(bundles)[-1]
 
-    variants = {k: (k, None) for k in bundles}
-    cal_path = Path(args.calibration)
-    if cal_path.exists():
+    # Each bundle is gated with the confidence correction it carries — what
+    # the API serves (scripts/14 reported_probability). A bundle without one
+    # is read raw. --calibration adds a "<last>_cal" variant from a
+    # scripts/46 JSON, for testing a correction not yet written into a bundle.
+    def own_correction(b):
+        c = b.get("class_prior_correction")
+        if not c:
+            return None
+        return {int(h): (np.array(c["multiplier"][h]),
+                         a if isinstance(a, dict) else {"high": a, "low": a})
+                for h, a in c["alpha"].items()}
+    variants = {k: (k, own_correction(b)) for k, b in bundles.items()}
+    cal_path = Path(args.calibration) if args.calibration else None
+    if cal_path is not None and cal_path.is_file():
         c = json.loads(cal_path.read_text())
         # an early scripts/46 stored one exponent per horizon; it now stores
         # one for HIGH+ calls and one for the rest
