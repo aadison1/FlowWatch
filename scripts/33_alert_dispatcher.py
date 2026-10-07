@@ -185,6 +185,20 @@ def triggering_horizon(station: dict, min_code: int, max_horizon: int):
     return best, peak
 
 
+def upstream_trigger(st: dict, args, h, peak):
+    """
+    With --upstream-wave, a gauge whose own forecast does not trip is still
+    paged (HIGH, as a 1 h call) when the API reports an official gauge above it
+    in moderate flooding and rising fast (docs §5q, Kerr County 2025: the model
+    read Hunt in record flood and forecast Kerrville three hours downstream to
+    rise five feet). Returns (horizon, peak_code, wave-or-None).
+    """
+    wave = st.get("upstream_wave") if getattr(args, "upstream_wave", False) else None
+    if h is None and wave:
+        return 1, max(peak, SEV_CODE["HIGH"]), wave
+    return h, peak, None
+
+
 def candidates(sweep: dict, args, min_code: int) -> list:
     """Cheap statewide triage — full detail is fetched only for what trips."""
     out = []
@@ -194,9 +208,11 @@ def candidates(sweep: dict, args, min_code: int) -> list:
         if args.counties and (st.get("county_code") or "") not in args.counties:
             continue
         h, peak = triggering_horizon(st, min_code, args.max_horizon)
+        h, peak, wave = upstream_trigger(st, args, h, peak)
         if h is None:
             continue
-        out.append({"station_id": sid, "horizon": h, "peak_code": peak, "summary": st})
+        out.append({"station_id": sid, "horizon": h, "peak_code": peak, "summary": st,
+                    "upstream_wave": wave})
     return out
 
 
@@ -231,10 +247,11 @@ def collect_direct(args, min_code: int) -> list:
             if args.official_only and st.get("threshold_confidence") != "official":
                 continue
             h, peak = triggering_horizon(st, min_code, args.max_horizon)
+            h, peak, wave = upstream_trigger(st, args, h, peak)
             if h is None:
                 continue
             out.append({"station_id": sid, "horizon": h, "peak_code": peak,
-                        "detail": st, "county": fips})
+                        "detail": st, "county": fips, "upstream_wave": wave})
     return out, polled, failed
 
 
@@ -426,7 +443,7 @@ def decide_clear(episode: dict, clear_polls: int) -> bool:
 # ── event construction ────────────────────────────────────────────
 
 def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="",
-                low_confidence=False, probability=None):
+                low_confidence=False, probability=None, upstream=None):
     name = (detail or {}).get("station_name") or sid
     lead = "now" if horizon == 0 else f"in {horizon}h"
     conf_txt = f"{conf:.0f}% confidence" if conf is not None else "confidence unknown"
@@ -467,6 +484,18 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
             "NEW":        f"{severity} flooding forecast {lead} at {name} ({conf_txt}).{caveat}",
             "ESCALATION": f"Escalated to {severity} {lead} at {name} ({conf_txt}).{caveat}",
         }
+    if upstream:
+        # Routed, not forecast: say what was seen upstream, not a probability
+        # the model never gave. Travel time is not quoted — the network's
+        # estimate said 7 h for a crest that took 3 (Hunt to Kerrville).
+        up = (f"{upstream.get('upstream_name') or upstream.get('upstream_id')} is in moderate "
+              f"flooding ({upstream['height_ft']:.1f} ft, moderate stage "
+              f"{upstream['moderate_stage_ft']:.1f}) and rose {upstream['rise_3h_ft']:.1f} ft in 3 h")
+        msgs = {
+            "NEW":        f"FLOOD WAVE UPSTREAM of {name}: {up}. This gauge's own forecast "
+                          f"has not caught it; expect rising water within hours.{caveat}",
+            "ESCALATION": f"FLOOD WAVE UPSTREAM of {name}: {up}.{caveat}",
+        }
     msgs.update({
         "REMINDER":   f"Still {severity} at {name} ({conf_txt}) — episode ongoing.{caveat}",
         "ALL_CLEAR":  f"{name} has dropped below alert threshold.{extra}",
@@ -480,6 +509,8 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
         "horizon_hours": horizon,
         "confidence_pct": conf,
         "flood_probability_pct": probability,
+        "trigger": "upstream_wave" if upstream else "forecast",
+        "upstream_wave": upstream,
         "horizon_reliability": reliability or {},
         "message": msgs[kind],
         "low_confidence": bool(low_confidence),
@@ -524,6 +555,12 @@ def main():
                          "they produce most unsupported alerts)")
     ap.add_argument("--counties", default="", help="comma-separated FIPS, e.g. 48113")
     ap.add_argument("--renotify-hours", type=float, default=6.0)
+    ap.add_argument("--upstream-wave", action="store_true",
+                    help="also page a gauge when an official gauge upstream of it is in "
+                         "moderate flooding and rising >= 6 ft in 3 h, even if its own "
+                         "forecast has not tripped (docs §5q: +2 CRITICAL and +2 "
+                         "fast-rising floods warned an hour ahead for 11 extra false "
+                         "pages statewide over 2.6 years). Off by default: a policy call")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="a NEW long-horizon HIGH must hold this long before it "
                          "pages (0 = page on first sight). Never delays CRITICAL "
@@ -644,9 +681,9 @@ def main():
         # confidence on a healthy gauge — suppressing that would have been
         # exactly the wrong failure.
         probability = (alert_probability(detail, horizon, severity)
-                       if args.alert_on == "probability" else None)
+                       if args.alert_on == "probability" and not c.get("upstream_wave") else None)
         if (args.alert_on == "severity" and conf is not None and conf < args.min_confidence
-                and severity != "CRITICAL"):
+                and severity != "CRITICAL" and not c.get("upstream_wave")):
             print(f"    .. {sid} {severity} held: {conf:.0f}% confidence "
                   f"below floor ({args.min_confidence:.0f}%)")
             continue
@@ -687,7 +724,7 @@ def main():
             continue
         dispatch(build_event(kind, sid, detail, horizon, severity, conf,
                              reliability, low_confidence=low_confidence,
-                             probability=probability), args)
+                             probability=probability, upstream=c.get("upstream_wave")), args)
         fired += 1
 
     # A held call that is no longer at threshold was a flicker: forget it —

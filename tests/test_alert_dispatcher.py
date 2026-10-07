@@ -369,3 +369,47 @@ def test_a_page_from_a_stale_or_dark_gauge_says_so():
     assert "stopped reporting while the river was rising" in e["message"]
     ok = {"station_name": "X", "data_quality": {"status": "OK"}}
     assert "NOTE" not in d.build_event("NEW", "x", ok, 3, "HIGH", 50.0, {}, probability=30.0)["message"]
+
+
+# ─── Upstream flood wave (§5q, Kerr County 2025) ─────────────────────────────
+
+from types import SimpleNamespace
+
+WAVE = {"upstream_id": "08165500", "upstream_name": "Guadalupe Rv at Hunt, TX",
+        "height_ft": 25.9, "moderate_stage_ft": 12.0, "rise_3h_ft": 17.9, "est_travel_h": 7.0}
+
+
+def _quiet_station(wave=None):
+    return {"threshold_confidence": "official", "county_code": "48265",
+            "current_severity": "NONE", "upstream_wave": wave,
+            "hourly": [{"h": h, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0} for h in range(1, 7)]}
+
+
+def _args(**kw):
+    base = dict(official_only=True, counties=set(), max_horizon=6, upstream_wave=False)
+    return SimpleNamespace(**{**base, **kw})
+
+
+def test_an_upstream_wave_pages_only_when_switched_on():
+    sweep = {"stations": {"08166200": _quiet_station(WAVE)}}
+    assert d.candidates(sweep, _args(), d.SEV_CODE["HIGH"]) == []
+    got = d.candidates(sweep, _args(upstream_wave=True), d.SEV_CODE["HIGH"])
+    assert len(got) == 1 and got[0]["upstream_wave"] == WAVE
+    assert got[0]["peak_code"] == d.SEV_CODE["HIGH"] and got[0]["horizon"] == 1
+
+
+def test_no_wave_no_page_and_a_forecast_trip_is_not_relabelled():
+    assert d.candidates({"stations": {"x": _quiet_station()}}, _args(upstream_wave=True),
+                        d.SEV_CODE["HIGH"]) == []
+    st = _quiet_station(WAVE)
+    st["hourly"][1].update(severity_code=3, p_mod=0.6)
+    got = d.candidates({"stations": {"x": st}}, _args(upstream_wave=True), d.SEV_CODE["HIGH"])
+    assert got[0]["upstream_wave"] is None          # its own forecast tripped first
+
+
+def test_an_upstream_wave_page_says_what_was_seen_upstream():
+    ev = d.build_event("NEW", "08166200", {"station_name": "Guadalupe Rv at Kerrville, TX"},
+                       1, "HIGH", None, {}, upstream=WAVE)
+    assert ev["trigger"] == "upstream_wave"
+    assert "Hunt" in ev["message"] and "17.9 ft in 3 h" in ev["message"]
+    assert "chance" not in ev["message"]            # no probability the model never gave

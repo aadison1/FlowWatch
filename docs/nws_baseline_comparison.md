@@ -1692,7 +1692,9 @@ extrapolation limit, not a missing input. v9 is kept on the drive as
 
 What does reach Kerrville and Comfort ahead of onset is the dispatcher-level
 upstream-wave rule above (2 and 3 h) — routing, not forecasting — which is
-the remaining lever, with its measured cost.
+the remaining lever, with its measured cost. It is built and off by default:
+every forecast reports `upstream_wave`, and `scripts/33 --upstream-wave` pages
+on it (`docs/alerting.md`).
 
 ---
 

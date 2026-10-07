@@ -316,6 +316,52 @@ def load_upstream_layout() -> Optional[Dict[str, list]]:
 UPSTREAM_LAYOUT = load_upstream_layout()
 
 
+# A flood wave upstream (docs §5q, Kerr County 2025): an official gauge in this
+# gauge's upstream slots at or above ITS moderate stage and rising at least
+# this much over 3 h. Measured on unseen time with scripts/47 --rules
+# prob20upf6: +2 CRITICAL and +2 fast-rising floods warned an hour ahead for
+# 11 extra false pages statewide; without the rise requirement, slow lowland
+# rivers doubled false pages. Reported on every forecast; it pages only when
+# the dispatcher is run with --upstream-wave.
+UPSTREAM_WAVE_RISE_FT = 6.0
+
+
+def upstream_wave(station_id: str, feats: dict) -> Optional[Dict[str, Any]]:
+    """
+    The upstream gauge flooding hardest above this one, read from the same
+    up{k}_* inputs the model gets (training's slot layout), or None. A slot
+    served from this gauge's own height (layout fallback) is not an upstream
+    reading and is skipped.
+    """
+    if not feats:
+        return None
+    best = None
+    for k, slot in enumerate(_upstream_slots(station_id, _norm_sid(station_id).lstrip("0")), start=1):
+        if slot.get("fallback") or not feats.get(f"up{k}_has_data"):
+            continue
+        uid = slot["upstream_id"]
+        st = STAGES.get(uid) or {}
+        mod = st.get("moderate_stage")
+        if st.get("source") not in ("nws", "nws_spatial") or mod is None or pd_isna(mod):
+            continue
+        h, rise = feats.get(f"up{k}_height"), feats.get(f"up{k}_rate_3h")
+        if h is None or rise is None or h < mod or rise < UPSTREAM_WAVE_RISE_FT:
+            continue
+        if best is None or rise > best["rise_3h_ft"]:
+            best = {"upstream_id": uid, "upstream_name": st.get("station_name", ""),
+                    "height_ft": round(float(h), 2), "moderate_stage_ft": float(mod),
+                    "rise_3h_ft": round(float(rise), 2),
+                    "est_travel_h": slot.get("travel_h")}
+    return best
+
+
+def pd_isna(v) -> bool:
+    try:
+        return v != v
+    except Exception:
+        return False
+
+
 def _upstream_slots(station_id: str, lookup_id: str) -> list:
     if UPSTREAM_LAYOUT is not None:
         return UPSTREAM_LAYOUT.get(_norm_sid(station_id), [])
@@ -653,6 +699,10 @@ class ForecastResponse(BaseModel):
     max_reliable_horizon_h: Optional[int] = None  # furthest horizon at least half this
                                     # gauge's past floods gave notice for; None = unknown.
                                     # 0 means even T+1h is not supported by its history.
+    upstream_wave: Optional[Dict[str, Any]] = None  # an official gauge upstream in
+                                    # moderate flooding and rising fast (§5q); see
+                                    # upstream_wave(). Informational unless the
+                                    # dispatcher runs with --upstream-wave.
     emergency_services_payload: Dict[str, Any]  # Dallas County EM compatible
 
 
@@ -1523,6 +1573,7 @@ def run_forecast(
         threshold_confidence=threshold_confidence,
         data_quality=data_quality,
         max_reliable_horizon_h=_max_reliable_horizon(sid),
+        upstream_wave=upstream_wave(sid, feats),
         emergency_services_payload=em_payload,
     )
 
@@ -3082,7 +3133,8 @@ STATEWIDE_REFRESH_INTERVAL_S = 900
 #   3 — added county_roster (gauges a county HAS, vs those in this snapshot)
 #   4 — added horizon_profile_source (own vs borrowed from neighbours)
 #   5 — added per-hour p_mod / p_maj (flood probability; the dispatcher pages on it)
-STATEWIDE_SNAPSHOT_SCHEMA = 5
+#   6 — added upstream_wave (an official upstream gauge flooding and rising, §5q)
+STATEWIDE_SNAPSHOT_SCHEMA = 6
 
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
@@ -3165,6 +3217,7 @@ def run_statewide_forecast_refresh() -> None:
                 # than drawing it in confident green.
                 "data_status": dq.get("status"),
                 "gauge_dark_while_rising": dq.get("gauge_dark_while_rising", False),
+                "upstream_wave": fc.upstream_wave,
                 "hourly": [
                     {
                         "h": hf.horizon_hours,

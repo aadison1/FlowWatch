@@ -635,3 +635,19 @@ def test_a_bundle_with_upstream_inputs_gets_them_in_the_api(client, api_module, 
     body = _post_forecast(client, current_height_ft=6.0, rate_1h=0.2)
     assert len(body["hourly_forecast"]) == 6
     assert width["cols"] == len(b["feature_cols"]) + 6
+
+
+def test_upstream_wave_needs_an_official_gauge_flooding_and_rising_fast(api_module, monkeypatch):
+    up = "09999999"
+    monkeypatch.setitem(api_module.STAGES, up, {"source": "nws", "moderate_stage": 12.0,
+                                                "station_name": "Upstream gauge"})
+    monkeypatch.setattr(api_module, "UPSTREAM_LAYOUT",
+                        {api_module._norm_sid("00000001"): [
+                            {"upstream_id": up, "travel_h": 7.0, "fallback": False}]})
+    feats = {"up1_has_data": 1.0, "up1_height": 25.9, "up1_rate_3h": 17.9}
+    w = api_module.upstream_wave("00000001", feats)
+    assert w["upstream_id"] == up and w["rise_3h_ft"] == 17.9
+    assert api_module.upstream_wave("00000001", {**feats, "up1_rate_3h": 2.0}) is None   # slow
+    assert api_module.upstream_wave("00000001", {**feats, "up1_height": 11.0}) is None   # below moderate
+    monkeypatch.setitem(api_module.STAGES, up, {"source": "calibrated", "moderate_stage": 12.0})
+    assert api_module.upstream_wave("00000001", feats) is None                           # estimated stages
