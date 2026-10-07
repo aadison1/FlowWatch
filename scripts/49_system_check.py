@@ -251,7 +251,15 @@ def main() -> int:
     record("PASS" if len(feats) >= 190 and n_gauges >= args.min_stations else "FAIL", "/counties",
            f"{len(feats)} gauged counties, {n_gauges} gauges")
     al, _ = get(base, "/alerts/dallas", timeout=120)
-    record("PASS", "/alerts/dallas", f"{len(al.get('alerts', al)) if isinstance(al, (dict, list)) else '?'} at WARNING+")
+    # The response is counts plus official/estimated lists. This used to
+    # print len() of the response dict — its 9 keys — as "9 at WARNING+"
+    # on a day with no alerts at all.
+    if isinstance(al, dict) and "alert_count" in al:
+        record("PASS", "/alerts/dallas",
+               f"{al['alert_count']} at WARNING+ ({al.get('official_alert_count', '?')} official) "
+               f"of {al.get('gauges_checked', '?')} gauges checked")
+    else:
+        record("FAIL", "/alerts/dallas", "response has no alert_count")
     if not args.skip_slow:
         try:
             cf, took = get(base, f"/counties/{DALLAS_FIPS}/forecast", timeout=240)
