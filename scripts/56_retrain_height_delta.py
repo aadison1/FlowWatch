@@ -91,31 +91,38 @@ def main() -> int:
         if h in done["reg"] and h in done["q10"] and h in done["q90"]:
             continue
         train_mod.assert_storage_present(f"T+{h}h")
-        tr = np.flatnonzero(ok[h][:split])
-        te = split + np.flatnonzero(ok[h][split:])
-        y_tr = tgt[h][tr] - cur[tr]
-        print(f"\n  T+{h}h: {len(tr):,} train rows")
+        # No fancy indexing: X[rows] copies 6.1M x 84 floats (2 GB) on top of
+        # X itself, and that is what got the first run SIGKILLed partway
+        # through T+1h. Train on the contiguous slice instead and give rows
+        # without a valid target weight 0 (their label is a placeholder) —
+        # the fit is identical, the copy never happens.
+        Xtr, Xte = X[:split], X[split:]                   # views
+        w_tr = ok[h][:split].astype(np.float32)
+        y_tr = np.where(ok[h][:split], tgt[h][:split] - cur[:split], 0.0).astype(np.float32)
+        te = ok[h][split:]
+        print(f"\n  T+{h}h: {int(w_tr.sum()):,} train rows")
         reg = xgb.XGBRegressor(**params)
-        reg.fit(X[tr], y_tr, verbose=False)
-        pred = reg.predict(X[te]) + cur[te]
-        mae_new = float(np.mean(np.abs(pred - tgt[h][te])))
-        mae_old = float(np.mean(np.abs(base["horizon_models_reg"][h].predict(X[te]) - tgt[h][te])))
-        mae_persist = float(np.mean(np.abs(cur[te] - tgt[h][te])))
+        reg.fit(Xtr, y_tr, sample_weight=w_tr, verbose=False)
+        y_te, cur_te = tgt[h][split:][te], cur[split:][te]
+        pred = reg.predict(Xte)[te] + cur_te
+        mae_new = float(np.mean(np.abs(pred - y_te)))
+        mae_old = float(np.mean(np.abs(base["horizon_models_reg"][h].predict(Xte)[te] - y_te)))
+        mae_persist = float(np.mean(np.abs(cur_te - y_te)))
         print(f"    MAE on the held-out 20%: v7 {mae_old:.4f}  v8 {mae_new:.4f}  "
               f"persistence {mae_persist:.4f} ft")
         done["reg"][h] = reg
         for q, name in ((0.1, "q10"), (0.9, "q90")):
             qm = xgb.XGBRegressor(**{**params, "n_estimators": 400},
                                   objective="reg:quantileerror", quantile_alpha=q)
-            qm.fit(X[tr], y_tr, verbose=False)
+            qm.fit(Xtr, y_tr, sample_weight=w_tr, verbose=False)
             done[name][h] = qm
-        lo = done["q10"][h].predict(X[te]) + cur[te]
-        hi = done["q90"][h].predict(X[te]) + cur[te]
-        cover = float(np.mean((tgt[h][te] >= np.minimum(lo, hi)) & (tgt[h][te] <= np.maximum(lo, hi))))
+        lo = done["q10"][h].predict(Xte)[te] + cur_te
+        hi = done["q90"][h].predict(Xte)[te] + cur_te
+        cover = float(np.mean((y_te >= np.minimum(lo, hi)) & (y_te <= np.maximum(lo, hi))))
         print(f"    80% interval coverage: {cover:.3f}")
         done["eval"][h] = {"mae_v7": mae_old, "mae_v8": mae_new, "mae_persistence": mae_persist,
                            "interval_coverage": cover}
-        del reg, y_tr, pred, lo, hi
+        del reg, y_tr, w_tr, pred, lo, hi, y_te, cur_te
         gc.collect()
         CKPT.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(done, CKPT)
