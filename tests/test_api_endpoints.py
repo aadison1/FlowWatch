@@ -32,7 +32,7 @@ def test_health(client, api_module):
     assert "official_validation" in body
 
 
-def test_official_validation_reports_only_nws_stage_gauges(api_module, tmp_path, monkeypatch):
+def test_official_validation_never_serves_the_scripts20_backtest(api_module, tmp_path, monkeypatch):
     """
     /health's headline F1 has to be the one measured on gauges with real NWS
     flood stages, not the all-gauge mean. The all-gauge figure averages in
@@ -55,10 +55,9 @@ def test_official_validation_reports_only_nws_stage_gauges(api_module, tmp_path,
     (tmp_path / "backtest_results.json").write_text(json.dumps(backtest))
     monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
 
-    got = api_module._load_official_validation()
-    assert got["high_f1"] == 0.866
-    assert got["critical_f1"] == 0.851
-    assert "NWS" in got["population"]
+    # scripts/20's rows read ~0.1 F1 high (§5k): with only a backtest on
+    # disk, no figure is served at all rather than an optimistic one.
+    assert api_module._load_official_validation() == {}
 
 
 def test_official_validation_is_empty_without_a_backtest(api_module, tmp_path, monkeypatch):
@@ -482,9 +481,23 @@ def test_official_validation_prefers_the_chronological_holdout(api_module, tmp_p
     assert "after the training cutoff" in got["population"]
     assert "holdout" in got["method"]
 
-    # an unreadable holdout file falls back rather than blanking the badge
+    # an unreadable holdout serves nothing — never scripts/20's optimistic figure
     (tmp_path / "holdout_validation.json").write_text("{ nope")
-    assert api_module._load_official_validation()["high_f1"] == 0.926
+    assert api_module._load_official_validation() == {}
+
+
+def test_alert_validation_reports_the_dispatcher_default_stream(api_module, tmp_path, monkeypatch):
+    """The badge states what the dispatcher delivers, with its lead time."""
+    stream = {"combined": {"live_prob20_floor25": {
+        "far": 0.4685, "alerts_per_gauge_year": 0.677, "false_per_gauge_year": 0.317,
+        "floods": 304, "warned": 304, "median_lead_h": 4.0,
+        "warned_1h_before": 0.9178, "warned_3h_before": 0.651}}}
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+    assert api_module._load_alert_validation() == {}
+    (tmp_path / "combined_stream_live.json").write_text(json.dumps(stream))
+    got = api_module._load_alert_validation()
+    assert (got["warned_1h_before"], got["median_lead_h"], got["false_alarm_rate"]) == (0.918, 4.0, 0.469)
+    assert "20%" in got["rule"]
 
 
 def test_an_undefined_nws_stage_is_never_reached(api_module, client, monkeypatch):

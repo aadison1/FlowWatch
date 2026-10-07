@@ -427,27 +427,25 @@ function ModelBadge({ health }) {
 
   const family = String(health.model_type || '').split('_')[0] || 'Model';
 
-  // Prefer HIGH F1 on gauges with real NWS flood stages. This badge used to
-  // show mean_severity_f1, which averages those together with the ~434
-  // gauges whose stages this project estimates — a number our own docs say
-  // not to quote (docs/fallback_threshold_calibration.md §7). If the API
-  // can't supply the official figure, the badge shows the model family
-  // alone rather than falling back to the misleading one.
-  const v = health.official_validation;
-  const f1 = typeof v?.high_f1 === 'number' ? v.high_f1.toFixed(2) : null;
-  // The API serves the chronological-holdout figure when it has one and
-  // otherwise scripts/20's, which reads ~0.1 F1 higher than forecasting
-  // unseen time does (docs §5k). Say which, rather than let them look alike.
-  const unseen = /holdout/i.test(v?.method || '');
+  // What the system delivers, not how a component scores: the dispatcher's
+  // default stream on unseen time — floods paged an hour ahead, median lead,
+  // false alarm rate (scripts/47 --combined). It used to show the severity
+  // classifier's HIGH F1, which stopped setting displayed severity in v8,
+  // and could fall back to scripts/20's figures, which read ~0.1 F1 high.
+  // Without the measured record it shows the model family alone.
+  const a = health.alert_validation;
+  const have = typeof a?.warned_1h_before === 'number';
+  const pct = (x) => `${Math.round(100 * x)}%`;
 
   return (
     <span
       title={
         `${health.model_type} · ${health.stations_with_stages} stations` +
         (health.mean_height_mae_ft ? ` · height MAE ${health.mean_height_mae_ft} ft` : '') +
-        (f1 ? `\nHIGH F1 ${f1} / CRITICAL F1 ${v.critical_f1.toFixed(2)} at T+1h, on ${v.population}` +
-              (v.method ? `\nMeasured by: ${v.method}` : '')
-            : '')
+        (have ? `\nAlerts ${a.rule}: ${pct(a.warned_1h_before)} of ${a.floods} floods paged ≥ 1 h ahead, ` +
+                `median lead ${a.median_lead_h} h, ${pct(a.false_alarm_rate)} of pages false alarms` +
+                `\nMeasured by: ${a.method}`
+              : '')
       }
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 'var(--s2)',
@@ -459,10 +457,10 @@ function ModelBadge({ health }) {
       <span style={{ fontFamily: 'var(--font-label)', letterSpacing: '0.08em' }}>
         {family.toUpperCase()}
       </span>
-      {f1 && (
+      {have && (
         <span className="num" style={{ color: 'var(--silt-dim)' }}>
-          HIGH F1 {f1}
-          <span style={{ opacity: 0.7 }}> · NWS-stage gauges{unseen ? ', unseen time' : ''}</span>
+          {pct(a.warned_1h_before)} of floods paged ≥1 h ahead · {pct(a.false_alarm_rate)} false
+          <span style={{ opacity: 0.7 }}> · unseen time</span>
         </span>
       )}
     </span>

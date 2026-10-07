@@ -400,7 +400,7 @@ if summary_path.exists():
 def _load_official_validation() -> dict:
     """
     HIGH/CRITICAL F1 at T+1h on gauges with real NWS flood stages, from the
-    last scripts/20 run.
+    chronological holdout (scripts/45 --publish).
 
     `mean_severity_f1` averages every gauge together, including the ~434
     whose flood stages this project estimates — it is not the number to put
@@ -429,28 +429,38 @@ def _load_official_validation() -> dict:
         except (json.JSONDecodeError, KeyError, TypeError, OSError):
             pass
 
-    path = DATA_DIR / "backtest_results.json"
-    if not path.exists():
-        return {}
+    # No scripts/20 fallback: its figures read ~0.1 F1 high (§5k), and an
+    # optimistic number under a "validation" label is worse than none.
+    return {}
+
+
+# The dispatcher's default stream (page at a 20% chance of moderate flooding,
+# official gauges, scripts/33 defaults), as scripts/47 --combined measured it
+# on unseen time. This — not a classifier F1 — is what the system delivers
+# to an emergency manager, so it is what the dashboard badge states.
+ALERT_STREAM_KEY = "live_prob20_floor25"
+
+
+def _load_alert_validation() -> dict:
+    path = DATA_DIR / "combined_stream_live.json"
     try:
-        with open(path) as f:
-            by_source = json.load(f).get("by_threshold_source", {})
-        h1 = (by_source.get("nws") or {}).get("1")
-        if not h1:
-            return {}
+        d = json.loads(path.read_text())
+        r = d["combined"][ALERT_STREAM_KEY]
         return {
-            "population": "gauges with official NWS flood stages",
-            "method":     "scripts/20 backtest rows (optimistic — see §5k)",
-            "horizon_h":  1,
-            "high_f1":     round(h1["HIGH"]["f1"], 3),
-            "critical_f1": round(h1["CRITICAL"]["f1"], 3),
-            "rows":        h1.get("n"),
+            "rule":              "page at a 20% chance of moderate flooding (official-stage gauges)",
+            "method":            "scripts/47 --combined, on time after the training cutoff",
+            "floods":            r["floods"],
+            "warned_1h_before":  round(r["warned_1h_before"], 3),
+            "median_lead_h":     r["median_lead_h"],
+            "false_alarm_rate":  round(r["far"], 3),
+            "alerts_per_gauge_year": round(r["alerts_per_gauge_year"], 2),
         }
-    except (json.JSONDecodeError, KeyError, TypeError, OSError):
+    except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
         return {}
 
 
 OFFICIAL_VALIDATION = _load_official_validation()
+ALERT_VALIDATION = _load_alert_validation()
 
 
 # ─── FastAPI Setup ────────────────────────────────────────────────────────────
@@ -2674,6 +2684,7 @@ def health():
         # user-facing.
         "mean_severity_f1":     TRAINING_SUMMARY.get("mean_severity_f1",   "N/A"),
         "official_validation":  OFFICIAL_VALIDATION,
+        "alert_validation":     ALERT_VALIDATION,
         "version": "1.0.0",
     }
 

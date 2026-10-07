@@ -33,9 +33,11 @@ Gating defaults are set from this project's own measurements rather than taste:
                     with estimated stages generated 75% of every alert the
                     model raised on a river that never left its banks.
   --min-severity    HIGH. Below that is not a callout.
-  --min-confidence  25%. Interacts with the horizon-reliability caps added
-                    2026-09-21: a T+6h call at a creek that floods in two
-                    hours is served at ~30% confidence and will not page.
+  --min-confidence  25%, severity mode only (--alert-on severity). Interacts
+                    with the horizon-reliability caps added 2026-09-21: a T+6h
+                    call at a creek that floods in two hours is served at ~30%
+                    confidence and will not page. Probability mode has no
+                    confidence floor: the probability is the confidence.
   --confirm-minutes 60, at horizons >= 4 h. v7's class-weighted classifier
                     flickers into HIGH six hours out; a new long-horizon HIGH
                     must hold for an hour before it pages. Never delays
@@ -45,7 +47,7 @@ Expected volume, measured not guessed (§5p, scripts/47 --combined: this
 dispatcher's stream with these defaults, v8): about 0.68 alert episodes per
 official gauge per year, 0.32 of them false; 92% of floods paged at least
 an hour ahead, median lead 4 h. NWS's moderate+ river warnings run
-0.32/gauge-yr at the same gauges. If this dispatcher is producing
+0.32/gauge-yr at the same gauges (26.7% false, median lead 11.8 h). If this dispatcher is producing
 dramatically more than that, something is wrong -- check --stats.
 
 Sinks are opt-in except the audit log. Nothing leaves this machine unless a
@@ -131,7 +133,8 @@ def save_state(path: Path, state: dict) -> None:
 # severity (the pre-2026-10-07 behaviour, --alert-on severity). On unseen
 # time at NWS's 336 gauges (scripts/47 --combined, docs §5p), tau = 0.20
 # warns 91.8% of floods >= 1 h ahead with a 4 h median lead at 46.9% false
-# alarms — more warning and fewer false alarms than paging on severity.
+# alarms — more warning at the same false alarm rate as paging on severity
+# (79.6% warned >= 1 h ahead, 2 h median, 46.8% false).
 ALERT_TAU = None
 
 
@@ -523,10 +526,10 @@ def main():
     ap.add_argument("--renotify-hours", type=float, default=6.0)
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="a NEW long-horizon HIGH must hold this long before it "
-                         "pages (0 = page on first sight). Never delays CRITICAL. "
-                         "60 measured by scripts/47: with it, v7 at T+6h runs "
-                         "41.8%% FAR / 0.822 POD / 0.58 alerts per gauge-yr "
-                         "against v5's 43.5%% / 0.816 / 0.67 (docs §5l)")
+                         "pages (0 = page on first sight). Never delays CRITICAL "
+                         "or a call under --confirm-min-horizon. Part of the "
+                         "default stream measured by scripts/47 --combined "
+                         "(docs §5p)")
     ap.add_argument("--confirm-min-horizon", type=int, default=4,
                     help="calls at horizons below this are never delayed")
     ap.add_argument("--clear-polls", type=int, default=2,

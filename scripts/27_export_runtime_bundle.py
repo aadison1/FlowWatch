@@ -47,6 +47,7 @@ FILES = [
     (DATA_DIR / "raw/upstream_training_layout.csv",            "data/raw/upstream_training_layout.csv",            True),
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
     (DATA_DIR / "holdout_validation.json",                     "data/holdout_validation.json",                     False),
+    (DATA_DIR / "combined_stream_live.json",                   "data/combined_stream_live.json",                   False),
 ]
 
 OPTIONAL_NOTE = {
@@ -58,10 +59,12 @@ OPTIONAL_NOTE = {
         "every gauge reports horizon UNKNOWN without it, and a 6-hour forecast "
         "at a flash-prone creek is served at full confidence (scripts/32, docs 5d)",
     "data/backtest_results.json":
-        "the dashboard's HIGH F1 badge renders nothing without it",
+        "not read by the API; kept for reference",
     "data/holdout_validation.json":
-        "the badge falls back to scripts/20's figures, which read ~0.1 F1 "
-        "higher than forecasting unseen time (scripts/45, docs 5k)",
+        "/health carries no severity F1 without it (scripts/45 --publish)",
+    "data/combined_stream_live.json":
+        "the dashboard badge shows the model family alone, without the "
+        "measured alert record (scripts/47 --combined)",
 }
 
 
