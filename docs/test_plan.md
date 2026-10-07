@@ -41,6 +41,7 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 - [ ] Map freshness label reports the **older** of the two layers
 - [ ] Search finds Trinity Rv at Dallas, Buffalo Bayou, Blanco at Wimberley
 - [ ] Forecast panel: staff gauge, all 6 hours, depth, confidence, interval, severity source
+- [ ] An hour the classifier escalated shows ▲; an hour where it disagrees shows ◆ with its call
 - [ ] An estimated-stage gauge is visibly marked as estimated
 - [ ] A LIMITED-horizon gauge (e.g. White Rk Ck) shows its reliable horizon
 - [ ] Counties panel: Dallas shows "N of 18 in this sweep", worst gauge first
@@ -57,6 +58,8 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 | 4.3 | Webhook end to end | run a local receiver (`python3 -m http.server` won't do — use `nc -l 9999`) and `--webhook http://localhost:9999` | payload arrives, contains TX-FloodForecast-1.0 |
 | 4.4 | Stale sweep refusal | stop the API's refresh (or wait out a USGS outage) | dispatcher exits 3, says why |
 | 4.5 | County that can't be polled | `--counties 48113,99999` | exits non-zero naming 99999, still dispatches Dallas |
+| 4.5b | Severity rule in force | `curl localhost:8001/live/08057000` | `severity_source` is `height-forecast` or `classifier-escalated` (hybrid default) |
+| 4.5c | Rule comparison still holds | `python3 scripts/47_gated_alert_stream.py --bundle v8=models/forecast_model_xgb.pkl --rules shipped,heightconf,hybridconf --combined --floors 25 --stations-from data/nws_false_alarm_rate.json` (drive, ~30 min) | hybrid ≥ 90% of floods warned ≥ 1 h ahead, FAR ≈ 50%; height FAR ≈ 20% |
 | 4.6 | Persistence rule | `pytest tests/test_alert_dispatcher.py -k confirm` and read a dry-run log for "held for confirmation" | long-horizon HIGH held, CRITICAL and < 4 h never |
 
 ## Day 5 — failure injection
@@ -74,12 +77,18 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 Every number in `docs/model_scorecard.md` and the pitch must trace to a log
 or JSON produced by a script on the v7 bundle. Go line by line:
 
-- [ ] Holdout F1 table → `data/holdout_v7.json` / `logs/post_retrain_45.log`
+- [ ] Holdout F1 table → `data/holdout_live.json` / `logs/post_retrain_45.log`
+- [ ] Height accuracy (v8) → `models/forecast_model_xgb.pkl` `height_models_eval`, `data/raw/gauge_model_skill_v8.csv`
+- [ ] Severity rules on unseen time → `data/severity_rule_holdout.json` (scripts/57)
+- [ ] Dispatcher stream, lead by kind of flood → `data/combined_stream_bykind_v8.json` (scripts/47 --combined)
+- [ ] Height-confidence calibration → `data/height_confidence_calibration.json` (scripts/58)
 - [ ] Episode FAR/POD → `data/episode_false_alarms.json`
 - [ ] Model vs NWS → `data/gated_alert_stream_nws336.json` + `data/nws_false_alarm_rate.json`
 - [ ] Calibration → `data/confidence_calibration.json`
 - [ ] Three named floods → `logs/post_retrain_18.log` (and they are **in-sample** — say so)
 - [ ] Nothing anywhere quotes `scripts/20` numbers as performance
+- [ ] No false-alarm or detection figure is quoted without its lead time
+- [ ] The named-flood lead times (scripts/18, 34) are called in-sample wherever quoted
 
 ## Day 7 — hosting (needs a decision first)
 
