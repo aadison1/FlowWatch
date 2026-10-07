@@ -136,16 +136,24 @@ def fig_probability_calibration():
 def fig_height_error_by_horizon():
     ev = joblib.load("models/forecast_model_xgb.pkl")["height_models_eval"]
     hs = sorted(ev)
-    series = [("v8: forecasts the change", S1, [ev[h]["mae_v8"] for h in hs]),
-              ("v7: forecast the height", S2, [ev[h]["mae_v7"] for h in hs]),
-              ("persistence: no change", S3, [ev[h]["mae_persistence"] for h in hs])]
+    # Whatever model versions the bundle recorded (v7/v8, and v9 once built),
+    # newest first; the newest is drawn in the first palette slot.
+    versions = sorted({k[4:] for k in ev[hs[0]] if k.startswith("mae_v")},
+                      key=lambda v: int(v[1:]), reverse=True)
+    what = {"v7": "forecast the height", "v8": "forecasts the change",
+            "v9": "change + upstream vs its stages"}
+    palette = [S1, S2, S3, INK2]
+    series = [(f"{v}: {what.get(v, '')}".rstrip(": "), palette[i], [ev[h][f"mae_{v}"] for h in hs])
+              for i, v in enumerate(versions[:3])]
+    series.append(("persistence: no change", palette[len(series)], [ev[h]["mae_persistence"] for h in hs]))
+    newest = versions[0]
     fig, ax = plt.subplots(figsize=(6.4, 4.2), dpi=200)
     for label, color, ys in series:
         ax.plot(hs, ys, color=color, linewidth=2, marker="o", markersize=7,
                 markeredgecolor=SURFACE, markeredgewidth=2, label=label)
         ax.annotate(label, (hs[-1], ys[-1]), textcoords="offset points", xytext=(8, -3),
                     fontsize=8, color=INK)
-    style(ax, "v8 height error beats persistence at every horizon",
+    style(ax, f"{newest} height error beats persistence at every horizon",
           "Hours ahead", "Mean absolute error (ft)")
     ax.legend(loc="upper left", fontsize=8, frameon=False, labelcolor=INK)
     ax.set_xticks(hs)
@@ -156,9 +164,10 @@ def fig_height_error_by_horizon():
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "height_error_by_horizon.png")
     plt.close(fig)
-    write_csv("height_error_by_horizon", ["horizon_h", "v8_mae_ft", "v7_mae_ft", "persistence_mae_ft"],
-              [[h, round(ev[h]["mae_v8"], 4), round(ev[h]["mae_v7"], 4),
-                round(ev[h]["mae_persistence"], 4)] for h in hs])
+    write_csv("height_error_by_horizon",
+              ["horizon_h"] + [f"{v}_mae_ft" for v in versions] + ["persistence_mae_ft"],
+              [[h] + [round(ev[h][f"mae_{v}"], 4) for v in versions]
+               + [round(ev[h]["mae_persistence"], 4)] for h in hs])
 
 
 def main() -> int:
