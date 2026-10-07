@@ -72,10 +72,13 @@ written (`<bundle>/var/alerts.jsonl`). To page someone:
 python3 scripts/48_serve.py --dispatch-args "--webhook https://hooks.example/..."
 ```
 
-Gating defaults (official gauges only, HIGH+, 25% confidence floor) and the
-episode logic are in `docs/alerting.md`. `--confirm-minutes` holds a new
-long-horizon HIGH until it persists; whether to turn it on by default is
-decided by `scripts/47` (§5l of `nws_baseline_comparison.md`).
+By default the dispatcher pages when a gauge's forecast gives a **20% chance of
+reaching its moderate flood stage** within six hours (CRITICAL at 20% of the
+major stage), at official-stage gauges only, holding new calls 4+ hours out
+for an hour to confirm. Pages quote the probability and flag stale or dark
+gauges. The threshold is the main dial — `--dispatch-args "--min-probability
+0.30"` trades a little warning for fewer false alarms; measured trade-offs
+and the episode logic are in `docs/alerting.md`.
 
 ## After a retrain
 
