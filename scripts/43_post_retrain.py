@@ -17,6 +17,10 @@ What it runs, and why each one goes stale:
   29  county alert load           §5c, the Dallas numbers the pitch quotes
   30  false-alarm decomposition   §5c, reads 29's interval cache
   32  per-gauge horizon profile   the API loads this to cap live confidence
+  58  calibration                 that confidence and the flood probability a
+                                  page quotes mean what they say (§5p)
+  47  dispatcher stream           what an EM would receive vs NWS, with lead
+                                  time — the numbers the README and pitch quote
   45  holdout F1                  the honest headline: post-cutoff rows only;
                                   publishes what /health and the badge show
   50  station constants           the long-term statistics training used —
@@ -71,6 +75,13 @@ STEPS = [
     ("46", "confidence calibration (writes the correction into the bundle)",
      ["scripts/46_confidence_calibration.py", "models/forecast_model_xgb.pkl",
       "--labels", "old", "live", "--write-bundle"], 25),
+    ("58", "height-forecast confidence and flood-probability calibration",
+     ["scripts/58_height_confidence_calibration.py"], 20),
+    ("47", "dispatcher's real alert stream vs NWS (the headline numbers)",
+     ["scripts/47_gated_alert_stream.py", "--bundle", "live=models/forecast_model_xgb.pkl",
+      "--rules", "prob20,prob30,prob50,shipped", "--combined", "--floors", "25", "--persist", "1",
+      "--stations-from", "data/nws_false_alarm_rate.json",
+      "--out", "data/combined_stream_live.json"], 30),
     ("50", "per-station training constants the API serves (train/serve parity)",
      ["scripts/50_station_static_features.py"], 3),
     ("51", "upstream slot layout the API fills like training (parity)",
