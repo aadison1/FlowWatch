@@ -62,6 +62,26 @@ def api_confidence(p_reported, pred_h, q10, q90, current):
     return np.clip(p_reported * 100 - penalty, 10.0, 99.0)
 
 
+def event_leads(alerts: list, events: list, h: int) -> list:
+    """
+    Hours of warning for each flood an alert stream caught.
+
+    Episodes are indexed by when the forecast was ISSUED; a row at hour t
+    whose truth is ">= HIGH" means the river is >= HIGH at t + h. So an event
+    starting at row e0 is a flood that began at real time e0 + h, and the
+    first overlapping alert issued at a0 warned (e0 + h) - a0 hours ahead.
+    Overlap-based detection alone cannot tell an early warning from a late
+    one — persistence "detects" every flood, at the moment it is already
+    happening — so a rule change is judged on this too.
+    """
+    out = []
+    for e0, e1 in events:
+        starts = [a0 for a0, a1 in alerts if ep.overlaps((a0, a1), (e0, e1))]
+        if starts:
+            out.append(float(e0 + h - min(starts)))
+    return out
+
+
 def persisted(flag: np.ndarray, hours: np.ndarray, k: int) -> np.ndarray:
     """
     True where `flag` has held for k consecutive hourly runs, ending now.
@@ -81,11 +101,70 @@ def persisted(flag: np.ndarray, hours: np.ndarray, k: int) -> np.ndarray:
     return run >= k
 
 
+ALL_HORIZONS = (1, 2, 3, 4, 5, 6)
+LOOKAHEAD_H = 6        # an alert up to this long before onset is a warning for it
+
+
+def score_combined(acc, preds, variants, floors, st, current, hours, years):
+    """
+    The stream scripts/33 actually sends, per gauge: in each hour an alert is
+    live if the river is already >= HIGH (horizon 0) or ANY of T+1..T+6h
+    passes the gates — severity >= HIGH, confidence floor (never on
+    CRITICAL), and from 4 h out the call must have held for two consecutive
+    hours. Floods are the observed river (current height >= the HIGH stage),
+    in real time. An alert episode warns for a flood if it is live within
+    LOOKAHEAD_H hours before onset or during it; lead = onset - first such
+    alert, negative when the page came after the river was already HIGH.
+    """
+    obs = ep.height_to_severity(current, st)
+    events = ep.episodes(obs >= HIGH, hours)
+    for vname, (bname, corr, rule) in variants.items():
+        for floor in floors:
+            fire = obs >= HIGH                             # "now" triggers too
+            for h in ALL_HORIZONS:
+                q, pred_h, q10, q90 = preds[bname][h]
+                if q.shape[1] < 5:
+                    q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
+                cls = q.argmax(1)
+                from_height = ep.height_to_severity(pred_h, st)
+                sev = (np.maximum(cls, from_height) if rule == "shipped" else
+                       from_height if rule == "height" else obs)
+                m, alpha = corr[h] if corr else (None, None)
+                conf = api_confidence(calib.stated_confidence(q, sev, m, alpha),
+                                      pred_h, q10, q90, current)
+                f = (sev >= HIGH) & ((conf >= floor) | (sev == CRITICAL))
+                fire |= persisted(f, hours, 2 if h >= 4 else 1)
+            alerts = ep.episodes(fire, hours)
+            a = acc[(vname, floor)]
+            a["alerts"] += len(alerts)
+            a["events"] += len(events)
+            a["years"] += years
+            for a0, a1 in alerts:
+                if not any(a0 <= e1 and a1 >= e0 - LOOKAHEAD_H for e0, e1 in events):
+                    a["false"] += 1
+            for e0, e1 in events:
+                starts = [a0 for a0, a1 in alerts if a0 <= e1 and a1 >= e0 - LOOKAHEAD_H]
+                if starts:
+                    a["leads"].append(float(e0 - min(starts)))
+
+
+def lead_summary(leads: list) -> dict:
+    if not leads:
+        return {"median_lead_h": None, "warned_1h_before": None, "caught": 0}
+    a = np.array(leads)
+    return {"median_lead_h": float(np.median(a)), "warned_1h_before": float((a >= 1).mean()),
+            "caught": int(len(a))}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--bundle", action="append", required=True, help="label=path")
     ap.add_argument("--calibration", default=None,
                     help="optional scripts/46 JSON; adds a '<label>_cal' variant for the last bundle")
+    ap.add_argument("--combined", action="store_true",
+                    help="also score the stream the dispatcher really sends: the earliest "
+                         "of T+0..T+6h that passes the gates, against observed floods, "
+                         "with lead time")
     ap.add_argument("--rules", default="shipped",
                     help="severity rules to compare: shipped = max(classifier, "
                          "height), height = forecast height's flood category alone")
@@ -142,6 +221,9 @@ def main():
         stages = {k: v for k, v in stages.items() if k in keep}
 
     tallies = defaultdict(lambda: defaultdict(lambda: defaultdict(ep.Tally)))
+    leads = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    combined = defaultdict(lambda: {"alerts": 0, "false": 0, "events": 0, "leads": [],
+                                    "years": 0.0})
     suppressed = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
 
     files = sorted(f for f in DATASET_DIR.glob("*.parquet")
@@ -167,11 +249,15 @@ def main():
         preds = {}
         for name, b in bundles.items():
             X = b["scaler"].transform(df[b["feature_cols"]].fillna(0).to_numpy(dtype=np.float32))
+            hs = ALL_HORIZONS if args.combined else HORIZONS
             preds[name] = {h: (b["horizon_models_cls"][h].predict_proba(X),
                                ep.train_mod.predict_height(b, "reg", h, X, current),
                                ep.train_mod.predict_height(b, "q10", h, X, current),
                                ep.train_mod.predict_height(b, "q90", h, X, current))
-                           for h in HORIZONS}
+                           for h in hs}
+
+        if args.combined:
+            score_combined(combined, preds, variants, floors, st, current, hours, years)
 
         for h in HORIZONS:
             y = df[f"target_severity_{h}h"].to_numpy()
@@ -185,7 +271,14 @@ def main():
                     q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
                 cls = q.argmax(1)                              # the call is always raw
                 from_height = ep.height_to_severity(pred_h, st)
-                shipped = np.maximum(cls, from_height) if rule == "shipped" else from_height
+                if rule == "shipped":
+                    shipped = np.maximum(cls, from_height)
+                elif rule == "height":
+                    shipped = from_height
+                elif rule == "persistence":      # today's category, no forecast at all
+                    shipped = ep.height_to_severity(current, st)
+                else:
+                    raise ValueError(rule)
                 m, alpha = corr[h] if corr else (None, None)   # confidence may be corrected
                 conf = api_confidence(calib.stated_confidence(q, shipped, m, alpha),
                                       pred_h, q10, q90, current)
@@ -195,6 +288,7 @@ def main():
                     al = ep.episodes(fire, hours[ok])
                     hits, caught = ep.match(al, ev)
                     tallies[vname][(floor, k)][h].add(al, ev, hits, caught, years)
+                    leads[vname][(floor, k)][h].extend(event_leads(al, ev, h))
                     suppressed[vname][(floor, k)][h] += int(((shipped[ok] >= HIGH) & ~fire).sum())
         if (i + 1) % 50 == 0:
             print(f"  {i+1}/{len(files)}")
@@ -203,23 +297,46 @@ def main():
               "note": "gated = what the dispatcher would page on, less the "
                       "data-quality / horizon-reliability ceilings (upper bound)",
               "results": {v: {f"floor{fl:g}_persist{k}": {
-                                  f"T+{h}h": {**t.summary(), "suppressed_hours": suppressed[v][(fl, k)][h]}
+                                  f"T+{h}h": {**t.summary(), "suppressed_hours": suppressed[v][(fl, k)][h],
+                                              **lead_summary(leads[v][(fl, k)][h])}
                                   for h, t in hs.items()}
                               for (fl, k), hs in fls.items()}
                           for v, fls in tallies.items()}}
+    if args.combined:
+        print(f"\nCOMBINED DISPATCHER STREAM (earliest of T+0..6h, gated; floods = observed)")
+        print(f"{'variant':16s} {'floor':>5s} {'FAR':>6s} {'alerts/yr':>9s} {'false/yr':>8s} "
+              f"{'floods':>6s} {'warned':>6s} {'median lead':>11s} {'>=1h':>6s} {'>=3h':>6s}")
+        result["combined"] = {}
+        for (v, fl), a in sorted(combined.items()):
+            ld = np.array(a["leads"]) if a["leads"] else np.array([np.nan])
+            row = {"far": a["false"] / a["alerts"] if a["alerts"] else float("nan"),
+                   "alerts_per_gauge_year": a["alerts"] / a["years"],
+                   "false_per_gauge_year": a["false"] / a["years"],
+                   "floods": a["events"], "warned": len(a["leads"]),
+                   "median_lead_h": float(np.nanmedian(ld)),
+                   "warned_1h_before": float((ld >= 1).mean()),
+                   "warned_3h_before": float((ld >= 3).mean())}
+            result["combined"][f"{v}_floor{fl:g}"] = row
+            print(f"{v:16s} {fl:5.0f} {row['far']:6.3f} {row['alerts_per_gauge_year']:9.2f} "
+                  f"{row['false_per_gauge_year']:8.2f} {a['events']:6d} {len(a['leads']):6d} "
+                  f"{row['median_lead_h']:11.1f} {row['warned_1h_before']:6.1%} "
+                  f"{row['warned_3h_before']:6.1%}")
     Path(args.out).write_text(json.dumps(result, indent=2))
 
-    print(f"\n{'variant':10s} {'floor':>5s} {'k':>2s} {'h':>4s} {'FAR':>6s} {'POD':>6s} "
-          f"{'alerts/yr':>9s} {'false/yr':>8s} {'episodes':>8s}")
+    print(f"\n{'variant':16s} {'floor':>5s} {'k':>2s} {'h':>4s} {'FAR':>6s} {'POD':>6s} "
+          f"{'alerts/yr':>9s} {'false/yr':>8s} {'episodes':>8s} {'lead h':>7s} {'>=1h':>6s}")
     for v in variants:
         for fl, k in gates:
             for h in HORIZONS:
                 m = tallies[v][(fl, k)][h].summary()
                 if not m["alert_episodes"]:
                     continue
-                print(f"{v:10s} {fl:5.0f} {k:2d} T+{h}h {m['episode_false_alarm_rate']:6.3f} "
+                ls = lead_summary(leads[v][(fl, k)][h])
+                print(f"{v:16s} {fl:5.0f} {k:2d} T+{h}h {m['episode_false_alarm_rate']:6.3f} "
                       f"{m['episode_pod']:6.3f} {m['alerts_per_station_year']:9.2f} "
-                      f"{m['false_alerts_per_station_year']:8.2f} {m['alert_episodes']:8,d}")
+                      f"{m['false_alerts_per_station_year']:8.2f} {m['alert_episodes']:8,d} "
+                      f"{ls['median_lead_h'] if ls['median_lead_h'] is not None else float('nan'):7.1f} "
+                      f"{ls['warned_1h_before'] or 0:6.1%}")
     print(f"\n✓ Saved {args.out}")
 
 
