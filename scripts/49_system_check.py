@@ -90,7 +90,8 @@ def check_forecast(fc: dict, where: str, live: bool) -> list:
         elif not lo - 0.01 <= pred <= hi + 0.01:
             p.append(f"{tag} interval [{lo}, {hi}] excludes prediction {pred}")
         src = h.get("severity_source")
-        if src not in ("height-forecast", "classifier", "threshold-escalated", None):
+        if src not in ("height-forecast", "classifier-escalated", "classifier",
+                       "threshold-escalated", None):
             p.append(f"{tag} severity_source {src!r}")
         # under the default rule, severity IS the flood class of the forecast
         # height; check that against the stages the response itself carries

@@ -176,6 +176,10 @@ function HourRow({ hour }) {
   const depth = hour.depth_above_action_ft;
   const above = depth >= 0;
   const escalated = hour.severity_source === 'threshold-escalated';
+  // Hybrid rule: the severity classifier called a flood above the height
+  // forecast's class, and its call stands — mark it, it is a different kind
+  // of evidence from the height.
+  const clfEscalated = hour.severity_source === 'classifier-escalated';
   // Under the default rule severity is the flood class of the forecast
   // height. The severity classifier still runs; when it reads the hour
   // differently, say so rather than hide the disagreement.
@@ -224,6 +228,14 @@ function HourRow({ hour }) {
           {escalated && (
             <span
               title="Called from this gauge's flood stages — the model's classifier read it milder, and the more severe reading wins."
+              style={{ color: 'var(--warn)', fontSize: 10, cursor: 'help' }}
+            >
+              ▲
+            </span>
+          )}
+          {clfEscalated && (
+            <span
+              title="The severity classifier calls a flood here that the forecast height alone does not reach; the more severe call is shown."
               style={{ color: 'var(--warn)', fontSize: 10, cursor: 'help' }}
             >
               ▲

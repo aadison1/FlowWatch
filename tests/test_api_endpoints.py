@@ -558,3 +558,18 @@ def test_api_and_offline_class_probability_agree():
     for pred, lo, hi, c in [(13.0, 11.0, 15.0, 2), (21.0, 19.5, 22.0, 4), (9.0, 8.0, 10.5, 0)]:
         assert np.isclose(api._height_class_probability(pred, lo, hi, stages, c),
                           train.class_probability([pred], [lo], [hi], stages, [c])[0])
+
+
+def test_severity_rules(api_module):
+    choose = api_module.choose_severity
+    # height: the forecast height's class, whatever the classifier says
+    assert choose("height", 4, 1) == (1, False)
+    # hybrid: the classifier may raise it, but only to HIGH or worse
+    assert choose("hybrid", 4, 1) == (4, True)
+    assert choose("hybrid", 3, 3) == (3, False)
+    assert choose("hybrid", 2, 0) == (0, False)        # a MODERATE call cannot escalate
+    assert choose("hybrid", 1, 3) == (3, False)        # nor can it lower the height's class
+    # max: the pre-v8 rule
+    assert choose("max", 1, 3) == (3, True)
+    assert choose("max", 4, 1) == (4, False)
+    assert choose("max", None, 2) == (2, False)

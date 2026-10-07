@@ -124,14 +124,22 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
         lo = backtest.train_mod.predict_height(bundle, "q10", h, X, now_h)
         hi = backtest.train_mod.predict_height(bundle, "q90", h, X, now_h)
         from_height = severity_from_height(hgt, stage_vals)
-        sev[h] = from_height if rule == "height" else np.maximum(cls, from_height)
+        if rule == "height":
+            sev[h] = from_height
+        elif rule == "hybrid":      # height class; the classifier may escalate at HIGH+
+            sev[h] = np.where(cls >= HIGH, np.maximum(cls, from_height), from_height)
+        else:
+            sev[h] = np.maximum(cls, from_height)
         # confidence exactly as the API states it (calibrated probability of
         # the reported class, less the interval-width penalty) — the floor
         # the dispatcher applies is on this number
         m = np.array(corr["multiplier"][h]) if corr else None
         a = corr["alpha"][h] if corr else None
-        if rule == "height":       # the API's default: the forecast's own class probability
-            conf[h] = 100 * backtest.train_mod.class_probability(hgt, lo, hi, stage_vals, sev[h])
+        if rule in ("height", "hybrid"):   # the forecast's own class probability...
+            h_conf = 100 * backtest.train_mod.class_probability(hgt, lo, hi, stage_vals, sev[h])
+            c_conf = gated.api_confidence(calib.stated_confidence(q, sev[h], m, a), hgt, lo, hi, now_h)
+            # ...except where the classifier set the call
+            conf[h] = h_conf if rule == "height" else np.where(sev[h] == from_height, h_conf, c_conf)
         else:
             conf[h] = gated.api_confidence(calib.stated_confidence(q, sev[h], m, a),
                                            hgt, lo, hi, now_h)
@@ -232,7 +240,7 @@ def main():
     ap.add_argument("--poll-minutes", type=int, default=15)
     ap.add_argument("--min-confidence", type=float, default=25.0,
                     help="scripts/33's floor; 0 reproduces the pre-v7 replay")
-    ap.add_argument("--rule", default="height", choices=["height", "max"],
+    ap.add_argument("--rule", default="height", choices=["height", "hybrid", "max"],
                     help="severity rule: the API's default (height) or the pre-v8 max()")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="scripts/33's long-horizon confirmation; 0 = off")

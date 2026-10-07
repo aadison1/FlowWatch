@@ -579,8 +579,9 @@ class HourlyForecast(BaseModel):
     confidence_interval_ft: dict   # {"low": x, "high": y, "adjusted": bool} 80% CI for height
     classifier_severity: Optional[str] = None  # the severity classifier's own call — a
                                     # second opinion, shown even when it does not set severity
-    severity_source:   str         # "height-forecast" (default rule: the flood class of the
-                                    # forecast height) | "classifier" | "threshold-escalated" (the
+    severity_source:   str         # "height-forecast" (the flood class of the forecast height)
+                                    # | "classifier-escalated" (hybrid rule: the classifier called
+                                    # HIGH+ above it) | "classifier" | "threshold-escalated" (the
                                     # pre-v8 max() rule). The latter means
                                     # the classifier called it milder than the station's own
                                     # flood stages say the predicted height is, and the more
@@ -819,20 +820,41 @@ def build_forecast_features(reading: GaugeReading) -> dict:
 
 
 # How severity and confidence are produced (2026-10-07, docs §5p).
-#   height  severity = the flood class of the forecast height; confidence =
-#           that forecast's probability of the class, from its calibrated
-#           80% interval (scripts/58: within ~0.01 of how often it is right).
-#   max     the pre-v8 rule: max(classifier, height class), confidence from
-#           the classifier. Kept one setting away for comparison/rollback.
-# On unseen time v8's height class beats the classifier at every horizon
-# (scripts/57) and, through the dispatcher, halves the false alarm rate at
-# the same median lead (scripts/47 --combined).
-# Default held at "max" (2026-10-07): replaying the three named floods, the
-# height rule paged Wimberley, Harvey and Onion Creek only at onset (0 h lead)
-# where max() warned 2, 19 and 3 h ahead — the change model shrinks the
-# extreme rises that kill people. Pending the by-flood-type analysis (§5p).
-SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "max").strip().lower()
+#   hybrid  (default) severity = the flood class of the forecast height,
+#           which the severity classifier may raise when IT calls HIGH or
+#           worse; confidence = the height forecast's probability of the
+#           class, or the classifier's when the classifier set the call.
+#   height  the height class alone, with its class probability — less than
+#           half the false alarms (20.4% vs 46.8%), less lead than hybrid.
+#   max     the pre-v8 rule: max(classifier, height class), classifier
+#           confidence.
+# Through the dispatcher on unseen time (scripts/47 --combined, NWS's 336
+# gauges): hybrid warns 90.8% of floods >= 1 h ahead (max: 79.6%), 85% of
+# CRITICAL floods (72%) and 55% of fast-rising ones (30%), at 49.7% false
+# alarms (46.8%). Choosing hybrid over height is a policy trade of alert
+# fatigue for lead time, left to the operator.
+SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "hybrid").strip().lower()
 _Z90 = 1.2815515655446004
+
+
+def choose_severity(rule: str, cls_code, thr_code: int):
+    """
+    (reported severity code, escalated?) under a severity rule.
+
+      height  the forecast height's class; never escalated
+      hybrid  the height's class, unless the classifier calls HIGH+ above
+              it — then the classifier's call, marked escalated
+      max     max(classifier, height class); escalated when the height
+              class is the higher of the two (the pre-v8 meaning)
+    """
+    if rule in ("height", "hybrid"):
+        if rule == "hybrid" and cls_code is not None and cls_code >= 3 and cls_code > thr_code:
+            return cls_code, True
+        return thr_code, False
+    if cls_code is None:
+        return thr_code, False
+    code = max(cls_code, thr_code)
+    return code, code > cls_code
 
 
 def _height_class_probability(pred: float, lo: float, hi: float, stages: list, code: int) -> float:
@@ -1232,13 +1254,9 @@ def run_forecast(
                 "action_stage": action, "minor_stage": minor,
                 "moderate_stage": moderate, "major_stage": major,
             })
-            height_rule = SEVERITY_RULE == "height" and lstm_h is None
-            if height_rule:
-                sev_code = sev_code_thr
-                severity_escalated = False
-            else:
-                sev_code = sev_code_thr if sev_code_cls is None else max(sev_code_cls, sev_code_thr)
-                severity_escalated = sev_code_cls is not None and sev_code > sev_code_cls
+            height_rule = SEVERITY_RULE in ("height", "hybrid") and lstm_h is None
+            sev_code, severity_escalated = choose_severity(
+                SEVERITY_RULE if lstm_h is None else "max", sev_code_cls, sev_code_thr)
 
             # Confidence is the classifier's probability for the severity
             # actually REPORTED, not for the class it picked. When a call is
@@ -1286,7 +1304,7 @@ def run_forecast(
             ci_excluded = not (ci_low <= pred_h <= ci_high)
             ci_low, ci_high = min(ci_low, pred_h), max(ci_high, pred_h)
 
-            if height_rule:
+            if height_rule and not severity_escalated:
                 # The forecast's own probability of the class it reports —
                 # the interval's width is already in it, so no penalty.
                 conf = 100.0 * _height_class_probability(
@@ -1332,7 +1350,8 @@ def run_forecast(
                     # to see in the response and audit later.
                     "adjusted": bool(ci_crossed or ci_excluded),
                 },
-                severity_source=("height-forecast" if height_rule else
+                severity_source=(("classifier-escalated" if severity_escalated else "height-forecast")
+                                 if height_rule else
                                  "threshold-escalated" if severity_escalated else "classifier"),
                 classifier_severity=(SEVERITY_NAMES[sev_code_cls] if sev_code_cls is not None else None),
                 horizon_reliability=hz,
@@ -1466,7 +1485,7 @@ def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: s
     "supports_prediction" field spells that out explicitly so it isn't
     misread by whoever's reading it during an actual event.
     """
-    if SEVERITY_RULE == "height" and SHAP_HEIGHT_EXPLAINER is not None:
+    if SEVERITY_RULE in ("height", "hybrid") and SHAP_HEIGHT_EXPLAINER is not None:
         return _height_shap_features(X_sc, feats, sev_name)
     if SHAP_EXPLAINER is None:
         return None
