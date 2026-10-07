@@ -113,4 +113,8 @@ and 2.5 against the hosted URL.
 | 2026-10-07 | 4.5 | pass | exit 6, names 99999, says "not an all-clear", Dallas still polled |
 | 2026-10-07 | 4.5b | pass | 08057000: all hours `height-forecast`, each with `flood_probability` |
 | 2026-10-07 | 4.6 (unit half) | pass | `-k confirm` passes; the dry-run-log half needs a live HIGH forecast |
+| 2026-10-07 | 3 (search) | **fail → fixed** | results list was clipped invisible by its scrolling panel; "Wimberley" quick button opened Guadalupe nr Spring Branch. In-flow list, word match, arrow/Enter keys, 3 jest tests |
+| 2026-10-07 | 3 (panel) | **fail → fixed** | map zoom buttons printed over the drawer's confidence column; controls now slide left of an open drawer |
+| 2026-10-07 | 3 (offline) | **fail → fixed** | header said "Service offline" while the slider still said "Live reading"; now "Last reading · offline" |
+| 2026-10-07 | 3 (load, phone, counties) | pass | headless Chromium: no console errors, no horizontal scroll at 390/1440 px, Dallas "N of 18 in this sweep", `est.` tags |
 | | | | |

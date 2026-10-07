@@ -128,3 +128,6 @@ button { font-family: inherit; color: inherit; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Forecast drawer open on desktop: keep the zoom control beside it, not under it. */
+.drawer-open .leaflet-right { right: 380px; }

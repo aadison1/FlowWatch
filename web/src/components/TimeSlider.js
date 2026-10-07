@@ -13,7 +13,7 @@ const LOOP_DURATION_MS = 14000; // full 0->6->0 playback cycle
 // in-between) within this tolerance — used only for the label caption.
 const REAL_HOUR_EPSILON = 0.03;
 
-export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, stale, ageSeconds, isMobile }) {
+export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, stale, ageSeconds, isMobile, offline }) {
   const rafRef = useRef(null);
   const lastTsRef = useRef(null);
 
@@ -47,8 +47,11 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
   const onRealHour = Math.abs(hour - nearestInt) <= REAL_HOUR_EPSILON;
 
   const label = isNow ? 'Now' : `T+${hour.toFixed(1)}h`;
+  // Offline, the map keeps the last data it received. Calling that a "live
+  // reading" beside a red "Service offline" dot is the one wording that
+  // must not happen: stale data presented as live.
   const caption = isNow
-    ? 'Live reading'
+    ? (offline ? 'Last reading · offline' : 'Live reading')
     : onRealHour ? 'Model forecast' : 'Interpolated between real hourly forecasts';
 
   // The statewide snapshot is cached to disk, so on a cold start the API can

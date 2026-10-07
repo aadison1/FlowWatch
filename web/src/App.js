@@ -61,7 +61,11 @@ export default function App() {
   const isMobile = useIsMobile();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
+    // drawer-open slides Leaflet's right-hand controls (zoom) clear of the
+    // forecast drawer, which sits below them on desktop and was printing
+    // the zoom buttons over its confidence column.
+    <div className={selectedStation && !isMobile ? 'drawer-open' : undefined}
+         style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       <Header
         severityData={severityData}
         statewideData={statewideData}
@@ -102,6 +106,7 @@ export default function App() {
           stale={!!statewideData?.stale}
           ageSeconds={statewideData?.age_seconds}
           isMobile={isMobile}
+          offline={!connected}
         />
 
         {/* On a phone the drawer is the whole screen, so the search toggle
