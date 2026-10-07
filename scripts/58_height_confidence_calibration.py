@@ -64,6 +64,7 @@ def main() -> int:
     corr = b.get("class_prior_correction")
 
     acc = defaultdict(lambda: {"h_stated": [], "c_stated": [], "right": [], "cls": []})
+    exc = defaultdict(lambda: {"p": [], "hit": []})
     files = sorted(f for f in DATASET_DIR.glob("*.parquet") if not f.name.startswith("."))
     for i, f in enumerate(files):
         key = f.stem.lstrip("0")
@@ -93,6 +94,13 @@ def main() -> int:
                 q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
             m, a = ((np.array(corr["multiplier"][h]), corr["alpha"][h]) if corr else (None, None))
             c_conf = calib.stated_confidence(q, reported, m, a)
+            # the number a page quotes: P(height >= moderate stage)
+            if np.isfinite(st[2]):
+                from scipy.special import ndtr
+                sig = np.maximum(np.abs(q90 - q10) / (2 * train_mod.Z90), 0.01)
+                pm = 1 - ndtr((st[2] - pred) / sig)
+                ex = exc[(scope, h)]
+                ex["p"].append(pm); ex["hit"].append((y[ok] >= 3).astype(float))
             a_ = acc[(scope, h)]
             a_["h_stated"].append(h_conf); a_["c_stated"].append(c_conf)
             a_["right"].append((y[ok].astype(int) == reported).astype(float))
@@ -116,6 +124,23 @@ def main() -> int:
             print(f"{scope:10s} T+{h}h {label:>11s} {row['n']:9,d} | {row['height_stated']:11.3f} "
                   f"{row['right']:6.3f} {row['height_ece']:6.3f} | {row['classifier_stated']:15.3f} "
                   f"{row['classifier_ece']:6.3f}")
+    # Reliability of P(>= moderate stage) — what a page says. Bins chosen
+    # around the paging threshold (0.20) rather than evenly: nearly every
+    # hour is near 0, and the question is whether "20%" and "50%" mean it.
+    edges = [0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0001]
+    print(f"\nP(>= moderate stage) reliability — stated vs observed")
+    out["exceedance_moderate"] = {}
+    for (scope, h), ex in sorted(exc.items()):
+        pm, hit = np.concatenate(ex["p"]), np.concatenate(ex["hit"])
+        rows = []
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            m = (pm >= lo) & (pm < hi)
+            if m.sum():
+                rows.append({"bin": f"{lo:.2f}-{min(hi,1):.2f}", "n": int(m.sum()),
+                             "stated": float(pm[m].mean()), "observed": float(hit[m].mean())})
+        out["exceedance_moderate"][f"{scope} T+{h}h"] = rows
+        print(f"  {scope} T+{h}h: " + "  ".join(
+            f"[{r['bin']}] {r['stated']:.2f}->{r['observed']:.2f} (n{r['n']})" for r in rows if r["n"] >= 50))
     Path("data/height_confidence_calibration.json").write_text(json.dumps(out, indent=2))
     print("\n✓ Saved data/height_confidence_calibration.json")
     return 0

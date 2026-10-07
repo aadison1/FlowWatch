@@ -1489,6 +1489,19 @@ rule above:
 | CRITICAL floods ≥ 1 h | 72% | 85% | **85%** | 82% | 82% |
 | fast-rising floods ≥ 1 h | 30% | 55% | **60%** | 51% | 40% |
 
+**The probability a page quotes means what it says.** Stated against
+observed on unseen time, official gauges (`scripts/58`):
+
+| stated P(≥ moderate) | observed, T+1h | T+3h | T+6h |
+|---|---|---|---|
+| 0.25 (around the paging threshold) | 0.28 | 0.27 | 0.26 |
+| 0.40 | 0.42 | 0.45 | 0.43 |
+| 0.60 | 0.62 | 0.61 | 0.64 |
+| 0.81 | 0.82 | 0.85 | 0.85 |
+
+Where it errs it understates the risk slightly — the safe direction for a
+warning — and estimated-stage gauges behave the same way.
+
 At τ = 20% it matches the old rule's false alarm rate while warning more
 floods, earlier, on every kind of flood. Adding the classifier on top (page
 on P ≥ 20% or a classifier HIGH+) buys about one point of warning for
