@@ -127,9 +127,18 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years):
                     q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
                 cls = q.argmax(1)
                 from_height = ep.height_to_severity(pred_h, st)
-                sev = (np.maximum(cls, from_height) if rule == "shipped" else
-                       from_height if rule in ("height", "heightconf") else obs)
-                if rule == "heightconf":
+                if rule == "shipped":
+                    sev = np.maximum(cls, from_height)
+                elif rule in ("height", "heightconf"):
+                    sev = from_height
+                elif rule in ("hybrid", "hybridconf"):
+                    # the height forecast's class, but the classifier may
+                    # escalate when it calls a flood the height does not see
+                    # coming (fast, extreme rises the change model shrinks)
+                    sev = np.where(cls >= HIGH, np.maximum(cls, from_height), from_height)
+                else:
+                    sev = obs
+                if rule in ("heightconf", "hybridconf"):
                     # severity AND confidence from the height forecast
                     # (scripts/58: calibrated to ~0.01 ECE); no width
                     # penalty, the spread is already in the probability
@@ -150,8 +159,15 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years):
                     a["false"] += 1
             for e0, e1 in events:
                 starts = [a0 for a0, a1 in alerts if a0 <= e1 and a1 >= e0 - LOOKAHEAD_H]
+                in_ev = (hours >= e0) & (hours <= e1)
+                peak = int(obs[in_ev].max()) if in_ev.any() else HIGH
+                # rise: hours from the last reading below action stage to onset
+                before = np.flatnonzero((hours < e0) & (obs < 1))
+                rise = float(e0 - hours[before[-1]]) if len(before) else np.nan
+                lead = float(e0 - min(starts)) if starts else np.nan
+                a.setdefault("events_detail", []).append((peak, rise, lead))
                 if starts:
-                    a["leads"].append(float(e0 - min(starts)))
+                    a["leads"].append(lead)
 
 
 def lead_summary(leads: list) -> dict:
@@ -330,6 +346,27 @@ def main():
                   f"{row['false_per_gauge_year']:8.2f} {a['events']:6d} {len(a['leads']):6d} "
                   f"{row['median_lead_h']:11.1f} {row['warned_1h_before']:6.1%} "
                   f"{row['warned_3h_before']:6.1%}")
+    if args.combined:
+        print(f"\nLEAD BY KIND OF FLOOD (median h; share warned >= 1 h before onset)")
+        print(f"{'variant':16s} {'floor':>5s} {'peak HIGH':>16s} {'peak CRITICAL':>16s} "
+              f"{'rise <= 3 h':>16s} {'rise > 3 h':>16s}")
+        for (v, fl), a in sorted(combined.items()):
+            d = np.array(a.get("events_detail", []), dtype=float)
+            if not len(d):
+                continue
+            cells = []
+            for mask in (d[:, 0] == 3, d[:, 0] == 4, d[:, 1] <= 3, d[:, 1] > 3):
+                ld = d[mask, 2]
+                ld = np.where(np.isnan(ld), -99, ld)
+                cells.append(f"{np.median(ld):5.1f} {np.mean(ld >= 1):5.0%} n{mask.sum():<3d}"
+                             if mask.any() else " " * 16)
+            print(f"{v:16s} {fl:5.0f} " + " ".join(f"{c:>16s}" for c in cells))
+            result.setdefault("combined_by_kind", {})[f"{v}_floor{fl:g}"] = {
+                k: {"median_lead_h": float(np.median(np.where(np.isnan(d[m, 2]), -99, d[m, 2]))) if m.any() else None,
+                    "warned_1h_before": float(np.mean(np.where(np.isnan(d[m, 2]), -99, d[m, 2]) >= 1)) if m.any() else None,
+                    "n": int(m.sum())}
+                for k, m in (("peak_high", d[:, 0] == 3), ("peak_critical", d[:, 0] == 4),
+                             ("fast_rise", d[:, 1] <= 3), ("slow_rise", d[:, 1] > 3))}
     Path(args.out).write_text(json.dumps(result, indent=2))
 
     print(f"\n{'variant':16s} {'floor':>5s} {'k':>2s} {'h':>4s} {'FAR':>6s} {'POD':>6s} "

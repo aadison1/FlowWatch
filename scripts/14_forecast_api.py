@@ -827,7 +827,11 @@ def build_forecast_features(reading: GaugeReading) -> dict:
 # On unseen time v8's height class beats the classifier at every horizon
 # (scripts/57) and, through the dispatcher, halves the false alarm rate at
 # the same median lead (scripts/47 --combined).
-SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "height").strip().lower()
+# Default held at "max" (2026-10-07): replaying the three named floods, the
+# height rule paged Wimberley, Harvey and Onion Creek only at onset (0 h lead)
+# where max() warned 2, 19 and 3 h ahead — the change model shrinks the
+# extreme rises that kill people. Pending the by-flood-type analysis (§5p).
+SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "max").strip().lower()
 _Z90 = 1.2815515655446004
 
 

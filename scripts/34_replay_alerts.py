@@ -72,7 +72,7 @@ def severity_from_height(height, stages):
 
 
 def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0,
-           confirm_min_horizon=4):
+           confirm_min_horizon=4, rule="height"):
     sid = event["station_id"]
     lookup_id = sid.lstrip("0") or sid
     stages_lookup, meta_lookup, precip_map_df, upstream_pairs = ctx
@@ -121,17 +121,20 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
         cls = q.argmax(1)
         now_h = w["current_height"].to_numpy()
         hgt = backtest.train_mod.predict_height(bundle, "reg", h, X, now_h)
-        sev[h] = np.maximum(cls, severity_from_height(hgt, stage_vals))
+        lo = backtest.train_mod.predict_height(bundle, "q10", h, X, now_h)
+        hi = backtest.train_mod.predict_height(bundle, "q90", h, X, now_h)
+        from_height = severity_from_height(hgt, stage_vals)
+        sev[h] = from_height if rule == "height" else np.maximum(cls, from_height)
         # confidence exactly as the API states it (calibrated probability of
         # the reported class, less the interval-width penalty) — the floor
         # the dispatcher applies is on this number
         m = np.array(corr["multiplier"][h]) if corr else None
         a = corr["alpha"][h] if corr else None
-        conf[h] = gated.api_confidence(
-            calib.stated_confidence(q, sev[h], m, a), hgt,
-            backtest.train_mod.predict_height(bundle, "q10", h, X, now_h),
-            backtest.train_mod.predict_height(bundle, "q90", h, X, now_h),
-            w["current_height"].to_numpy())
+        if rule == "height":       # the API's default: the forecast's own class probability
+            conf[h] = 100 * backtest.train_mod.class_probability(hgt, lo, hi, stage_vals, sev[h])
+        else:
+            conf[h] = gated.api_confidence(calib.stated_confidence(q, sev[h], m, a),
+                                           hgt, lo, hi, now_h)
 
     # When the flood actually became real: first hour observed >= HIGH.
     obs = severity_from_height(w["current_height"].to_numpy(), stage_vals)
@@ -229,6 +232,8 @@ def main():
     ap.add_argument("--poll-minutes", type=int, default=15)
     ap.add_argument("--min-confidence", type=float, default=25.0,
                     help="scripts/33's floor; 0 reproduces the pre-v7 replay")
+    ap.add_argument("--rule", default="height", choices=["height", "max"],
+                    help="severity rule: the API's default (height) or the pre-v8 max()")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="scripts/33's long-horizon confirmation; 0 = off")
     ap.add_argument("--out", default=str(OUT_FILE))
@@ -247,7 +252,8 @@ def main():
     for event in backtest.EVENTS:
         print(f"\n{'─' * 70}\n{event['name']}\n{'─' * 70}")
         r = replay(event, bundle, ctx, args.poll_minutes,
-                   min_conf=args.min_confidence, confirm_minutes=args.confirm_minutes)
+                   min_conf=args.min_confidence, confirm_minutes=args.confirm_minutes,
+                   rule=args.rule)
         if r is None:
             print("  ✗ no usable data for this station/window")
             continue
