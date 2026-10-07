@@ -1647,6 +1647,26 @@ the rule in `scripts/33`. The model-side fix — upstream inputs expressed
 relative to the upstream gauge's own flood stages, so a record flood
 upstream reads as one — needs a dataset rebuild and retrain.
 
+### The model-side fix, measured
+
+`scripts/61` adds six inputs — per upstream slot, the upstream height minus
+that gauge's own moderate stage and its 3-hour rise, both scaled by its
+action-to-moderate band — and retrains only the height models, on identical
+rows and split (140 gauges with a staged upstream gauge). Post-cutoff rows,
+page at a 20% chance, T+6h, two model seeds:
+
+| | onset recall | onsets with upstream already above moderate | quiet-river pages / 10k rows | MAE |
+|---|---|---|---|---|
+| plain (v8 inputs), seed 42 / 7 | 0.689 / 0.669 | 0.790 / 0.805 (n=333) | 3.4 / 3.7 | 0.131 / 0.135 |
+| + relative upstream, seed 42 / 7 | **0.716 / 0.706** | **0.862 / 0.853** | 5.7 / 4.1 | 0.131 / 0.131 |
+
+Routed onsets improve by 5–7 points at both seeds, about four times the
+plain arm's own seed-to-seed spread; overall onset recall by 3–4 points;
+error does not get worse; quiet-river pages rise by 0.4–2.3 per 10k rows.
+At T+3h the change is within noise (routed 0.825 → 0.842). This is the
+first input change since v8 that moves onsets rather than averages, and it
+needs no dataset rebuild — the inputs derive from columns already stored.
+
 ---
 
 ## 6. What this means for the pitch
