@@ -345,3 +345,15 @@ def test_severity_mode_ignores_probabilities(monkeypatch):
     monkeypatch.setattr(d, "ALERT_TAU", None)
     st = {"hourly": [{"h": 2, "severity_code": 1, "p_mod": 0.9, "p_maj": 0.9}]}
     assert dict(d.hourly_codes(st)) == {2: 1}
+
+
+def test_a_probability_page_leads_with_the_probability():
+    e = d.build_event("NEW", "08041788", {"station_name": "Bairds Bayou"}, 6, "HIGH",
+                      40.0, {}, probability=34.0)
+    assert e["message"].startswith("34% chance of moderate flooding in 6h at Bairds Bayou")
+    assert e["flood_probability_pct"] == 34.0
+    crit = d.build_event("NEW", "x", {"station_name": "X"}, 3, "CRITICAL", 40.0, {}, probability=22.0)
+    assert "major flooding" in crit["message"]
+    # a flood already under way is reported as such, not as a probability
+    now = d.build_event("NEW", "x", {"station_name": "X"}, 0, "HIGH", 90.0, {}, probability=None)
+    assert "flooding forecast now" in now["message"]

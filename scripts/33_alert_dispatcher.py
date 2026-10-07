@@ -437,12 +437,24 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
     if low_confidence:
         caveat += (" NOTE: the model's height interval here is wide — the call "
                    "is uncertain in magnitude, not in direction.")
-    msgs = {
-        "NEW":        f"{severity} flooding forecast {lead} at {name} ({conf_txt}).{caveat}",
-        "ESCALATION": f"Escalated to {severity} {lead} at {name} ({conf_txt}).{caveat}",
+    if probability is not None and horizon > 0:
+        # A probability page leads with the probability: "HIGH flooding
+        # forecast ... (8% chance ...)" read as a near-certain flood with a
+        # contradictory footnote. The chance IS the message.
+        stage = "major" if severity == "CRITICAL" else "moderate"
+        msgs = {
+            "NEW":        f"{probability:.0f}% chance of {stage} flooding {lead} at {name}.{caveat}",
+            "ESCALATION": f"Now {probability:.0f}% chance of {stage} flooding {lead} at {name}.{caveat}",
+        }
+    else:
+        msgs = {
+            "NEW":        f"{severity} flooding forecast {lead} at {name} ({conf_txt}).{caveat}",
+            "ESCALATION": f"Escalated to {severity} {lead} at {name} ({conf_txt}).{caveat}",
+        }
+    msgs.update({
         "REMINDER":   f"Still {severity} at {name} ({conf_txt}) — episode ongoing.{caveat}",
         "ALL_CLEAR":  f"{name} has dropped below alert threshold.{extra}",
-    }
+    })
     return {
         "kind": kind,
         "issued_utc": iso(utcnow()),
