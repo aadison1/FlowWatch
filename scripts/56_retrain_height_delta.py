@@ -56,6 +56,66 @@ CKPT = Path("models").resolve().parent / "checkpoints" / "height_delta.checkpoin
 OUT = MODELS_DIR / "forecast_model_xgb_v8.pkl"
 
 
+def load_arrays(base: dict):
+    """
+    The rows scripts/13 trained on, straight into preallocated float32 arrays.
+
+    load_dataset() materialises all 102 columns as a 3.85 GB frame and then a
+    2.56 GB feature matrix from it; on this 8 GB machine, with ~3 GB of disk
+    left for swap, the kernel killed two runs for it. This reads only the
+    features, current height and height targets, applies load_dataset()'s
+    exact per-station sample (same fraction, same seed — sample() picks rows
+    from the row count and seed alone), and fills arrays in place. No frame,
+    no sort: the train/test split is v7's recorded cutoff, so v8 is scored
+    on exactly the time v7 never saw.
+    """
+    import pandas as pd
+    import pyarrow.parquet as pq
+    summary = json.loads((MODELS_DIR / "forecast_training_summary.json").read_text())
+    cutoff = pd.Timestamp(summary["train_test_cutoff"])
+    fc = base["feature_cols"]
+    horizons = list(base["forecast_horizons"])
+    source_map = train_mod._load_station_source_map()
+    files = sorted(f for f in train_mod.DATASET_FILE.glob("*.parquet") if not f.name.startswith("."))
+
+    def frac_for(f):
+        src = source_map.get(f.stem.lstrip("0") or f.stem, "unknown")
+        return 1.0 if src in train_mod.WEAK_THRESHOLD_SOURCES else train_mod.SAMPLE_FRACTION
+
+    sizes = []
+    for f in files:
+        n = pq.ParquetFile(f).metadata.num_rows
+        fr = frac_for(f)
+        sizes.append(n if fr >= 1.0 else int(round(fr * n)))
+    total = sum(sizes)
+    X = np.empty((total, len(fc)), dtype=np.float32)
+    cur = np.empty(total, dtype=np.float32)
+    tgt = {h: np.empty(total, dtype=np.float32) for h in horizons}
+    ok = {h: np.empty(total, dtype=bool) for h in horizons}
+    is_test = np.empty(total, dtype=bool)
+    cols = ["datetime"] + fc + [f"target_height_{h}h" for h in horizons] + \
+           [f"target_severity_{h}h" for h in horizons]
+    pos = 0
+    for f, n in zip(files, sizes):
+        chunk = pd.read_parquet(f, columns=cols)
+        if frac_for(f) < 1.0:
+            chunk = chunk.sample(frac=frac_for(f), random_state=42)
+        assert len(chunk) == n, f"{f.name}: sampled {len(chunk)} rows, expected {n}"
+        sl = slice(pos, pos + n)
+        X[sl] = chunk[fc].fillna(0).to_numpy(np.float32)
+        cur[sl] = chunk["current_height"].to_numpy(np.float32)
+        is_test[sl] = (pd.to_datetime(chunk["datetime"]) > cutoff).to_numpy()
+        for h in horizons:
+            tgt[h][sl] = chunk[f"target_height_{h}h"].to_numpy(np.float32)
+            ok[h][sl] = (chunk[f"target_height_{h}h"].notna()
+                         & chunk[f"target_severity_{h}h"].notna()).to_numpy()
+        pos += n
+        del chunk
+    print(f"  loaded {total:,} rows from {len(files)} stations, cutoff {cutoff} — "
+          f"peak RSS {train_mod._rss_mb()} MB")
+    return X, cur, tgt, ok, is_test
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default=str(MODELS_DIR / "forecast_model_xgb_v7.pkl"))
@@ -67,23 +127,14 @@ def main() -> int:
           f"height_target={base.get('height_target', 'absolute')}")
 
     train_mod.assert_storage_present("loading the dataset")
-    df, feature_cols, _ = train_mod.load_dataset()
-    assert feature_cols == base["feature_cols"], "feature set differs from the base bundle"
-    split = int(len(df) * (1 - train_mod.TEST_FRACTION))
+    X, cur, tgt, ok, is_test = load_arrays(base)
     horizons = list(base["forecast_horizons"])
-
-    cur = df["current_height"].to_numpy(np.float32)
-    tgt = {h: df[f"target_height_{h}h"].to_numpy(np.float32) for h in horizons}
-    ok = {h: (df[f"target_height_{h}h"].notna() & df[f"target_severity_{h}h"].notna()).to_numpy()
-          for h in horizons}
-    X = df[feature_cols].to_numpy(np.float32)
-    del df
-    gc.collect()
     scaler = base["scaler"]
     scaler.copy = False                 # scale X in place: it is not needed raw again
     X = scaler.transform(X)
     scaler.copy = True                  # restored before it goes back in a bundle
-    print(f"  {len(X):,} rows, split at {split:,} — peak RSS {train_mod._rss_mb()} MB")
+    print(f"  {len(X):,} rows, {int(is_test.sum()):,} after the cutoff — "
+          f"peak RSS {train_mod._rss_mb()} MB")
 
     params = {"n_estimators": 600, "max_depth": 7, "learning_rate": 0.06, "subsample": 0.8,
               "colsample_bytree": 0.75, "min_child_weight": 5, "gamma": 0.1,
@@ -101,14 +152,16 @@ def main() -> int:
         # through T+1h. Train on the contiguous slice instead and give rows
         # without a valid target weight 0 (their label is a placeholder) —
         # the fit is identical, the copy never happens.
-        Xtr, Xte = X[:split], X[split:]                   # views
-        w_tr = ok[h][:split].astype(np.float32)
-        y_tr = np.where(ok[h][:split], tgt[h][:split] - cur[:split], 0.0).astype(np.float32)
-        te = ok[h][split:]
+        # The whole matrix goes in; test rows and rows without a target get
+        # weight 0. No subset of X is ever materialised.
+        Xtr = Xte = X
+        w_tr = (ok[h] & ~is_test).astype(np.float32)
+        y_tr = np.where(ok[h], tgt[h] - cur, 0.0).astype(np.float32)
+        te = ok[h] & is_test
         print(f"\n  T+{h}h: {int(w_tr.sum()):,} train rows")
         reg = xgb.XGBRegressor(**params)
         reg.fit(Xtr, y_tr, sample_weight=w_tr, verbose=False)
-        y_te, cur_te = tgt[h][split:][te], cur[split:][te]
+        y_te, cur_te = tgt[h][te], cur[te]
         pred = reg.predict(Xte)[te] + cur_te
         mae_new = float(np.mean(np.abs(pred - y_te)))
         mae_old = float(np.mean(np.abs(base["horizon_models_reg"][h].predict(Xte)[te] - y_te)))
