@@ -1635,12 +1635,15 @@ chance, unseen time, `data/combined_stream_dallas_v8.json`):
    floods were all paged ahead, median 2 h. Say "a few hours where the river
    gives a few hours, about one on your urban creeks, and here is which gauge
    is which" — the per-gauge `max_reliable_horizon_h` shows it.
-2. **Bring the near-miss decomposition, not just the FAR.** Under the earlier
-   max() rule (§5c), none of Dallas's false alarms were raised on a quiet
-   river, and 90% came with the river one class below — including nine on
-   the Trinity at Dallas when it topped out 0.95 ft short. That decomposition
-   has not been re-run for probability paging; re-run `scripts/29`/`30` with
-   it before quoting it as current.
+2. **Bring the near-miss decomposition, not just the FAR.** "65% of our
+   Dallas pages were false alarms" is indefensible alone. Next to it: of
+   those 17 false pages, **none came on a quiet river; 82% came with the
+   river in minor flooding — one class short — and the median crest was
+   1.1 ft below the moderate stage** (`scripts/47 --combined`,
+   `combined_false_detail`). Ten of the 17 were White Rock Creek at
+   Greenville Ave, Dallas's flashiest gauge. At a 50% threshold Dallas gets
+   9 false pages instead of 17, every one with the river in minor flooding,
+   but only 5 of 9 floods paged an hour ahead.
 3. **Say the Wimberley result out loud, first.** §5e replayed the Memorial
    Day 2015 Blanco River flood — the deadliest of the three — through the real
    alerting pipeline (re-run on v8 with probability paging, still in-sample)

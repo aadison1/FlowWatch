@@ -34,7 +34,7 @@ Output:
 import argparse
 import json
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from importlib import import_module
 from pathlib import Path
 
@@ -162,7 +162,7 @@ def rule_severity_and_confidence(rule, q, pred_h, q10, q90, current, st, corr_h)
     return sev, conf
 
 
-def score_combined(acc, preds, variants, floors, st, current, hours, years):
+def score_combined(acc, preds, variants, floors, st, current, hours, years, sid=""):
     """
     The stream scripts/33 actually sends, per gauge: in each hour an alert is
     live if the river is already >= HIGH (horizon 0) or ANY of T+1..T+6h
@@ -192,6 +192,16 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years):
             for a0, a1 in alerts:
                 if not any(a0 <= e1 and a1 >= e0 - LOOKAHEAD_H for e0, e1 in events):
                     a["false"] += 1
+                    # What the false page was wrong by: the highest class the
+                    # river actually reached while the page could still have
+                    # come true, and how far below the moderate stage it
+                    # crested. A near-miss (river one class below) is a
+                    # different conversation with an EM than a page on a
+                    # quiet river.
+                    win = (hours >= a0) & (hours <= a1 + LOOKAHEAD_H)
+                    if win.any():
+                        a.setdefault("false_detail", []).append(
+                            (int(obs[win].max()), float(st[2] - np.nanmax(current[win])), sid))
             for e0, e1 in events:
                 starts = [a0 for a0, a1 in alerts if a0 <= e1 and a1 >= e0 - LOOKAHEAD_H]
                 in_ev = (hours >= e0) & (hours <= e1)
@@ -314,7 +324,7 @@ def main():
                            for h in hs}
 
         if args.combined:
-            score_combined(combined, preds, variants, floors, st, current, hours, years)
+            score_combined(combined, preds, variants, floors, st, current, hours, years, sid)
 
         for h in HORIZONS:
             y = df[f"target_severity_{h}h"].to_numpy()
@@ -386,6 +396,27 @@ def main():
                     "n": int(m.sum())}
                 for k, m in (("peak_high", d[:, 0] == 3), ("peak_critical", d[:, 0] == 4),
                              ("fast_rise", d[:, 1] <= 3), ("slow_rise", d[:, 1] > 3))}
+    if args.combined:
+        print(f"\nWHAT THE FALSE PAGES WERE WRONG BY (river's highest class while the page could come true)")
+        print(f"{'variant':16s} {'floor':>5s} {'false':>5s} {'quiet':>7s} {'LOW':>7s} "
+              f"{'MODERATE':>9s} {'median ft short':>15s}  top gauges")
+        for (v, fl), a in sorted(combined.items()):
+            fd = a.get("false_detail", [])
+            if not fd:
+                continue
+            cls = np.array([x[0] for x in fd]); short = np.array([x[1] for x in fd])
+            top = Counter(x[2] for x in fd).most_common(3)
+            row = {"false_pages": len(fd),
+                   "river_quiet": int((cls == 0).sum()),      # below action stage throughout
+                   "river_low": int((cls == 1).sum()),        # action stage, not minor
+                   "river_moderate": int((cls == 2).sum()),   # minor flooding: one class short
+                   "median_ft_short_of_moderate": float(np.median(short)),
+                   "top_gauges": [[g, n] for g, n in top]}
+            result.setdefault("combined_false_detail", {})[f"{v}_floor{fl:g}"] = row
+            print(f"{v:16s} {fl:5.0f} {len(fd):5d} {row['river_quiet'] / len(fd):7.0%} "
+                  f"{row['river_low'] / len(fd):7.0%} {row['river_moderate'] / len(fd):9.0%} "
+                  f"{row['median_ft_short_of_moderate']:15.2f}  "
+                  + ", ".join(f"{g} ({n})" for g, n in top))
     Path(args.out).write_text(json.dumps(result, indent=2))
 
     print(f"\n{'variant':16s} {'floor':>5s} {'k':>2s} {'h':>4s} {'FAR':>6s} {'POD':>6s} "
