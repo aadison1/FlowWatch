@@ -105,6 +105,44 @@ ALL_HORIZONS = (1, 2, 3, 4, 5, 6)
 LOOKAHEAD_H = 6        # an alert up to this long before onset is a warning for it
 
 
+def rule_severity_and_confidence(rule, q, pred_h, q10, q90, current, st, corr_h):
+    """
+    Severity and confidence for one rule — the one place both the per-horizon
+    and the combined scoring get them, so the two can never disagree about
+    what a rule means.
+
+      shipped      max(classifier, height class); classifier confidence
+      height       height class; classifier confidence
+      heightconf   height class; the height forecast's class probability
+      hybridconf   height class, escalated by the classifier when IT calls
+                   HIGH+ (fast, extreme rises the change model shrinks);
+                   class probability for height calls, classifier's otherwise
+      persistence  today's observed class; no forecast at all
+    """
+    if q.shape[1] < 5:
+        q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
+    cls = q.argmax(1)
+    from_height = ep.height_to_severity(pred_h, st)
+    if rule == "shipped":
+        sev = np.maximum(cls, from_height)
+    elif rule in ("height", "heightconf"):
+        sev = from_height
+    elif rule == "hybridconf":
+        sev = np.where(cls >= HIGH, np.maximum(cls, from_height), from_height)
+    elif rule == "persistence":
+        sev = ep.height_to_severity(current, st)
+    else:
+        raise ValueError(rule)
+    m, alpha = corr_h if corr_h else (None, None)
+    clf_conf = api_confidence(calib.stated_confidence(q, sev, m, alpha), pred_h, q10, q90, current)
+    if rule in ("heightconf", "hybridconf"):
+        h_conf = 100 * ep.train_mod.class_probability(pred_h, q10, q90, st, sev)
+        conf = np.where(sev == from_height, h_conf, clf_conf) if rule == "hybridconf" else h_conf
+    else:
+        conf = clf_conf
+    return sev, conf
+
+
 def score_combined(acc, preds, variants, floors, st, current, hours, years):
     """
     The stream scripts/33 actually sends, per gauge: in each hour an alert is
@@ -123,30 +161,8 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years):
             fire = obs >= HIGH                             # "now" triggers too
             for h in ALL_HORIZONS:
                 q, pred_h, q10, q90 = preds[bname][h]
-                if q.shape[1] < 5:
-                    q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
-                cls = q.argmax(1)
-                from_height = ep.height_to_severity(pred_h, st)
-                if rule == "shipped":
-                    sev = np.maximum(cls, from_height)
-                elif rule in ("height", "heightconf"):
-                    sev = from_height
-                elif rule in ("hybrid", "hybridconf"):
-                    # the height forecast's class, but the classifier may
-                    # escalate when it calls a flood the height does not see
-                    # coming (fast, extreme rises the change model shrinks)
-                    sev = np.where(cls >= HIGH, np.maximum(cls, from_height), from_height)
-                else:
-                    sev = obs
-                if rule in ("heightconf", "hybridconf"):
-                    # severity AND confidence from the height forecast
-                    # (scripts/58: calibrated to ~0.01 ECE); no width
-                    # penalty, the spread is already in the probability
-                    conf = 100 * ep.train_mod.class_probability(pred_h, q10, q90, st, sev)
-                else:
-                    m, alpha = corr[h] if corr else (None, None)
-                    conf = api_confidence(calib.stated_confidence(q, sev, m, alpha),
-                                          pred_h, q10, q90, current)
+                sev, conf = rule_severity_and_confidence(
+                    rule, q, pred_h, q10, q90, current, st, corr[h] if corr else None)
                 f = (sev >= HIGH) & ((conf >= floor) | (sev == CRITICAL))
                 fire |= persisted(f, hours, 2 if h >= 4 else 1)
             alerts = ep.episodes(fire, hours)
@@ -289,24 +305,8 @@ def main():
             ev = ep.episodes(y[ok] >= HIGH, hours[ok])
             for vname, (bname, corr, rule) in variants.items():
                 q, pred_h, q10, q90 = preds[bname][h]
-                if q.shape[1] < 5:
-                    q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
-                cls = q.argmax(1)                              # the call is always raw
-                from_height = ep.height_to_severity(pred_h, st)
-                if rule == "shipped":
-                    shipped = np.maximum(cls, from_height)
-                elif rule in ("height", "heightconf"):
-                    shipped = from_height
-                elif rule == "persistence":      # today's category, no forecast at all
-                    shipped = ep.height_to_severity(current, st)
-                else:
-                    raise ValueError(rule)
-                if rule == "heightconf":         # confidence from the same height forecast
-                    conf = 100 * ep.train_mod.class_probability(pred_h, q10, q90, st, shipped)
-                else:
-                    m, alpha = corr[h] if corr else (None, None)   # confidence may be corrected
-                    conf = api_confidence(calib.stated_confidence(q, shipped, m, alpha),
-                                          pred_h, q10, q90, current)
+                shipped, conf = rule_severity_and_confidence(
+                    rule, q, pred_h, q10, q90, current, st, corr[h] if corr else None)
                 for floor, k in gates:
                     fire = (shipped >= HIGH) & ((conf >= floor) | (shipped == CRITICAL))
                     fire = persisted(fire[ok], hours[ok], k)
