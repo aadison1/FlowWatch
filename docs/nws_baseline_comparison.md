@@ -1667,6 +1667,33 @@ At T+3h the change is within noise (routed 0.825 → 0.842). This is the
 first input change since v8 that moves onsets rather than averages, and it
 needs no dataset rebuild — the inputs derive from columns already stored.
 
+### Built as v9 — and not deployed
+
+The full retrain (`scripts/56 --upstream-relative`, v8's classifiers with the
+height models refit on all 7.6M rows plus the six inputs) gives the same
+height error as v8 at every horizon (T+6h 0.0960 vs 0.0957 ft) and, on the
+dispatcher's real stream over the same 304 unseen floods:
+
+| | FAR | warned ≥ 1 h | ≥ 3 h | median lead | fast-rising ≥ 1 h | false pages |
+|---|---|---|---|---|---|---|
+| v8, page at 20% | 46.9% | 91.8% | 65.1% | 4 h | 60% | 268 |
+| v9, page at 20% | 47.2% | 92.1% | 65.8% | 4 h | 62% | 272 |
+| v8, page at 50% | 20.4% | 85.2% | 48.4% | 2 h | 40% | 80 |
+| v9, page at 50% | 21.9% | 84.2% | 47.7% | 2 h | 40% | 88 |
+
+One more flood warned, four more false pages: a wash. And replayed through
+Kerr County 2025 (`data/alert_replay_kerr2025_v9.json`), **v9 still pages
+Kerrville and Comfort only at onset**. The row-level gain in the ablation was
+real but sat on floods the stream was already paging; on the event that
+motivated it, the trees still cannot forecast a 30 ft rise with almost no
+precedent in training, however the upstream gauge is described. That is an
+extrapolation limit, not a missing input. v9 is kept on the drive as
+`forecast_model_xgb_v9.pkl`; v8 stays live.
+
+What does reach Kerrville and Comfort ahead of onset is the dispatcher-level
+upstream-wave rule above (2 and 3 h) — routing, not forecasting — which is
+the remaining lever, with its measured cost.
+
 ---
 
 ## 6. What this means for the pitch

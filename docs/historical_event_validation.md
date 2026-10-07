@@ -45,8 +45,13 @@ inputs, an upstream surge of this size is rare in training, and a model of
 the change in height shrinks rare large rises toward zero (the same
 shrinkage §5o noted). A downstream gauge three to four hours below a gauge
 in record flood is exactly where a gauge network should give warning, and
-this one did not. What is being done about it is §5q of
-`nws_baseline_comparison.md`.
+this one did not. §5q of `nws_baseline_comparison.md` tested two remedies
+on unseen time: a model retrained to read upstream gauges against their own
+flood stages (v9) still paged Kerrville and Comfort at onset and was not
+deployed; a dispatcher rule that pages when an official gauge upstream is
+flooding and rising fast reaches Kerrville 2 h and Comfort 3 h before onset,
+for 11 extra false pages statewide over 2.6 years. That rule is not live —
+it is a decision with a measured cost.
 
 ## Current model (v8, 2026-10-07) — in-sample events
 

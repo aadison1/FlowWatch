@@ -126,7 +126,9 @@ while NWS's Flash Flood Warnings came 1.8, 0.4 and 2.6 h before onset
 hours, on rain the model cannot see). Kerrville and Comfort are not: the
 crest took three and four hours to arrive from upstream gauges the model
 was reading, and it forecast rises of a few feet where 30 came. That is a
-defect, and §5q of `nws_baseline_comparison.md` is the measured response.
+defect. A retrain that reads upstream gauges against their own stages (v9)
+did not fix it; a dispatcher routing rule does (Kerrville 2 h, Comfort 3 h
+ahead, +11 false pages statewide) and is awaiting a decision (§5q).
 
 **Estimated flood stages are much weaker than official ones.** 434 of 800
 gauges have no NWS-designated stage. Scored against real stages by
