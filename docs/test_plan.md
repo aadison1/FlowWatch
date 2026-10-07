@@ -14,7 +14,7 @@ except where a step says it needs the drive.
 
 | # | What | Command | Pass |
 |---|---|---|---|
-| 1.1 | Python suite | `python3 -m pytest tests/ -q` | all pass (211+) |
+| 1.1 | Python suite | `python3 -m pytest tests/ -q` | all pass (244+) |
 | 1.2 | Dashboard suite | `cd web && CI=true npx react-scripts test --watchAll=false` | all pass (20+) |
 | 1.3 | Bundle complete | `python3 scripts/27_export_runtime_bundle.py ~/flowwatch-runtime --check` | exit 0 |
 | 1.4 | Cold start | `python3 scripts/48_serve.py` with the drive **unplugged** | "API ready" in < 60 s |
@@ -59,8 +59,8 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 | 4.3 | Webhook end to end | run a local receiver (`python3 -m http.server` won't do — use `nc -l 9999`) and `--webhook http://localhost:9999` | payload arrives, contains TX-FloodForecast-1.0 |
 | 4.4 | Stale sweep refusal | stop the API's refresh (or wait out a USGS outage) | dispatcher exits 3, says why |
 | 4.5 | County that can't be polled | `--counties 48113,99999` | exits non-zero naming 99999, still dispatches Dallas |
-| 4.5b | Severity rule in force | `curl localhost:8001/live/08057000` | `severity_source` is `height-forecast` or `classifier-escalated` (hybrid default) |
-| 4.5c | Rule comparison still holds | `python3 scripts/47_gated_alert_stream.py --bundle v8=models/forecast_model_xgb.pkl --rules shipped,heightconf,hybridconf --combined --floors 25 --stations-from data/nws_false_alarm_rate.json` (drive, ~30 min) | hybrid ≥ 90% of floods warned ≥ 1 h ahead, FAR ≈ 50%; height FAR ≈ 20% |
+| 4.5b | Severity rule in force | `curl localhost:8001/live/08057000` | every hour's `severity_source` is `height-forecast` (default `SEVERITY_RULE=height`; `classifier-escalated` appears only under `hybrid`), and every hour carries `flood_probability` |
+| 4.5c | Rule comparison still holds | `python3 scripts/47_gated_alert_stream.py --bundle v8=models/forecast_model_xgb.pkl --rules prob20,prob30,prob50,shipped --combined --floors 25 --stations-from data/nws_false_alarm_rate.json` (drive, ~30 min) | prob20 ≈ 92% of floods warned ≥ 1 h ahead at FAR ≈ 47%, median lead 4 h; prob50 FAR ≈ 20% (matches `docs/figures/warning_vs_false_alarms.csv`) |
 | 4.6 | Persistence rule | `pytest tests/test_alert_dispatcher.py -k confirm` and read a dry-run log for "held for confirmation" | long-horizon HIGH held, CRITICAL and < 4 h never |
 
 ## Day 5 — failure injection
@@ -109,4 +109,8 @@ and 2.5 against the hosted URL.
 | 2026-10-07 | 5.1 | pass | API SIGKILLed; scripts/48 restarted it, back in 10 s |
 | 2026-10-07 | 5.4 | pass | corrupt alert state: warned, started fresh, rewrote a valid file |
 | 2026-10-07 | 5.5 | pass | fuzz 85/85 after the probability changes |
+| 2026-10-07 | 1.3 | pass | bundle check exit 0 |
+| 2026-10-07 | 4.5 | pass | exit 6, names 99999, says "not an all-clear", Dallas still polled |
+| 2026-10-07 | 4.5b | pass | 08057000: all hours `height-forecast`, each with `flood_probability` |
+| 2026-10-07 | 4.6 (unit half) | pass | `-k confirm` passes; the dry-run-log half needs a live HIGH forecast |
 | | | | |
