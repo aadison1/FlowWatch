@@ -102,4 +102,11 @@ and 2.5 against the hosted URL.
 
 | Date | Item | Result | Notes |
 |---|---|---|---|
+| 2026-10-07 | 1.1 / 1.2 | pass | 244 pytest, 25 jest |
+| 2026-10-07 | 1.5 / 1.6 | pass | 19/19 on the live system, v8, probability alerting |
+| 2026-10-07 | 1.7 | pass | worst feature out of range at 5.1% of gauges (record-low water) |
+| 2026-10-07 | 4.3 | pass | page received over a local webhook with its probability and the TX-FloodForecast-1.0 payload |
+| 2026-10-07 | 5.1 | pass | API SIGKILLed; scripts/48 restarted it, back in 10 s |
+| 2026-10-07 | 5.4 | pass | corrupt alert state: warned, started fresh, rewrote a valid file |
+| 2026-10-07 | 5.5 | pass | fuzz 85/85 after the probability changes |
 | | | | |
