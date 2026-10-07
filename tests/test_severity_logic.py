@@ -259,3 +259,26 @@ def test_a_failed_checkpoint_write_leaves_the_previous_one_intact(tmp_path, monk
         pass
     monkeypatch.undo()
     assert joblib.load(ckpt) == {"h": 1}
+
+
+def test_every_script_that_predicts_height_can_reach_the_helper():
+    """
+    scripts/18 called train_mod.predict_height() without importing train_mod;
+    importing the module succeeded, so the gap only surfaced as a NameError
+    halfway through the v8 post-retrain run. Resolve every reference here.
+    """
+    import re
+    from importlib import import_module
+    from pathlib import Path
+    scripts = Path(__file__).parent.parent / "scripts"
+    for f in sorted(scripts.glob("[0-9]*.py")):
+        refs = set(re.findall(r"\b((?:\w+\.)?train_mod)\.predict_height", f.read_text()))
+        if not refs:
+            continue
+        mod = import_module(f.stem)
+        for ref in refs:
+            obj = mod
+            for part in ref.split("."):
+                assert hasattr(obj, part), f"{f.name}: {ref} is not defined at module level"
+                obj = getattr(obj, part)
+            assert hasattr(obj, "predict_height"), f"{f.name}: {ref} has no predict_height"

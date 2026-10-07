@@ -42,6 +42,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 import importlib
 build_mod = importlib.import_module("12_build_forecast_dataset")
+train_mod = importlib.import_module("13_train_forecast_model")   # predict_height()
 
 MODELS_DIR = Path("models")
 DATA_DIR   = Path("data")
