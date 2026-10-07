@@ -1413,17 +1413,98 @@ never be read as absolute.
 
 ---
 
+## 5p. Severity from the height forecast — and measuring lead time at last
+
+### Overlap-based FAR and POD were hiding something
+
+Every alert comparison until now matched an alert to a flood if they
+overlapped. A rule that knows nothing about the future passes that test
+perfectly: persistence (today's flood class, carried forward) scores **0%
+false alarms and 100% detection** — with a median lead of **0 hours**,
+because it "detects" each flood at the moment it is already happening.
+`scripts/47` now reports lead time per caught flood, and `--combined` scores
+the stream the dispatcher actually sends: in each hour, the earliest of
+T+0…T+6h that passes its gates, matched to observed floods it preceded by up
+to six hours or overlapped. That is the measure below.
+
+### The classifier was the weak partner
+
+On unseen time at official gauges (`scripts/57`, station-bootstrap 95%
+intervals on every difference):
+
+| CRITICAL F1 | persistence | classifier | **height forecast's class** | max() (was shipped) |
+|---|---|---|---|---|
+| T+1h | 0.975 | 0.809 | **0.988** | 0.895 |
+| T+3h | 0.929 | 0.763 | **0.967** | 0.913 |
+| T+6h | 0.866 | 0.675 | **0.921** | 0.860 |
+
+The classifier does not even beat persistence; v8's height forecast does, at
+every horizon and class, at official and estimated gauges alike.
+
+### What an emergency manager would receive
+
+Combined dispatcher stream, NWS's 336 gauges, the same 304 observed
+moderate floods §5l scored NWS on, all gates as shipped:
+
+| | max() rule (was) | **height rule (now)** | persistence |
+|---|---|---|---|
+| false alarm rate | 46.8% | **20.4%** | 0% |
+| false alerts per gauge-year | 0.31 | **0.09** | 0 |
+| median lead before onset | 2.0 h | **2.0 h** | 0 h |
+| floods warned ≥ 1 h ahead | 79.6% | **85.2%** | 3.6% |
+| floods warned ≥ 3 h ahead | 38.5% | **48.4%** | 3.6% |
+
+Fewer than half the false alarms at the same median lead, and more floods
+warned early. Against NWS on the same floods: NWS's moderate+ river warnings
+were false 26.7% of the time and went out before onset for 67% of floods,
+with a far longer median lead (11.8 h). The model warns 85% of them at least
+an hour ahead at 20.4% false alarms, with a median of two hours. **Fewer
+false alarms and more floods warned in advance; NWS warns much earlier when
+it does.**
+
+### Confidence to match
+
+Severity now comes from the height forecast, so confidence does too: the
+probability, under the forecast and its calibrated q10/q90, that the height
+lands in the reported class's stage band. Nothing is fitted, and on unseen
+time (`scripts/58`) it states almost exactly how often it is right:
+
+| official gauges, HIGH+ calls | stated | right | calibration error | classifier-based (error) |
+|---|---|---|---|---|
+| T+1h | 0.990 | 0.988 | 0.003 | 0.159 |
+| T+3h | 0.970 | 0.971 | 0.007 | 0.167 |
+| T+6h | 0.940 | 0.941 | 0.012 | 0.179 |
+
+The dispatcher's 25% confidence floor removes nothing under it (identical
+results at 0% and 25%); it starts trading lead for fewer alarms only from
+50%. Defaults unchanged.
+
+**Shipped 2026-10-07** as `SEVERITY_RULE = "height"` in the API;
+`FLOODWATCH_SEVERITY_RULE=max` restores the old rule. The classifier still
+runs and is reported per hour as `classifier_severity`; the dashboard marks
+hours where it disagrees. SHAP now explains the T+1h height forecast, in
+feet.
+
+**Caveat.** Severity labels are themselves the flood class of observed
+height, so a good height forecast is structurally favoured over a
+classifier at this task — which is the point, not a flaw: the labels are
+what an emergency manager means by "flooding". What the change does not do
+is add warning time the gauge record cannot give: median lead is two hours
+either way, and Wimberley-type rivers (§5e) are no better served.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
 and an emergency manager would find that out immediately.
 
-The defensible framing is **specificity, not speed** — and as of §5l/§5o
-it has a number behind it. On the same official gauges over the same unseen
-period, one hour out, v8's false alarm rate is slightly below NWS's own
-moderate-flood river warnings (26.0% vs 26.7%) while it catches more of the
-floods (0.964 vs 0.80). Six hours out it over-warns relative to NWS (40.9%);
-say so.
+The defensible framing is **specificity, not speed** — and as of §5p it
+has numbers behind it. On the same official gauges and the same 304 observed
+moderate floods over unseen time, the alert stream the dispatcher actually
+sends is false 20.4% of the time against NWS's 26.7%, and warns 85% of
+floods at least an hour before onset against NWS's 67% before onset. NWS
+warns far earlier when it does warn (median 11.8 h vs 2 h); say so.
 
 
 - NWS tells Dallas County that flash flooding is occurring somewhere inside a

@@ -58,12 +58,20 @@ Across all gauges, quiet-river false alarms at T+1h fell from 115 (v7) to 18
 once phantom height jumps stopped escalating severity. This does
 **not** hold at six hours ahead — see below.
 
-**One hour out, the model over-warns slightly less than NWS and catches
-more floods.** On the same 336 official gauges over the same unseen period,
-through the dispatcher's real gates (`scripts/47`, §5l/§5o): 26.0% false
-alarms and 0.964 detection, against NWS moderate+ river warnings' 26.7% and
-0.80. NWS's warning comes a median 11.8 h before onset and this one an hour
-before — the comparison is about specificity, not speed.
+**What the dispatcher sends beats NWS on false alarms and on floods warned
+in advance.** Its real alert stream — the earliest of T+0…T+6h that passes
+its gates — over the same 336 official gauges and the same 304 observed
+moderate floods NWS was scored on (`scripts/47 --combined`, §5p): **20.4%
+false alarms** against NWS's 26.7%, **85% of floods warned at least an hour
+before onset** against NWS's 67% before onset, 0.09 false alerts per
+gauge-year. NWS's warnings come far earlier when they do come (median
+11.8 h vs 2 h) — this is specificity, not speed.
+
+**Severity and confidence come from one honest forecast.** Severity is the
+flood class of the forecast height (it beats the classifier, which does not
+beat persistence, at every horizon — CRITICAL F1 0.921 vs 0.675 at T+6h);
+confidence is that forecast's probability of the class, and states how
+often it is right to within about 0.01 on unseen time (§5p).
 
 **The system knows what it cannot do.** Every forecast carries per-gauge
 `horizon_reliability` and caps its own confidence where the watershed cannot
@@ -77,11 +85,11 @@ than gauges it clears, having never seen a post-cutoff flood.
 
 ## What is weak, and by how much
 
-**Six hours out, the model over-warns relative to NWS.** With the shipped
-gates, T+6h runs a 40.9% false alarm rate at 0.60 alerts per gauge-year,
-against NWS's 26.7% and 0.32, for similar detection (0.85 vs 0.80). The
-class-weighted classifier flickers at long range; a one-hour persistence
-rule on new long-horizon calls is what keeps it below v5 as shipped.
+**Warning time is short.** The median alert precedes a moderate flood by
+two hours, and about half of floods get three or more. That is what a
+gauge's own record can support: flash-prone creeks give little or none
+(Wimberley, §5e), and nothing in the severity-rule change adds lead the
+data does not hold. Forecast rainfall is the only route to more.
 
 **Confidence had been inflated by the weighting, and is corrected.** v7
 stated 0.82 on HIGH+ calls that were right 0.73 of the time (T+1h). A
@@ -198,6 +206,8 @@ maintenance has caught.
 | Class weights documented, never applied | CRITICAL recall 0.55 at T+6h; fixed in v7 |
 | `scripts/20` treated as "unseen" | every published F1 ~0.1 high; holdout now quoted |
 | Confidence read off class-weighted probabilities | v7 overstated HIGH+ confidence by ~0.09 |
+| Severity escalated by max(classifier, height) | the classifier, worse than persistence, doubled the dispatcher's false alarms (46.8% vs 20.4%) |
+| Alert metrics ignored lead time | persistence scored a perfect FAR/POD with zero warning; lead now measured |
 | Height regressor predicted absolute height | lost to persistence at 544 of 711 gauges; phantom jumps escalated severity |
 | Non-atomic checkpoint and bundle writes | a full disk truncated the last good checkpoint; could have corrupted the live bundle |
 | Live API served long-term station statistics from 48 h, drainage area 0 | quiet gauges forecast to jump 20 ft in an hour live; training-row forecasts were fine |

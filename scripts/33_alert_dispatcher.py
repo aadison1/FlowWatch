@@ -35,10 +35,11 @@ Gating defaults are set from this project's own measurements rather than taste:
                     must hold for an hour before it pages. Never delays
                     CRITICAL or a call under 4 h away.
 
-Expected volume, measured not guessed (5l, scripts/47, v7 with these gates):
-about 0.47-0.58 alert episodes per official gauge per year depending on the
-triggering horizon, ~0.13-0.24 of them false. NWS's moderate+ river warnings
-run 0.32/gauge-yr at the same gauges. If this dispatcher is producing
+Expected volume, measured not guessed (§5p, scripts/47 --combined: this
+dispatcher's stream with these gates, v8, height-forecast severity): about
+0.46 alert episodes per official gauge per year, 0.09 of them false; 85% of
+floods paged at least an hour ahead. NWS's moderate+ river warnings run
+0.32/gauge-yr at the same gauges. If this dispatcher is producing
 dramatically more than that, something is wrong -- check --stats.
 
 Sinks are opt-in except the audit log. Nothing leaves this machine unless a

@@ -33,11 +33,16 @@ clearing.
 
 ## Expected volume — measured, not guessed
 
-From §5b/§5c, on official-stage gauges:
+From `scripts/47 --combined` (§5p) — the stream this dispatcher sends, with
+its default gates and the default height-forecast severity rule, at NWS's
+336 official-stage gauges over unseen time:
 
-- **0.59 alert episodes per gauge per year**, of which ~0.22 are false
-- **~14 alerts/year across Dallas County's five official gauges**
-- median episode duration 13 h at T+1h
+- **0.46 alert episodes per gauge per year**, of which **0.09 are false**
+  (false alarm rate 20.4%)
+- **85% of moderate-or-worse floods paged at least an hour before onset**,
+  48% at least three hours; median lead 2 h
+- for comparison, NWS's moderate+ river warnings at the same gauges: 0.32
+  per gauge-year, 26.7% false
 
 If the dispatcher is producing dramatically more than this, something is
 wrong. `--stats` shows open episodes and the audit-log histogram.
