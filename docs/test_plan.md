@@ -1,6 +1,6 @@
 # Test plan — week of 2026-10-12
 
-The model is frozen at v7. This week is about proving the **system** does
+The model is v8 (deployed 2026-10-07). This week is about proving the **system** does
 what the docs say, on real data, and finding what breaks before a judge or an
 emergency manager does. Every item has a command and a pass criterion; log
 results in the table at the bottom as you go.
@@ -41,7 +41,7 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 - [ ] Map freshness label reports the **older** of the two layers
 - [ ] Search finds Trinity Rv at Dallas, Buffalo Bayou, Blanco at Wimberley
 - [ ] Forecast panel: staff gauge, all 6 hours, depth, confidence, interval, severity source
-- [ ] An hour the classifier escalated shows ▲; an hour where it disagrees shows ◆ with its call
+- [ ] An hour where the classifier disagrees shows ◆ with its call (▲ "classifier-escalated" appears only under `SEVERITY_RULE=hybrid`); each hour shows its chance of moderate flooding
 - [ ] An estimated-stage gauge is visibly marked as estimated
 - [ ] A LIMITED-horizon gauge (e.g. White Rk Ck) shows its reliable horizon
 - [ ] Counties panel: Dallas shows "N of 18 in this sweep", worst gauge first
@@ -53,7 +53,7 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 
 | # | What | How | Pass |
 |---|---|---|---|
-| 4.1 | Dry run on live data | `python3 scripts/33_alert_dispatcher.py --dry-run` | runs, numbers plausible vs §5l (~0.5 alerts/gauge-yr) |
+| 4.1 | Dry run on live data | `python3 scripts/33_alert_dispatcher.py --dry-run` | runs, numbers plausible vs §5p (~0.7 pages/official gauge-yr) |
 | 4.2 | Real floods replayed | `python3 scripts/34_replay_alerts.py` (drive) | Harvey/Memorial Day/Halloween: one NEW per episode, reminders not repeats |
 | 4.2b | Probability pages read right | dry-run with `--min-probability 0.05 --include-estimated --confirm-minutes 0` on a county with a nonzero chance | message reads "N% chance of moderate flooding in Xh at …" and carries `flood_probability_pct` |
 | 4.3 | Webhook end to end | run a local receiver (`python3 -m http.server` won't do — use `nc -l 9999`) and `--webhook http://localhost:9999` | payload arrives, contains TX-FloodForecast-1.0 |
@@ -76,7 +76,7 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 ## Day 6 — numbers audit
 
 Every number in `docs/model_scorecard.md` and the pitch must trace to a log
-or JSON produced by a script on the v7 bundle. Go line by line:
+or JSON produced by a script on the v8 bundle. Go line by line:
 
 - [ ] Holdout F1 table → `data/holdout_live.json` / `logs/post_retrain_45.log`
 - [ ] Height accuracy (v8) → `models/forecast_model_xgb.pkl` `height_models_eval`, `data/raw/gauge_model_skill_v8.csv`

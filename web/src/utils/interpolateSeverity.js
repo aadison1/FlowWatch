@@ -45,9 +45,10 @@ export function getInterpolatedStationState(stationId, hourFloat, severityData, 
     return entry ? entry.height_ft : null;
   };
 
-  // The API's own severity for a real hour, which is NOT simply thresholds
-  // applied to the height: since 2026-08-13 it reports
-  // max(classifier, threshold-derived) (see run_forecast). Recomputing it
+  // The API's own severity for a real hour, which need not be thresholds
+  // applied to the rounded height shown: the rule is server-side
+  // (SEVERITY_RULE — height class by default since v8, max(classifier,
+  // threshold) from 2026-08-13 to 2026-10-07; see choose_severity). Recomputing it
   // here from height alone made the map disagree with the forecast panel on
   // the same screen — 238 hour-rows across a live statewide snapshot, e.g.
   // station 07311800 reading CRITICAL in the panel and MODERATE on the map.

@@ -1,7 +1,8 @@
 # NWS Baseline Comparison
 
-`docs/historical_event_validation.md` established that the model produces
-2–4 hours of advance warning on real historical Texas floods. It also flagged
+`docs/historical_event_validation.md` found the v5 model producing 2–4 hours
+of advance warning on three real historical Texas floods — **in-sample**
+(all three predate the training cutoff) and measured to the crest. It also flagged
 the obvious unanswered question: **so what?** Emergency managers already
 receive NWS warnings for free. The number that matters is not our lead time
 in isolation — it's our lead time next to theirs.
@@ -18,8 +19,18 @@ The useful finding is narrower and more specific, and it's in §3.
 
 ## 1. Summary
 
+> **Superseded as the headline by §5l–§5p.** This section compares three
+> in-sample floods (v5 classifier, lead measured to the crest). The
+> unseen-time comparison over 304 floods at 336 gauges is §5p: the
+> dispatcher pages 92% of floods ≥ 1 h before onset (median 4 h, 46.9% false
+> alarms) against NWS river warnings' 67% before onset (median 11.8 h, 26.7%
+> false). On v8 the same three events read 2.0 / 4.0 / 13.0 h to the crest
+> for the classifier, and 0 / 0 / 16 h before onset through the real
+> dispatcher (§5e) — NWS's FF.W was still earlier on Wimberley and Onion
+> Creek, and on Harvey (43.3 h).
+
 Lead time = hours between issuance and the gauge's own observed peak. All
-times UTC. Negative delta means NWS warned first.
+times UTC. Negative delta means NWS warned first. Model column: v5, in-sample.
 
 | Event | Model | NWS Flash Flood Warning | Delta |
 |---|---|---|---|
@@ -153,12 +164,12 @@ Read this section before using any number above in a pitch.
    FF.W more significant, not less.
 2. **n = 3.** Three events is an anecdote, not an evaluation. Nothing here is
    statistically meaningful.
-3. **False alarm rates are not *compared*.** A model that predicted CRITICAL
-   constantly would post infinite lead time and be worthless, so lead time
-   alone proves nothing. This model's own false alarm rate is known (§5a:
-   ~15% HIGH, ~11% CRITICAL on official-stage gauges) — what does not exist
-   is NWS's, measured on the same basis, so no *comparative* claim about
-   over-warning is supportable yet.
+3. **Lead time alone proves nothing.** A model that predicted CRITICAL
+   constantly would post infinite lead time and be worthless. False alarm
+   rates are now compared on the same basis and with lead time attached
+   (§5l, §5p): NWS river warnings 26.7% false (median lead 11.8 h), this
+   system's default pages 46.9% false (median lead 4 h). It over-warns
+   relative to NWS; that is the price of paging more floods ahead of onset.
 4. **The products differ in kind.** FF.W means "flash flooding is imminent
    somewhere in this polygon." This model outputs a specific gauge's predicted
    height, severity class, and confidence interval. Neither is a superset of
@@ -658,7 +669,7 @@ from `scripts/33` rather than reimplemented — and prints the pager traffic.
 **These events are in-sample** (v5 cutoff 2023-11-17), so the lead times are
 optimistic. What is *not* compromised by that is the **alert behaviour**: how
 many messages an operator receives, and in what order. That is the finding
-here. For accuracy, use `scripts/20`.
+here. For accuracy on unseen time, use `scripts/45`/`57` and `scripts/47 --combined`.
 
 ### The anti-fatigue design holds
 
@@ -1447,7 +1458,7 @@ Combined dispatcher stream, NWS's 336 gauges, the same 304 observed
 moderate floods §5l scored NWS on, all gates as shipped (25% floor, one-hour
 confirmation from 4 h out):
 
-| | max() (was) | height | **hybrid (shipped)** | persistence |
+| | max() (was) | height | hybrid | persistence |
 |---|---|---|---|---|
 | false alarm rate | 46.8% | **20.4%** | 49.7% | 0% |
 | false alerts per gauge-year | 0.31 | **0.09** | 0.35 | 0 |
@@ -1588,7 +1599,7 @@ has numbers behind it. On the same official gauges and the same 304 observed
 moderate floods over unseen time, the alert stream the dispatcher actually
 sends warns 92% of floods at least an hour before onset (NWS: 67% before
 onset), at a false alarm rate of 46.9% — or, at a stricter 50% probability
-threshold, 85% at 20.4% (NWS: 26.7%). NWS warns far earlier when it does
+threshold, 85% at 20.4% with a 2 h median lead (NWS: 26.7%). NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
 how likely the flood is: "34% chance of reaching moderate flood stage in
 3 hours at this gauge" is something no NWS product offers.
@@ -1602,43 +1613,48 @@ how likely the flood is: "34% chance of reaching moderate flood stage in
   product that complements NWS warnings rather than replacing them — and the
   county-level rollup and the 6-hour forecast timeline are things an EM
   currently has to assemble by hand from AHPS.
-- The honest summary: **this system reaches a gauge-specific severity call at
-  about the moment NWS escalates to its most severe language, and it says
-  something more actionable when it does.**
+- The honest summary: **on unseen time this system pages more floods ahead
+  of onset than NWS's river warnings do, later than NWS when NWS does warn,
+  with a stated probability per gauge — at almost twice NWS's false alarm
+  rate at the default threshold.** (The earlier "about the moment NWS
+  escalates" line rested on three in-sample v5 events; don't use it.)
 
 Leading with that, and disclosing §5 unprompted, is far stronger than a lead
 time claim that collapses under one question.
 
-**Three things §5c changes about how this gets pitched to Dallas County
-specifically:**
+**Four things to say to Dallas County specifically** (v8, page at a 20%
+chance, unseen time, `data/combined_stream_dallas_v8.json`):
 
-1. **Lead with the 6-hour horizon everywhere except the flashy gauges, and
-   name them.** At T+6h Dallas's official gauges caught 1 of 9 real episodes;
-   at T+1h, 9 of 9. §5d shows this is the creek, not the model — White Rock
-   Creek goes from below action stage to HIGH in 2 hours, so no gauge-based
-   system gets 6 hours there, and statewide the slow-rising gauges hold 0.947
-   detection at T+6h. Say "six hours where the river gives six hours, one to
-   two on flash-prone urban creeks, and here is which of your gauges is
-   which." That is a stronger claim than a flat six, and it is defensible.
-2. **Bring the near-miss decomposition, not just the FAR.** "76% of our Dallas
-   alerts don't reach flood stage" is indefensible alone and fully defensible
-   next to "none of them were raised on a quiet river, and 90% were raised
-   with the river one class below — including nine on the Trinity at Dallas
-   when it topped out 0.95 ft short."
+1. **Give the Dallas number, not the statewide one.** Dallas's 5
+   official-stage gauges had 9 moderate floods after the cutoff; the
+   dispatcher paged **7 of 9 at least an hour before onset, median lead 1
+   hour**, at a **65.4% false alarm rate** (about 2 pages per gauge per year,
+   1.3 of them false). Statewide it is 92% at a 4 h median — Dallas is
+   harder because 6 of its 9 floods were fast-rising (§5d: White Rock Creek
+   goes from below action stage to HIGH in about 2 hours). Its 3 slow-rising
+   floods were all paged ahead, median 2 h. Say "a few hours where the river
+   gives a few hours, about one on your urban creeks, and here is which gauge
+   is which" — the per-gauge `max_reliable_horizon_h` shows it.
+2. **Bring the near-miss decomposition, not just the FAR.** Under the earlier
+   max() rule (§5c), none of Dallas's false alarms were raised on a quiet
+   river, and 90% came with the river one class below — including nine on
+   the Trinity at Dallas when it topped out 0.95 ft short. That decomposition
+   has not been re-run for probability paging; re-run `scripts/29`/`30` with
+   it before quoting it as current.
 3. **Say the Wimberley result out loud, first.** §5e replayed the Memorial
    Day 2015 Blanco River flood — the deadliest of the three — through the real
-   alerting pipeline and it produced **one alert, at the same hour the river
-   reached HIGH: zero hours of warning**. That river rises to major flooding in
+   alerting pipeline (re-run on v8 with probability paging, still in-sample)
+   and it produced **one alert, at the same hour the river reached moderate
+   flooding: zero hours of warning**. That river rises to major flooding in
    about ninety minutes and crested two hours after onset. An emergency manager
    in the Hill Country will ask about Wimberley, and the answer is that a
    gauge-based system cannot warn for it and this one does not pretend to. What
    it does offer there is specificity at the moment of onset, and what would
    actually change the answer is forecast rainfall, not a better model.
-4. **Deal with Alligator Ck before any demo.** That one gauge generates 75%
-   of the system's unsupported alerts statewide and holds 0.3% of its real
-   events. It is the only category of alert that cannot be defended in a room,
-   and it is one station, not a class — a stage-band screen was tested and
-   costs 23.6% of real episodes, so don't reach for one.
+4. **Know Alligator Ck before any demo.** That one estimated-stage gauge
+   generated 75% of the unsupported alerts statewide under the old rule. The
+   dispatcher pages only official-stage gauges by default, so it never pages
+   for it — but it still colours the map, and someone will click it.
 
 ---
 
@@ -1648,7 +1664,7 @@ specifically:**
    2026-09-28** — `scripts/44`, §5l: river Flood Warnings forecasting
    moderate+ are false 26.7% of the time at official gauges, with POD 0.80
    and 11.8 h median lead. The model's population-matched, dispatcher-gated
-   counterpart (`scripts/47`) is still to run. FF.W remains unmeasured, and
+   counterpart is done too (`scripts/47 --combined`, §5p). FF.W remains unmeasured, and
    deliberately so: it warns for road and creek flooding no river gauge
    records, so a gauge ground truth would penalise it unfairly.
 2. ~~**Measure episode-level false alarm rate.**~~ **Done 2026-09-20** —
@@ -1688,10 +1704,10 @@ specifically:**
    like the Blanco at Wimberley, where §5e measured zero. It is a data-source
    project: MRMS is ~1 km gridded and public, HRRR's archive is on S3 from
    2014, and both mean GRIB2 decoding over 800 basins.
-4c. **Test horizon-dependent severity escalation** (opened by §5b). The
-   `max(classifier, threshold)` rule pays +4.0 pp FAR for +8.2 pp POD at T+1h
-   and +12.1 pp for +9.2 pp at T+6h. Applying it only at short horizons is a
-   one-line experiment.
+4c. ~~**Test horizon-dependent severity escalation.**~~ **Obsolete
+   2026-10-07** — the `max` rule it would have tuned is no longer shipped;
+   severity comes from the height forecast and paging from its probability
+   (§5p).
 5. ~~**Treat gauge outage as a first-class failure mode.**~~ **Detection done
    2026-08-11.** Live forecasts now carry a `data_quality` status, cap
    confidence on stale gauges, and raise `gauge_dark_while_rising` for the
