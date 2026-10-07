@@ -90,7 +90,10 @@ def main() -> int:
             y = df[f"target_severity_{h}h"].to_numpy()
             ok = np.isfinite(y)
             cls = b["horizon_models_cls"][h].predict(X[ok])
-            hgt = height_severity(train_mod.predict_height(b, "reg", h, X[ok], cur[ok]), stages[key])
+            xe = train_mod.height_extra(b, df, key)
+            hgt = height_severity(train_mod.predict_height(b, "reg", h, X[ok], cur[ok],
+                                                           extra=None if xe is None else xe[ok]),
+                                  stages[key])
             # persistence: today's flood category, carried forward — the
             # baseline row-level F1 is flattered by, since a long flood is
             # still a flood in an hour whatever the model says

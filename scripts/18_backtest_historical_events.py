@@ -143,7 +143,8 @@ def run():
         for h in bundle["forecast_horizons"]:
             cls_model = bundle["horizon_models_cls"].get(h)
             pred_h = train_mod.predict_height(bundle, "reg", h, X_sc,
-                                              window_df["current_height"].to_numpy())
+                                              window_df["current_height"].to_numpy(),
+                                              extra=train_mod.height_extra(bundle, window_df, sid))
             pred_s = cls_model.predict(X_sc)
 
             true_h = window_df[f"target_height_{h}h"].values

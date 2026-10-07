@@ -78,7 +78,8 @@ def main() -> int:
                 example.setdefault(c, {"station": sid, "live": v,
                                        "train_range": [float(lo[c]), float(hi[c])]})
         X = b["scaler"].transform(np.array([[f.get(c) or 0 for c in fc]], np.float32))
-        pred = train_mod.predict_height(b, "reg", 1, X, [l["current_height_ft"]])[0]
+        pred = train_mod.predict_height(b, "reg", 1, X, [l["current_height_ft"]],
+                                        extra=train_mod.height_extra(b, dict(f), sid))[0]
         jumps.append(abs(float(pred) - l["current_height_ft"]))
 
     j = np.array(jumps)

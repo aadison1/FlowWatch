@@ -215,7 +215,8 @@ def run(model_path: Path | None = None, out_path: Path | None = None):
 
         for h in horizons:
             cls_model = bundle["horizon_models_cls"][h]
-            pred_h = train_mod.predict_height(bundle, "reg", h, X_sc, df["current_height"].to_numpy())
+            pred_h = train_mod.predict_height(bundle, "reg", h, X_sc, df["current_height"].to_numpy(),
+                                              extra=train_mod.height_extra(bundle, df, sid))
             pred_s = cls_model.predict(X_sc)
             true_h = df[f"target_height_{h}h"].values
             true_s = df[f"target_severity_{h}h"].values

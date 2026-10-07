@@ -139,9 +139,10 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
             q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
         cls = q.argmax(1)
         now_h = w["current_height"].to_numpy()
-        hgt = backtest.train_mod.predict_height(bundle, "reg", h, X, now_h)
-        lo = backtest.train_mod.predict_height(bundle, "q10", h, X, now_h)
-        hi = backtest.train_mod.predict_height(bundle, "q90", h, X, now_h)
+        xe = backtest.train_mod.height_extra(bundle, w, sid)
+        hgt = backtest.train_mod.predict_height(bundle, "reg", h, X, now_h, extra=xe)
+        lo = backtest.train_mod.predict_height(bundle, "q10", h, X, now_h, extra=xe)
+        hi = backtest.train_mod.predict_height(bundle, "q90", h, X, now_h, extra=xe)
         from_height = severity_from_height(hgt, stage_vals)
         if rule.startswith("prob"):
             # page on P(height >= moderate / major stage) >= tau

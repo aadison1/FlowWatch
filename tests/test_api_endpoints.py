@@ -611,3 +611,27 @@ def test_every_forecast_hour_carries_flood_probability(client):
             assert fp["major"] <= fp["moderate"] + 1e-9           # reaching major implies moderate
     em = body["emergency_services_payload"]["alert"]["flood_probability_by_hour"]
     assert [x["hours_ahead"] for x in em] == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_bundle_with_upstream_inputs_gets_them_in_the_api(client, api_module, monkeypatch):
+    """A v9-style bundle's height models read 6 more columns than the
+    classifier. The API must hand them over (and SHAP must not break)."""
+    width = {}
+
+    class Wide:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def predict(self, X):
+            width["cols"] = X.shape[1]
+            return self.inner.predict(X[:, :-6])
+
+    b = dict(api_module.BUNDLE)
+    for kind in ("reg", "q10", "q90"):
+        b[f"horizon_models_{kind}"] = {h: Wide(m) for h, m in b[f"horizon_models_{kind}"].items()}
+    b["height_extra_inputs"] = [f"up{k}_{n}" for k in (1, 2, 3) for n in ("rel_moderate", "rel_rise_3h")]
+    b["upstream_rel_stages"] = {}
+    monkeypatch.setattr(api_module, "BUNDLE", b)
+    body = _post_forecast(client, current_height_ft=6.0, rate_1h=0.2)
+    assert len(body["hourly_forecast"]) == 6
+    assert width["cols"] == len(b["feature_cols"]) + 6

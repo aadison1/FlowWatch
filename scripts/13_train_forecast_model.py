@@ -1201,7 +1201,52 @@ def atomic_dump(obj, path) -> None:
     tmp.replace(path)
 
 
-def predict_height(bundle: dict, kind: str, h: int, X, current) -> np.ndarray:
+UPSTREAM_REL_INPUTS = [f"up{k}_{n}" for k in (1, 2, 3) for n in ("rel_moderate", "rel_rise_3h")]
+
+
+def upstream_relative_inputs(frame, rel_stages) -> np.ndarray:
+    """
+    Upstream gauges read against THEIR OWN flood stages (scripts/61): per
+    upstream slot, (height - moderate stage) / (moderate - action) and the
+    3 h rise over the same band. `rel_stages` is the station's
+    [[action, moderate] or None] * 3, in training's slot order (scripts/51).
+    0 where a slot has no staged gauge or no data — training's fillna(0).
+    `frame` is a DataFrame or a dict of feature values (one row).
+    """
+    if isinstance(frame, dict):
+        frame = pd.DataFrame([frame])
+    n = len(frame)
+    out = np.zeros((n, 6), dtype=np.float32)
+    for k in (1, 2, 3):
+        st = rel_stages[k - 1] if rel_stages and k - 1 < len(rel_stages) else None
+        if not st or st[0] is None or st[1] is None:
+            continue
+        act, mod = float(st[0]), float(st[1])
+        if not (np.isfinite(act) and np.isfinite(mod) and mod > act):
+            continue
+        def col(c):
+            return (pd.to_numeric(frame[c], errors="coerce").to_numpy(np.float64)
+                    if c in frame else np.full(n, np.nan))
+        has = np.nan_to_num(col(f"up{k}_has_data")) > 0
+        band = mod - act
+        out[:, 2 * (k - 1)] = np.where(has, np.nan_to_num((col(f"up{k}_height") - mod) / band), 0.0)
+        out[:, 2 * (k - 1) + 1] = np.where(has, np.nan_to_num(col(f"up{k}_rate_3h") / band), 0.0)
+    return out
+
+
+def height_extra(bundle: dict, frame, station_id):
+    """
+    The extra height-model inputs a bundle needs for one station's rows, or
+    None for a bundle without them (v8 and earlier). Pass the result to
+    predict_height(extra=...), masked the same way as X.
+    """
+    if not bundle.get("height_extra_inputs"):
+        return None
+    key = str(station_id).strip().lstrip("0")
+    return upstream_relative_inputs(frame, bundle["upstream_rel_stages"].get(key))
+
+
+def predict_height(bundle: dict, kind: str, h: int, X, current, extra=None) -> np.ndarray:
     """
     Absolute predicted height (ft) from a bundle's height model — "reg", "q10"
     or "q90" — whatever that bundle's models were trained to predict.
@@ -1212,6 +1257,14 @@ def predict_height(bundle: dict, kind: str, h: int, X, current) -> np.ndarray:
     every gauge at roughly zero feet, and the reverse would double it — both
     silent. Bundles without the key (v7 and earlier) are absolute.
     """
+    if bundle.get("height_extra_inputs"):
+        # v9+: the height models also read upstream gauges against their own
+        # stages. Refuse rather than guess: forecasting without them would be
+        # silently wrong at exactly the gauges they exist for.
+        if extra is None:
+            raise ValueError("this bundle's height models need extra=height_extra(bundle, "
+                             "frame, station_id) — upstream-relative inputs")
+        X = np.hstack([np.asarray(X, dtype=np.float32), np.asarray(extra, dtype=np.float32)])
     pred = np.asarray(bundle[f"horizon_models_{kind}"][h].predict(X), dtype=np.float64)
     if bundle.get("height_target", "absolute") == "delta":
         pred = pred + np.asarray(current, dtype=np.float64)

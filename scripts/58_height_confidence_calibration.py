@@ -83,9 +83,11 @@ def main() -> int:
             ok = np.isfinite(y)
             if not ok.any():
                 continue
-            pred = train_mod.predict_height(b, "reg", h, X[ok], cur[ok])
-            q10 = train_mod.predict_height(b, "q10", h, X[ok], cur[ok])
-            q90 = train_mod.predict_height(b, "q90", h, X[ok], cur[ok])
+            xe = train_mod.height_extra(b, df, key)
+            xe = None if xe is None else xe[ok]
+            pred = train_mod.predict_height(b, "reg", h, X[ok], cur[ok], extra=xe)
+            q10 = train_mod.predict_height(b, "q10", h, X[ok], cur[ok], extra=xe)
+            q90 = train_mod.predict_height(b, "q90", h, X[ok], cur[ok], extra=xe)
             st = np.maximum.accumulate(np.array([np.inf if pd.isna(v) else v for v in stages[key]], float))
             reported = np.searchsorted(st, pred, side="right")
             h_conf = train_mod.class_probability(pred, q10, q90, stages[key], reported)

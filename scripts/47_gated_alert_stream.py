@@ -369,10 +369,11 @@ def main():
         for name, b in bundles.items():
             X = b["scaler"].transform(df[b["feature_cols"]].fillna(0).to_numpy(dtype=np.float32))
             hs = ALL_HORIZONS if args.combined else HORIZONS
+            xe = ep.train_mod.height_extra(b, df, sid)
             preds[name] = {h: (b["horizon_models_cls"][h].predict_proba(X),
-                               ep.train_mod.predict_height(b, "reg", h, X, current),
-                               ep.train_mod.predict_height(b, "q10", h, X, current),
-                               ep.train_mod.predict_height(b, "q90", h, X, current))
+                               ep.train_mod.predict_height(b, "reg", h, X, current, extra=xe),
+                               ep.train_mod.predict_height(b, "q10", h, X, current, extra=xe),
+                               ep.train_mod.predict_height(b, "q90", h, X, current, extra=xe))
                            for h in hs}
 
         if args.combined:

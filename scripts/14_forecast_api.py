@@ -390,6 +390,17 @@ def load_height_shap_explainer():
 
 SHAP_HEIGHT_EXPLAINER = load_height_shap_explainer()
 
+
+def _explainer_width(explainer) -> Optional[int]:
+    """Input columns the explained model was trained on, or None if unknown."""
+    try:
+        return int(explainer.model.original_model.num_features())
+    except Exception:
+        try:
+            return int(explainer.model.original_model.n_features_in_)
+        except Exception:
+            return None
+
 TRAINING_SUMMARY = {}
 summary_path = MODELS_DIR / "forecast_training_summary.json"
 if summary_path.exists():
@@ -906,6 +917,33 @@ def _exceedance(pred: float, lo: float, hi: float, stage) -> Optional[float]:
     return 0.5 * (1 - math.erf((float(stage) - pred) / (sigma * math.sqrt(2))))
 
 
+def _height_inputs(X_sc: np.ndarray, feats: dict, station_id: str) -> np.ndarray:
+    """
+    What the height models read: the scaled features, plus — for a bundle
+    trained with them (v9+, scripts/61) — upstream gauges read against their
+    own flood stages, built exactly as scripts/13 upstream_relative_inputs()
+    builds them offline. A bundle without them gets X_sc unchanged.
+    """
+    if not (BUNDLE or {}).get("height_extra_inputs"):
+        return X_sc
+    train_mod = _train_module()
+    extra = train_mod.height_extra(BUNDLE, dict(feats), station_id)
+    return np.hstack([X_sc.astype(np.float32), extra])
+
+
+_TRAIN_MODULE = None
+
+
+def _train_module():
+    """scripts/13, imported once and only when a bundle needs it."""
+    global _TRAIN_MODULE
+    if _TRAIN_MODULE is None:
+        from importlib import import_module
+        sys.path.insert(0, str(Path(__file__).parent))
+        _TRAIN_MODULE = import_module("13_train_forecast_model")
+    return _TRAIN_MODULE
+
+
 def _bundle_height(model, X_sc, current: float) -> float:
     """A height model's output as an absolute height in feet — the API's
     copy of scripts/13 predict_height(), which every offline script uses."""
@@ -1201,6 +1239,7 @@ def run_forecast(
     t1_sev_code   = None   # captured for SHAP explanation below
     t1_sev_name   = None
     X_sc          = None
+    X_h           = None   # what the height models read (X_sc, plus any extras)
 
     # LSTM predictions, only computed when actually requested (adds a torch
     # forward pass per call — cheap, but no reason to pay it for the default
@@ -1214,6 +1253,7 @@ def run_forecast(
         scaler    = BUNDLE["scaler"]
         X = np.array([[feats.get(c, 0.0) or 0.0 for c in feat_cols]], dtype=np.float32)
         X_sc = scaler.transform(X)
+        X_h = _height_inputs(X_sc, feats, reading.station_id)
 
         for h in BUNDLE["forecast_horizons"]:
             valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1223,16 +1263,16 @@ def run_forecast(
             # older bundles predict absolute height. _bundle_height() is the
             # one place that knows which.
             reg_model = BUNDLE["horizon_models_reg"].get(h)
-            pred_h    = (_bundle_height(reg_model, X_sc, reading.current_height_ft)
+            pred_h    = (_bundle_height(reg_model, X_h, reading.current_height_ft)
                          if reg_model else reading.current_height_ft)
 
             # Quantile: confidence interval. Ordering/containment is enforced
             # below, once pred_h is final (the LSTM blend can still change it).
             q10_model = BUNDLE["horizon_models_q10"].get(h)
             q90_model = BUNDLE["horizon_models_q90"].get(h)
-            ci_low    = (_bundle_height(q10_model, X_sc, reading.current_height_ft)
+            ci_low    = (_bundle_height(q10_model, X_h, reading.current_height_ft)
                          if q10_model else pred_h * 0.9)
-            ci_high   = (_bundle_height(q90_model, X_sc, reading.current_height_ft)
+            ci_high   = (_bundle_height(q90_model, X_h, reading.current_height_ft)
                          if q90_model else pred_h * 1.1)
 
             # Classification: severity. Kept separate from the reconciliation
@@ -1448,7 +1488,7 @@ def run_forecast(
     # has no per-viewer UI to show it to, so computing a TreeExplainer pass
     # for every station on every refresh cycle would be pure wasted work.
     shap_features = (
-        _get_shap_features(X_sc, feats, t1_sev_code, t1_sev_name)
+        _get_shap_features(X_sc, feats, t1_sev_code, t1_sev_name, X_height=X_h)
         if include_shap and X_sc is not None and t1_sev_code is not None
         else None
     )
@@ -1505,7 +1545,8 @@ def _interpret(sev: str, height: float, depth: float, action, minor, moderate, m
                 f"Life-threatening conditions. Emergency response activated.")
 
 
-def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: str) -> Optional[List[Dict]]:
+def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: str,
+                       X_height: Optional[np.ndarray] = None) -> Optional[List[Dict]]:
     """
     Explain *this specific* T+1h severity prediction with real SHAP values,
     rather than a static global feature-importance table — an emergency
@@ -1520,7 +1561,7 @@ def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: s
     misread by whoever's reading it during an actual event.
     """
     if SEVERITY_RULE in ("height", "hybrid") and SHAP_HEIGHT_EXPLAINER is not None:
-        return _height_shap_features(X_sc, feats, sev_name)
+        return _height_shap_features(X_sc if X_height is None else X_height, feats, sev_name)
     if SHAP_EXPLAINER is None:
         return None
 
@@ -1563,9 +1604,15 @@ def _height_shap_features(X_sc: np.ndarray, feats: dict, sev_name: str) -> Optio
     forecast up — toward flooding — which, unlike the classifier's
     per-class SHAP, means the same thing whatever the severity is.
     """
+    # XGBoost ABORTS the process (not an exception) when SHAP hands it the
+    # wrong number of columns, so check before calling: a missing
+    # explanation is recoverable, a dead API is not.
+    if _explainer_width(SHAP_HEIGHT_EXPLAINER) != X_sc.shape[1]:
+        return None
     try:
         vals = SHAP_HEIGHT_EXPLAINER(X_sc).values[0]
-        ranked = sorted(zip(BUNDLE["feature_cols"], vals), key=lambda p: abs(p[1]), reverse=True)[:5]
+        names = list(BUNDLE["feature_cols"]) + list(BUNDLE.get("height_extra_inputs") or [])
+        ranked = sorted(zip(names, vals), key=lambda p: abs(p[1]), reverse=True)[:5]
         out = []
         for fname, v in ranked:
             val = feats.get(fname)

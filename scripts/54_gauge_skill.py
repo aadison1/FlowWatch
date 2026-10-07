@@ -71,7 +71,9 @@ def main() -> int:
         for h in HORIZONS:
             y = df[f"target_height_{h}h"].to_numpy()
             ok = np.isfinite(y)
-            pred = train_mod.predict_height(b, "reg", h, X[ok], df["current_height"].to_numpy()[ok])
+            xe = train_mod.height_extra(b, df, f.stem)
+            pred = train_mod.predict_height(b, "reg", h, X[ok], df["current_height"].to_numpy()[ok],
+                                            extra=None if xe is None else xe[ok])
             mae_m = float(np.mean(np.abs(pred - y[ok])))
             mae_p = float(np.mean(np.abs(df["current_height"].to_numpy()[ok] - y[ok])))
             rec[f"mae_model_{h}h"] = round(mae_m, 4)
