@@ -29,8 +29,16 @@ Checkpointed per horizon on local disk (the drive has dropped mid-run three
 times). Peak memory is kept down by freeing the 3.9 GB frame once the arrays
 are extracted.
 
+--upstream-relative (v9 candidate): the same retrain from the v8 bundle, with
+scripts/61's six upstream-relative inputs appended for the height models only
+(upstream height and 3 h rise against that gauge's own action-to-moderate
+band). The bundle records them as `height_extra_inputs` plus each station's
+`upstream_rel_stages`, and every reader passes them via predict_height(extra=).
+Saved as forecast_model_xgb_v9.pkl — again NOT the live bundle.
+
 Usage:
   python3 scripts/56_retrain_height_delta.py [--base models/forecast_model_xgb_v7.pkl]
+  python3 scripts/56_retrain_height_delta.py --upstream-relative   # v9, from v8
 """
 
 import argparse
@@ -56,7 +64,29 @@ CKPT = Path("models").resolve().parent / "checkpoints" / "height_delta.checkpoin
 OUT = MODELS_DIR / "forecast_model_xgb_v8.pkl"
 
 
-def load_arrays(base: dict):
+LAYOUT_FILE = Path("data/raw/upstream_training_layout.csv")
+STAGES_FILE = Path("data/raw/flood_stages.csv")
+
+
+def upstream_rel_stages() -> dict:
+    """{station: [[action, moderate] or None] * 3} in training's slot order
+    (scripts/51), any stage source — the same table scripts/61 measured."""
+    import pandas as pd
+    sdf = pd.read_csv(STAGES_FILE, dtype={"station_id": str})
+    st = {r.station_id.strip().lstrip("0"): (r.action_stage, r.moderate_stage)
+          for r in sdf.itertuples()}
+    lay = pd.read_csv(LAYOUT_FILE, dtype={"station_id": str, "upstream_id": str})
+    out = {}
+    for r in lay.itertuples():
+        sid, k = r.station_id.lstrip("0"), int(r.slot)
+        a_m = st.get(str(r.upstream_id).lstrip("0"))
+        row = out.setdefault(sid, [None, None, None])
+        if a_m and pd.notna(a_m[0]) and pd.notna(a_m[1]) and a_m[1] > a_m[0]:
+            row[k - 1] = [float(a_m[0]), float(a_m[1])]
+    return out
+
+
+def load_arrays(base: dict, rel_stages: dict = None):
     """
     The rows scripts/13 trained on, straight into preallocated float32 arrays.
 
@@ -88,7 +118,8 @@ def load_arrays(base: dict):
         fr = frac_for(f)
         sizes.append(n if fr >= 1.0 else int(round(fr * n)))
     total = sum(sizes)
-    X = np.empty((total, len(fc)), dtype=np.float32)
+    n_extra = len(train_mod.UPSTREAM_REL_INPUTS) if rel_stages is not None else 0
+    X = np.empty((total, len(fc) + n_extra), dtype=np.float32)
     cur = np.empty(total, dtype=np.float32)
     tgt = {h: np.empty(total, dtype=np.float32) for h in horizons}
     ok = {h: np.empty(total, dtype=bool) for h in horizons}
@@ -102,7 +133,10 @@ def load_arrays(base: dict):
             chunk = chunk.sample(frac=frac_for(f), random_state=42)
         assert len(chunk) == n, f"{f.name}: sampled {len(chunk)} rows, expected {n}"
         sl = slice(pos, pos + n)
-        X[sl] = chunk[fc].fillna(0).to_numpy(np.float32)
+        X[sl, :len(fc)] = chunk[fc].fillna(0).to_numpy(np.float32)
+        if n_extra:
+            X[sl, len(fc):] = train_mod.upstream_relative_inputs(
+                chunk, rel_stages.get(f.stem.lstrip("0") or f.stem))
         cur[sl] = chunk["current_height"].to_numpy(np.float32)
         is_test[sl] = (pd.to_datetime(chunk["datetime"]) > cutoff).to_numpy()
         for h in horizons:
@@ -118,8 +152,17 @@ def load_arrays(base: dict):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--base", default=str(MODELS_DIR / "forecast_model_xgb_v7.pkl"))
+    ap.add_argument("--base", default=None,
+                    help="default: v7 (the v8 build), or v8 with --upstream-relative")
+    ap.add_argument("--upstream-relative", action="store_true",
+                    help="v9 candidate: add scripts/61's upstream-relative height inputs")
     args = ap.parse_args()
+    global CKPT, OUT
+    if args.upstream_relative:
+        args.base = args.base or str(MODELS_DIR / "forecast_model_xgb_v8.pkl")
+        CKPT = CKPT.with_name("height_upstream_rel.checkpoint.pkl")
+        OUT = MODELS_DIR / "forecast_model_xgb_v9.pkl"
+    args.base = args.base or str(MODELS_DIR / "forecast_model_xgb_v7.pkl")
     import xgboost as xgb
 
     base = joblib.load(args.base)
@@ -127,12 +170,24 @@ def main() -> int:
           f"height_target={base.get('height_target', 'absolute')}")
 
     train_mod.assert_storage_present("loading the dataset")
-    X, cur, tgt, ok, is_test = load_arrays(base)
+    rel = upstream_rel_stages() if args.upstream_relative else None
+    X, cur, tgt, ok, is_test = load_arrays(base, rel)
     horizons = list(base["forecast_horizons"])
     scaler = base["scaler"]
-    scaler.copy = False                 # scale X in place: it is not needed raw again
-    X = scaler.transform(X)
-    scaler.copy = True                  # restored before it goes back in a bundle
+    if rel is None:
+        scaler.copy = False             # scale X in place: it is not needed raw again
+        X = scaler.transform(X)
+        scaler.copy = True              # restored before it goes back in a bundle
+    else:
+        # Scale only the 84 base columns, in place and in row blocks: a
+        # transform() of the column slice would copy ~2.6 GB. The extras are
+        # already dimensionless (fractions of a stage band) and stay raw.
+        nf = len(base["feature_cols"])
+        mean, scale = scaler.mean_.astype(np.float32), scaler.scale_.astype(np.float32)
+        for i in range(0, len(X), 500_000):
+            blk = X[i:i + 500_000, :nf]
+            blk -= mean
+            blk /= scale
     print(f"  {len(X):,} rows, {int(is_test.sum()):,} after the cutoff — "
           f"peak RSS {train_mod._rss_mb()} MB")
 
@@ -164,9 +219,13 @@ def main() -> int:
         y_te, cur_te = tgt[h][te], cur[te]
         pred = reg.predict(Xte)[te] + cur_te
         mae_new = float(np.mean(np.abs(pred - y_te)))
-        mae_old = float(np.mean(np.abs(base["horizon_models_reg"][h].predict(Xte)[te] - y_te)))
+        if rel is None:
+            mae_old = float(np.mean(np.abs(base["horizon_models_reg"][h].predict(Xte)[te] - y_te)))
+        else:   # v8's own figure on the same held-out rows (scripts/56's first run)
+            mae_old = float(base["height_models_eval"][h]["mae_v8"])
         mae_persist = float(np.mean(np.abs(cur_te - y_te)))
-        print(f"    MAE on the held-out 20%: v7 {mae_old:.4f}  v8 {mae_new:.4f}  "
+        old, new = ("v8", "v9") if rel is not None else ("v7", "v8")
+        print(f"    MAE on the held-out 20%: {old} {mae_old:.4f}  {new} {mae_new:.4f}  "
               f"persistence {mae_persist:.4f} ft")
         done["reg"][h] = reg
         for q, name in ((0.1, "q10"), (0.9, "q90")):
@@ -178,8 +237,10 @@ def main() -> int:
         hi = done["q90"][h].predict(Xte)[te] + cur_te
         cover = float(np.mean((y_te >= np.minimum(lo, hi)) & (y_te <= np.maximum(lo, hi))))
         print(f"    80% interval coverage: {cover:.3f}")
-        done["eval"][h] = {"mae_v7": mae_old, "mae_v8": mae_new, "mae_persistence": mae_persist,
-                           "interval_coverage": cover}
+        done["eval"][h] = ({"mae_v7": mae_old, "mae_v8": mae_new} if rel is None else
+                           {"mae_v7": float(base["height_models_eval"][h]["mae_v7"]),
+                            "mae_v8": mae_old, "mae_v9": mae_new}) | {
+                           "mae_persistence": mae_persist, "interval_coverage": cover}
         del reg, y_tr, w_tr, pred, lo, hi, y_te, cur_te
         gc.collect()
         CKPT.parent.mkdir(parents=True, exist_ok=True)
@@ -192,9 +253,16 @@ def main() -> int:
         "horizon_models_q90": done["q90"],
         "height_target": "delta",
         "height_models_eval": done["eval"],
-        "lineage": f"v8 = height models retrained on change-in-height (scripts/56) "
-                   f"+ classifiers, scaler, calibration from {Path(args.base).name}",
+        "lineage": (f"v8 = height models retrained on change-in-height (scripts/56) "
+                    f"+ classifiers, scaler, calibration from {Path(args.base).name}"
+                    if rel is None else
+                    f"v9 = v8 + upstream-relative height inputs (scripts/61, 56 "
+                    f"--upstream-relative); classifiers, scaler, calibration from "
+                    f"{Path(args.base).name}"),
     })
+    if rel is not None:
+        bundle["height_extra_inputs"] = list(train_mod.UPSTREAM_REL_INPUTS)
+        bundle["upstream_rel_stages"] = rel
     train_mod.atomic_dump(bundle, OUT)
     print(f"\n✓ Saved {OUT} (not deployed)")
     print(json.dumps({str(h): {k: round(v, 4) for k, v in e.items()}
