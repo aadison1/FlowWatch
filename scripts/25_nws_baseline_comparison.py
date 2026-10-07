@@ -196,8 +196,18 @@ def first_warning_covering(gdf, lon: float, lat: float, before: pd.Timestamp):
         return None
 
     pt = Point(lon, lat)
-    hit = gdf[gdf.geometry.notna() & gdf.contains(pt)]
-    hit = hit[hit["ISSUED"].notna() & (hit["ISSUED"] <= before)]
+    hit = gdf[gdf.geometry.notna() & gdf.contains(pt)].copy()
+    # When THIS geometry took effect. A storm-based polygon row carries
+    # POLY_BEG — the issuance of that particular polygon, which for a
+    # follow-up statement's redraw is later than the event's ISSUED. Timing a
+    # redraw by ISSUED credits NWS with warning a spot before any polygon
+    # covered it (exactly what the docstring above rules out). County/zone
+    # rows have no POLY_BEG and keep ISSUED.
+    hit["EFFECTIVE"] = hit["ISSUED"]
+    if "POLY_BEG" in hit.columns:
+        pb = pd.to_datetime(hit["POLY_BEG"], format="%Y%m%d%H%M", errors="coerce")
+        hit["EFFECTIVE"] = pb.where(pb.notna(), hit["ISSUED"])
+    hit = hit[hit["EFFECTIVE"].notna() & (hit["EFFECTIVE"] <= before)]
     if len(hit) == 0:
         return None
 
@@ -206,22 +216,30 @@ def first_warning_covering(gdf, lon: float, lat: float, before: pd.Timestamp):
         sub = hit[hit["GTYPE"] == gtype]
         if len(sub) == 0:
             continue
-        row = sub.loc[sub["ISSUED"].idxmin()]
+        row = sub.loc[sub["EFFECTIVE"].idxmin()]
         out[label] = {
-            "issued_utc": row["ISSUED"].strftime("%Y-%m-%d %H:%M"),
+            "issued_utc": row["EFFECTIVE"].strftime("%Y-%m-%d %H:%M"),
             "etn":        int(row["ETN"]) if pd.notna(row.get("ETN")) else None,
             "n_covering": int(len(sub)),
         }
 
     # Flash Flood Emergency — the rare, most severe escalation. Worth
     # surfacing separately because it, not a routine FF.W, is the signal
-    # that actually moves an emergency manager.
+    # that actually moves an emergency manager. Only a polygon row dates it:
+    # a county/zone row's EMERGENC is the event's FINAL state stamped with
+    # its ORIGINAL issuance, so an FF.W upgraded to an emergency hours later
+    # read as an emergency from the first minute (Kerr County 2025: issued
+    # 06:14 UTC without emergency wording, upgraded later). When only a
+    # county row says so, report that an emergency was declared and that
+    # the archive does not say when.
     if "EMERGENC" in hit.columns:
-        emerg = hit[hit["EMERGENC"].astype(str).str.lower().isin(["true", "t", "1"])]
-        if len(emerg) > 0:
-            out["emergency"] = {
-                "issued_utc": emerg["ISSUED"].min().strftime("%Y-%m-%d %H:%M")
-            }
+        em = hit[hit["EMERGENC"].astype(str).str.lower().isin(["true", "t", "1"])]
+        em_p = em[em["GTYPE"] == "P"]
+        if len(em_p) > 0:
+            out["emergency"] = {"issued_utc": em_p["EFFECTIVE"].min().strftime("%Y-%m-%d %H:%M")}
+        elif len(em) > 0:
+            out["emergency"] = {"issued_utc": None,
+                                "note": "declared; time not resolvable from the polygon archive"}
     return out
 
 
@@ -283,11 +301,14 @@ def run():
                     print(f"  NWS {label} ({code}.W) [{key:>11}]: "
                           f"{found[key]['issued_utc']}  -> {lead:.1f}h lead "
                           f"({found[key]['n_covering']} covering this gauge)")
-            if "emergency" in found:
+            if "emergency" in found and found["emergency"]["issued_utc"]:
                 lead = hours_before(peak, found["emergency"]["issued_utc"])
                 entry["emergency"] = {**found["emergency"], "lead_hours": lead}
                 print(f"  NWS Flash Flood EMERGENCY: "
                       f"{found['emergency']['issued_utc']}  -> {lead:.1f}h lead")
+            elif "emergency" in found:
+                entry["emergency"] = found["emergency"]
+                print(f"  NWS Flash Flood EMERGENCY: {found['emergency']['note']}")
             ev_result["nws"][code] = entry
 
         # Headline verdict uses the FF.W polygon — the precise warned area,

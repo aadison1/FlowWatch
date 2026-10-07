@@ -311,7 +311,7 @@ def nws_on_same_clock(event, r):
         issued = pd.Timestamp(found["polygon"]["issued_utc"])
         out[code] = {"issued_utc": str(issued),
                      "hours_before_onset": round((onset - issued).total_seconds() / 3600, 2)}
-        if "emergency" in found:
+        if "emergency" in found and found["emergency"]["issued_utc"]:
             em = pd.Timestamp(found["emergency"]["issued_utc"])
             out[code]["emergency_utc"] = str(em)
             out[code]["emergency_hours_before_onset"] = round((onset - em).total_seconds() / 3600, 2)
