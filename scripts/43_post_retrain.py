@@ -82,6 +82,8 @@ STEPS = [
       "--rules", "prob20,prob30,prob50,shipped", "--combined", "--floors", "25", "--persist", "1",
       "--stations-from", "data/nws_false_alarm_rate.json",
       "--out", "data/combined_stream_live.json"], 30),
+    ("60", "result figures (docs/figures, from 47/58 and the bundle)",
+     ["scripts/60_figures.py"], 1),
     ("50", "per-station training constants the API serves (train/serve parity)",
      ["scripts/50_station_static_features.py"], 3),
     ("51", "upstream slot layout the API fills like training (parity)",
