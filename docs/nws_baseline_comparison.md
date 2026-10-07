@@ -1472,17 +1472,47 @@ unseen CRITICAL floods and 47 unseen fast-rising ones the height rule is
 unseen ones; they do show that the classifier carries signal on extreme
 rises that the change model shrinks, which is exactly what the hybrid keeps.
 
-**Hybrid ships as the default**: no regression on false alarms against the
-rule it replaces and more warning on every kind of flood, under a system
-whose principle is that under-warning cannot be recovered. **Choosing the
-pure height rule instead is a legitimate policy call** — less than half the
-false alarms for a few points of lead — and belongs to the operator:
-`FLOODWATCH_SEVERITY_RULE=height`.
+### Paging on probability beats both
+
+The height forecast's calibrated interval gives more than a class: it gives
+the **chance** of reaching each flood stage. Paging when P(height ≥ moderate
+stage) reaches a threshold τ (CRITICAL on P(≥ major)) turns the alert rule
+into one interpretable dial, and on the same unseen stream it beats every
+rule above:
+
+| | max() (was) | hybrid | **P ≥ 20% (shipped)** | P ≥ 30% | P ≥ 50% (= height) |
+|---|---|---|---|---|---|
+| false alarm rate | 46.8% | 49.7% | **46.9%** | 37.0% | 20.4% |
+| median lead | 2.0 h | 3.0 h | **4.0 h** | 3.0 h | 2.0 h |
+| warned ≥ 1 h ahead | 79.6% | 90.8% | **91.8%** | 89.1% | 85.2% |
+| warned ≥ 3 h ahead | 38.5% | 56.6% | **65.1%** | 58.6% | 48.4% |
+| CRITICAL floods ≥ 1 h | 72% | 85% | **85%** | 82% | 82% |
+| fast-rising floods ≥ 1 h | 30% | 55% | **60%** | 51% | 40% |
+
+At τ = 20% it matches the old rule's false alarm rate while warning more
+floods, earlier, on every kind of flood. Adding the classifier on top (page
+on P ≥ 20% or a classifier HIGH+) buys about one point of warning for
+fifteen points of false alarms, and is left out. It does recover the
+classifier's in-sample lead on Wimberley and Onion Creek (2 and 3 h, where
+P ≥ 20% gives 0), but those floods are in the classifier's training data;
+the 304 unseen floods are the test.
+
+**Shipped 2026-10-07.** The dispatcher pages on flood probability
+(`--alert-on probability --min-probability 0.20`); every forecast hour
+carries `flood_probability` (P of reaching the moderate and major stages,
+null where NWS defines none), and so do the statewide snapshot and the EM
+payload. Displayed severity is the most likely class (`SEVERITY_RULE =
+"height"`) with the class-probability confidence above; the dashboard shows
+each hour's chance of moderate flooding, so a page never arrives on a
+screen that looks calm without saying why. τ is the operator's dial:
+**30% cuts false alarms to 37% for about two points of warning; 50%
+reproduces the strict height rule (20.4%).** `--alert-on severity` and
+`FLOODWATCH_SEVERITY_RULE=max` restore the old behaviour.
 
 Against NWS on the same floods: NWS's moderate+ river warnings were false
 26.7% of the time and went out before onset for 67% of floods, with a far
-longer median lead (11.8 h). The hybrid warns 91% of them at least an hour
-ahead (median 3 h) at 49.7% false alarms; the height rule 85% at 20.4%.
+longer median lead (11.8 h). Paging at P ≥ 20% warns 92% of them at least
+an hour ahead (median 4 h) at 46.9% false alarms; at P ≥ 50%, 85% at 20.4%.
 
 ### Confidence to match
 
@@ -1501,13 +1531,6 @@ The dispatcher's 25% confidence floor removes nothing under it (identical
 results at 0% and 25%); it starts trading lead for fewer alarms only from
 50%. Defaults unchanged.
 
-**Shipped 2026-10-07** as `SEVERITY_RULE = "hybrid"` in the API;
-`height` and `max` (the old rule) are one setting away. Confidence is the
-height forecast's class probability, except where the classifier raised the
-call (`severity_source = "classifier-escalated"`), where it is the
-classifier's corrected probability as before. The dashboard marks those
-hours. SHAP explains the T+1h height forecast, in feet.
-
 **Caveat.** Severity labels are themselves the flood class of observed
 height, so a good height forecast is structurally favoured over a
 classifier at this task — which is the point, not a flaw: the labels are
@@ -1525,10 +1548,12 @@ and an emergency manager would find that out immediately.
 The defensible framing is **specificity, not speed** — and as of §5p it
 has numbers behind it. On the same official gauges and the same 304 observed
 moderate floods over unseen time, the alert stream the dispatcher actually
-sends warns 91% of floods at least an hour before onset (NWS: 67% before
-onset), at a false alarm rate of 49.7% — or, with the stricter height rule,
-85% at 20.4% (NWS: 26.7%). NWS warns far earlier when it does warn (median
-11.8 h vs 3 h); say so.
+sends warns 92% of floods at least an hour before onset (NWS: 67% before
+onset), at a false alarm rate of 46.9% — or, at a stricter 50% probability
+threshold, 85% at 20.4% (NWS: 26.7%). NWS warns far earlier when it does
+warn (median 11.8 h vs 4 h); say so. And a page from this system can say
+how likely the flood is: "34% chance of reaching moderate flood stage in
+3 hours at this gauge" is something no NWS product offers.
 
 
 - NWS tells Dallas County that flash flooding is occurring somewhere inside a

@@ -33,16 +33,17 @@ clearing.
 
 ## Expected volume — measured, not guessed
 
-From `scripts/47 --combined` (§5p) — the stream this dispatcher sends, with
-its default gates and the default hybrid severity rule, at NWS's 336
-official-stage gauges over unseen time:
+From `scripts/47 --combined` (§5p) — the stream this dispatcher sends with
+its defaults (page at a 20% chance of moderate flooding; CRITICAL at 20% of
+major; official gauges only; one-hour confirmation from 4 h out), at NWS's
+336 official-stage gauges over unseen time:
 
-- **0.71 alert episodes per gauge per year**, of which **0.35 are false**
-  (false alarm rate 49.7%)
-- **91% of moderate-or-worse floods paged at least an hour before onset**,
-  57% at least three hours; median lead 3 h
-- with `FLOODWATCH_SEVERITY_RULE=height` on the API: 0.46 per gauge-year,
-  0.09 false (20.4%), 85% paged an hour ahead
+- **0.68 alert episodes per gauge per year**, of which **0.32 are false**
+  (false alarm rate 46.9%)
+- **92% of moderate-or-worse floods paged at least an hour before onset**,
+  65% at least three hours; median lead 4 h
+- `--min-probability 0.30`: 37.0% false, 89% an hour ahead;
+  `0.50`: 20.4% false, 85% an hour ahead
 - for comparison, NWS's moderate+ river warnings at the same gauges: 0.32
   per gauge-year, 26.7% false
 

@@ -22,6 +22,12 @@ Everything else is silence, which is the point.
 
 Gating defaults are set from this project's own measurements rather than taste:
 
+  --alert-on        probability. An hour pages when the forecast gives at
+  --min-probability least a 20% chance of reaching the moderate flood stage
+                    (CRITICAL: the major stage). §5p: more floods warned,
+                    earlier, than paging on reported severity, at the same
+                    false alarm rate. --alert-on severity restores that.
+
   --official-only   ON. 5c found estimated-threshold gauges produce the
                     overwhelming majority of unsupported alerts -- one gauge
                     with estimated stages generated 75% of every alert the
@@ -36,9 +42,9 @@ Gating defaults are set from this project's own measurements rather than taste:
                     CRITICAL or a call under 4 h away.
 
 Expected volume, measured not guessed (§5p, scripts/47 --combined: this
-dispatcher's stream with these gates, v8, hybrid severity): about 0.71
-alert episodes per official gauge per year, 0.35 of them false; 91% of
-floods paged at least an hour ahead. NWS's moderate+ river warnings run
+dispatcher's stream with these defaults, v8): about 0.68 alert episodes per
+official gauge per year, 0.32 of them false; 92% of floods paged at least
+an hour ahead, median lead 4 h. NWS's moderate+ river warnings run
 0.32/gauge-yr at the same gauges. If this dispatcher is producing
 dramatically more than that, something is wrong -- check --stats.
 
