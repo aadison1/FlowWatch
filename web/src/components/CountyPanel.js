@@ -68,13 +68,22 @@ export default function CountyPanel({ counties, selectedFips, onSelectCounty,
         style={input}
       />
       <div className="eyebrow" style={{ padding: '0 0 var(--s2)', color: 'var(--silt-dim)' }}>
-        {filtered.length} counties · worst first
+        {filtered.length} counties · worst on NWS stages first
       </div>
       {filtered.map((c) => (
         <button key={c.fips} onClick={() => onSelectCounty(c.fips)} style={row}>
           <span style={{ ...dot, background: severityColor(c.worstPeak) }} />
           <span style={{ flex: 1, textAlign: 'left', color: 'var(--datum)', fontSize: 13 }}>
             {c.name}
+            {c.worstFromEstimatedOnly && (
+              <span
+                title={`${c.worstPeak} comes only from gauges on estimated flood stages; `
+                  + `on official NWS stages the worst is ${c.worstPeakOfficial}`}
+                style={{ marginLeft: 6, fontSize: 10, color: 'var(--silt-dim)' }}
+              >
+                est.
+              </span>
+            )}
           </span>
           <span className="num" style={{ fontSize: 11, color: 'var(--silt-dim)' }}>
             {c.stations.length}/{c.total}

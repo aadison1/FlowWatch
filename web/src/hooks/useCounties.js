@@ -45,6 +45,12 @@ export function rollupCounties(stations, roster) {
           reporting: 0,
           worstNow: 'NONE',
           worstPeak: 'NONE',
+          // The worst forecast at a gauge with real NWS flood stages. Ranking
+          // uses this first: on 2026-10-05 the panel's top four counties were
+          // CRITICAL only because of estimated-stage gauges at 10% confidence
+          // (a 0.16 ft stage band, an irrigation canal), while the dispatcher —
+          // official gauges only — would page none of them.
+          worstPeakOfficial: 'NONE',
           counts: {},
         };
       }
@@ -53,6 +59,9 @@ export function rollupCounties(stations, roster) {
       if (st.data_status === 'OK') c.reporting += 1;
       c.worstNow = worse(c.worstNow, st.current_severity);
       c.worstPeak = worse(c.worstPeak, st.peak_severity);
+      if (st.threshold_confidence === 'official') {
+        c.worstPeakOfficial = worse(c.worstPeakOfficial, st.peak_severity);
+      }
       c.counts[st.peak_severity] = (c.counts[st.peak_severity] || 0) + 1;
     }
     // Fall back to what the snapshot holds if no roster was sent (an older
@@ -61,9 +70,15 @@ export function rollupCounties(stations, roster) {
       if (!c.total) c.total = c.stations.length;
     }
 
-    // Worst first, so a county in trouble is never below the fold.
+    // Worst first, so a county in trouble is never below the fold — worst on
+    // official stages first, then worst overall, so an estimated-stage call
+    // still surfaces but cannot outrank a real NWS-stage one.
+    for (const c of Object.values(byFips)) {
+      c.worstFromEstimatedOnly = sevIndex(c.worstPeak) > sevIndex(c.worstPeakOfficial);
+    }
     const counties = Object.values(byFips).sort((a, b) => {
-      const d = sevIndex(b.worstPeak) - sevIndex(a.worstPeak);
+      const d = sevIndex(b.worstPeakOfficial) - sevIndex(a.worstPeakOfficial)
+             || sevIndex(b.worstPeak) - sevIndex(a.worstPeak);
       return d !== 0 ? d : a.name.localeCompare(b.name);
     });
     return { counties, byFips };

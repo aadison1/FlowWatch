@@ -114,3 +114,29 @@ test('a snapshot without county_code produces nothing rather than a fake county'
   const legacy = asMap([{ station_id: 'a', current_severity: 'NONE', peak_severity: 'NONE' }]);
   expect(rollupCounties(legacy).counties).toEqual([]);
 });
+
+describe('ranking prefers official flood stages', () => {
+  const st = (id, fips, peak, conf) => ({
+    station_id: id, county_code: fips, county_name: `C${fips}`,
+    current_severity: 'NONE', peak_severity: peak, threshold_confidence: conf, data_status: 'OK',
+  });
+
+  it('an estimated-stage CRITICAL cannot outrank an official HIGH', () => {
+    const { counties } = rollupCounties({
+      a: st('a', '1', 'CRITICAL', 'estimated'),
+      b: st('b', '2', 'HIGH', 'official'),
+    });
+    expect(counties.map((c) => c.fips)).toEqual(['2', '1']);
+    expect(counties[1].worstFromEstimatedOnly).toBe(true);
+    expect(counties[0].worstFromEstimatedOnly).toBe(false);
+  });
+
+  it('among counties with no official alarm, the estimated one still ranks first', () => {
+    const { counties } = rollupCounties({
+      a: st('a', '1', 'NONE', 'official'),
+      b: st('b', '2', 'CRITICAL', 'estimated'),
+    });
+    expect(counties[0].fips).toBe('2');
+    expect(counties[0].worstPeakOfficial).toBe('NONE');
+  });
+});
