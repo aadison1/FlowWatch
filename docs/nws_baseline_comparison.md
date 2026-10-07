@@ -1362,16 +1362,68 @@ between its arms mean anything.)
 
 ---
 
+## 5o. v8: forecasting the change in height, not the height
+
+Scoring every gauge against persistence — "the river reads in an hour what
+it reads now" — on unseen time (`scripts/54`) found v7's height forecast
+**losing at 544 of 711 gauges**, median skill −0.74 at T+1h. Not a bug in
+the plumbing: a tree ensemble predicting *absolute* height carries rounding
+error far larger than an hour of river movement, worst at gauges whose datum
+puts them at 160–200 ft. Those phantom moves fed the shipped severity rule
+and were what read CRITICAL on gauges with sub-foot stage bands.
+
+`scripts/55` tested predicting the change instead, on identical rows, split
+and seeds (140 stations), and it was not close. `scripts/56` then retrained
+**only the height models** — point forecast and both interval bounds — on
+the full v7 training set. The severity classifiers, scaler and confidence
+correction are v7's, so §5k and §5m carry over unchanged.
+
+| Held-out 20% | T+1h | T+2h | T+3h | T+4h | T+5h | T+6h |
+|---|---|---|---|---|---|---|
+| v7 height MAE (ft) | 0.113 | 0.130 | 0.147 | 0.162 | 0.176 | 0.190 |
+| **v8 height MAE** | **0.017** | **0.034** | **0.051** | **0.067** | **0.082** | **0.096** |
+| persistence | 0.031 | 0.058 | 0.083 | 0.107 | 0.128 | 0.147 |
+| v8 80% interval coverage | 0.815 | 0.811 | 0.805 | 0.802 | 0.801 | 0.799 |
+
+v8 beats persistence at every horizon and its intervals are calibrated to
+within a point and a half. Per gauge: median skill −0.74 → **+0.33** at
+T+1h (+0.17 at T+6h); gauges losing to persistence 544 → 76, nearly all of
+them gauges whose errors are measured in millimetres. Live, on a quiet day,
+the median predicted one-hour change across 711 gauges is 0.0012 ft and the
+99th percentile 0.27 ft (v7 before the 2026-10-05 parity fixes: 0.063 and
+7.1 ft).
+
+**Alerting, on NWS's 336 gauges through the shipped gates** (`scripts/47`):
+
+| | v7 FAR / POD / alerts per gauge-yr | **v8** |
+|---|---|---|
+| T+1h | 27.1% / 0.947 / 0.47 | **26.0% / 0.964 / 0.47** |
+| T+3h | 37.3% / 0.928 / 0.55 | 39.7% / 0.938 / 0.56 |
+| T+6h (1-h persistence) | 41.8% / 0.822 / 0.58 | **40.9% / 0.849 / 0.60** |
+
+Better on both axes at T+1h and T+6h; at T+3h a 2.4-point FAR rise for a
+1-point POD gain, inside the ±2-point noise of ~470 episodes. **At one hour
+out the model now over-warns slightly less than NWS's moderate-flood river
+warnings (26.0% vs 26.7%) while catching 0.964 of floods against 0.80.**
+
+**Deployed 2026-10-07.** v7 (with its confidence correction) is kept as
+`forecast_model_xgb_v7_live.pkl`. Every height consumer goes through one
+helper that adds the current reading back, so a change-in-height bundle can
+never be read as absolute.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
 and an emergency manager would find that out immediately.
 
-The defensible framing is **specificity, not speed** — and as of §5l it has
-a number behind it. On the same official gauges over the same unseen period,
-one hour out, the model's false alarm rate equals NWS's own moderate-flood
-river warnings (27.1% vs 26.7%) while it catches more of the floods (0.947 vs
-0.80). Six hours out it over-warns relative to NWS; say so.
+The defensible framing is **specificity, not speed** — and as of §5l/§5o
+it has a number behind it. On the same official gauges over the same unseen
+period, one hour out, v8's false alarm rate is slightly below NWS's own
+moderate-flood river warnings (26.0% vs 26.7%) while it catches more of the
+floods (0.964 vs 0.80). Six hours out it over-warns relative to NWS (40.9%);
+say so.
 
 
 - NWS tells Dallas County that flash flooding is occurring somewhere inside a
