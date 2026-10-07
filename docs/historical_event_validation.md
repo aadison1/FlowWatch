@@ -6,7 +6,49 @@
 > none is out-of-sample performance. Unseen-time numbers: `scripts/45`/`57`
 > (severity) and `scripts/47 --combined` (what the dispatcher sends).
 
-## Current model (v8, 2026-10-07) — read this first
+## The unseen flood: Kerr County, 4 July 2025 — read this first
+
+The deadliest Texas flood in decades happened after the training cutoff, so
+it is the one genuinely out-of-sample test of this system against a
+catastrophic flash flood. Replayed through the real dispatcher (v8, page at
+a 20% chance; `scripts/34 --events unseen --nws`,
+`data/alert_replay_kerr2025_v8.json`), with NWS's warnings that contained
+each gauge on the same clock. Times UTC; the river reached moderate
+flooding ("onset") at Hunt 08:00, Kerrville 11:00, Comfort 15:00.
+
+| Gauge (official stages) | Rose | First page | NWS Flash Flood Warning | NWS river Flood Warning |
+|---|---|---|---|---|
+| Guadalupe at Hunt | 7.6 → 37.5 ft | at onset (0 h) | 1.8 h before onset | 0.3 h after |
+| Guadalupe at Kerrville | 0.2 → 31.6 ft | at onset (0 h), CRITICAL | 0.4 h before (with emergency wording) | 2.0 h before |
+| Guadalupe at Comfort | 2.9 → 34.4 ft | at onset (0 h), CRITICAL | 2.6 h before (with emergency wording) | 3.9 h before |
+
+**The system gave no warning at any of the three gauges, and NWS warned
+first at all three.** The alerting itself behaved (six messages across 1,032
+polls; Hunt's gauge then went dark for 33 hours after its crest), but the
+forecast did not see the flood coming.
+
+**Why — and it is a fixable defect, not physics.** At Hunt it is physics:
+the river went from normal to major flooding inside two hours, on rain the
+model cannot see (its rainfall input reads zero throughout; §5g). But the
+crest then took about three hours to reach Kerrville and four more to reach
+Comfort, and the model had the upstream gauge in front of it the whole time:
+
+- At Kerrville at 10:00, Hunt was at 25.9 ft and rising 17.9 ft in three
+  hours, upstream-surge flag on. The model forecast Kerrville at **5.4 ft**
+  three hours out. It reached 31.6 ft two hours later.
+- At Comfort at 12:00–13:00, Kerrville was at 21.6–25.3 ft and rising
+  20 ft in three hours. The model forecast Comfort at **3.8–7.5 ft**. It
+  reached 34 ft at 15:00.
+
+The model reads upstream gauges as raw heights next to hundreds of other
+inputs, an upstream surge of this size is rare in training, and a model of
+the change in height shrinks rare large rises toward zero (the same
+shrinkage §5o noted). A downstream gauge three to four hours below a gauge
+in record flood is exactly where a gauge network should give warning, and
+this one did not. What is being done about it is §5q of
+`nws_baseline_comparison.md`.
+
+## Current model (v8, 2026-10-07) — in-sample events
 
 Two measurements exist and they answer different questions:
 

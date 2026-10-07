@@ -117,6 +117,17 @@ reached moderate flooding — zero hours of lead**. Rise time predicts lead
 5 h rise → 16 h). Only 5 of 108 official gauges with repeat events are
 structurally unsupported at six hours, but Dallas's dominant flood gauge is one.
 
+**On the one unseen catastrophic flood, it gave no warning.** The Kerr
+County flood of 4 July 2025 is after the training cutoff. Replayed through
+the real dispatcher, the Guadalupe at Hunt, Kerrville and Comfort were each
+paged at the hour they reached moderate flooding — zero lead at all three —
+while NWS's Flash Flood Warnings came 1.8, 0.4 and 2.6 h before onset
+(`historical_event_validation.md`). Hunt is physics (normal to major in two
+hours, on rain the model cannot see). Kerrville and Comfort are not: the
+crest took three and four hours to arrive from upstream gauges the model
+was reading, and it forecast rises of a few feet where 30 came. That is a
+defect, and §5q of `nws_baseline_comparison.md` is the measured response.
+
 **Estimated flood stages are much weaker than official ones.** 434 of 800
 gauges have no NWS-designated stage. Scored against real stages by
 leave-one-out, the estimates reach **HIGH+ F1 0.461** — improved from 0.386 on

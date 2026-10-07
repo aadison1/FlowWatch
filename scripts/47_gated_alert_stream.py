@@ -33,6 +33,7 @@ Output:
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter, defaultdict
 from importlib import import_module
@@ -102,7 +103,51 @@ def persisted(flag: np.ndarray, hours: np.ndarray, k: int) -> np.ndarray:
 
 
 ALL_HORIZONS = (1, 2, 3, 4, 5, 6)
+LAYOUT_FILE = Path("data/raw/upstream_training_layout.csv")
 LOOKAHEAD_H = 6        # an alert up to this long before onset is a warning for it
+
+
+# Upstream-flood watch suffix: prob20up pages as prob20, plus whenever an
+# official upstream gauge is at/above its moderate stage and rising;
+# prob20upf3 also requires it to be rising >= 3 ft in 3 h (a flood wave, not
+# a slow lowland river that stays high for weeks).
+UP_RE = re.compile(r"up(?:f(\d+(?:\.\d+)?))?$")
+
+
+def base_rule(rule: str) -> str:
+    """The forecast rule under an optional upstream-watch suffix."""
+    m = UP_RE.search(rule)
+    return rule[:m.start()] if m and m.start() > 0 else rule
+
+
+def up_rate_floor(rule: str):
+    """None if the rule has no upstream watch, else the minimum 3 h rise (ft)."""
+    m = UP_RE.search(rule)
+    if not m or m.start() == 0:
+        return None
+    return float(m.group(1)) if m.group(1) else 0.0
+
+
+def upstream_flood(df, sid, layout, official_stages, min_rate=0.0):
+    """
+    Hours when a gauge upstream of this one, with official NWS stages, is at
+    or above ITS OWN moderate stage and rising — the signal a river
+    forecaster routes downstream. Read from the same up{k}_* features the
+    model gets (current upstream state, not lagged), slot by slot through
+    the training layout (scripts/51). Kerr County 2025 is why: the model had
+    Hunt in record flood, rising 18 ft in three hours, and forecast
+    Kerrville, three hours downstream, to rise five feet.
+    """
+    out = np.zeros(len(df), dtype=bool)
+    for k in range(1, 4):
+        uid = layout.get((sid, k))
+        st_up = official_stages.get(uid) if uid else None
+        cols = (f"up{k}_height", f"up{k}_rate_3h", f"up{k}_has_data")
+        if st_up is None or pd.isna(st_up[2]) or not all(c in df for c in cols):
+            continue
+        out |= ((df[cols[2]].to_numpy() > 0) & (df[cols[0]].to_numpy() >= st_up[2])
+                & (df[cols[1]].to_numpy() > min_rate))
+    return out
 
 
 def rule_severity_and_confidence(rule, q, pred_h, q10, q90, current, st, corr_h):
@@ -162,7 +207,7 @@ def rule_severity_and_confidence(rule, q, pred_h, q10, q90, current, st, corr_h)
     return sev, conf
 
 
-def score_combined(acc, preds, variants, floors, st, current, hours, years, sid=""):
+def score_combined(acc, preds, variants, floors, st, current, hours, years, sid="", up_flood=None):
     """
     The stream scripts/33 actually sends, per gauge: in each hour an alert is
     live if the river is already >= HIGH (horizon 0) or ANY of T+1..T+6h
@@ -181,9 +226,12 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years, sid=
             for h in ALL_HORIZONS:
                 q, pred_h, q10, q90 = preds[bname][h]
                 sev, conf = rule_severity_and_confidence(
-                    rule, q, pred_h, q10, q90, current, st, corr[h] if corr else None)
+                    base_rule(rule), q, pred_h, q10, q90, current, st, corr[h] if corr else None)
                 f = (sev >= HIGH) & ((conf >= floor) | (sev == CRITICAL))
                 fire |= persisted(f, hours, 2 if h >= 4 else 1)
+            floor_ft = up_rate_floor(rule)
+            if floor_ft is not None and up_flood is not None:
+                fire |= up_flood[floor_ft]
             alerts = ep.episodes(fire, hours)
             a = acc[(vname, floor)]
             a["alerts"] += len(alerts)
@@ -283,6 +331,10 @@ def main():
     stages_df["station_id"] = stages_df["station_id"].str.strip()
     stages_df = stages_df[stages_df["source"].isin(OFFICIAL)]
     stages = {r["station_id"]: [r[c] for c in ep.STAGE_COLS] for _, r in stages_df.iterrows()}
+    official_all = {k.lstrip("0"): v for k, v in stages.items()}     # before any --stations-from
+    lay = pd.read_csv(LAYOUT_FILE, dtype={"station_id": str, "upstream_id": str})
+    layout = {(r.station_id.lstrip("0"), int(r.slot)): r.upstream_id.lstrip("0")
+              for r in lay.itertuples()}
     if args.stations_from:
         keep = set(json.loads(Path(args.stations_from).read_text())["gauge_ids"])
         stages = {k: v for k, v in stages.items() if k in keep}
@@ -324,7 +376,9 @@ def main():
                            for h in hs}
 
         if args.combined:
-            score_combined(combined, preds, variants, floors, st, current, hours, years, sid)
+            upf = {fl: upstream_flood(df, sid, layout, official_all, fl)
+                   for fl in {up_rate_floor(r) for *_, r in variants.values()} - {None}}
+            score_combined(combined, preds, variants, floors, st, current, hours, years, sid, upf)
 
         for h in HORIZONS:
             y = df[f"target_severity_{h}h"].to_numpy()
@@ -335,7 +389,7 @@ def main():
             for vname, (bname, corr, rule) in variants.items():
                 q, pred_h, q10, q90 = preds[bname][h]
                 shipped, conf = rule_severity_and_confidence(
-                    rule, q, pred_h, q10, q90, current, st, corr[h] if corr else None)
+                    base_rule(rule), q, pred_h, q10, q90, current, st, corr[h] if corr else None)
                 for floor, k in gates:
                     fire = (shipped >= HIGH) & ((conf >= floor) | (shipped == CRITICAL))
                     fire = persisted(fire[ok], hours[ok], k)

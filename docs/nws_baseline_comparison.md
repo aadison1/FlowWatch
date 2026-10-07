@@ -1611,6 +1611,42 @@ what an emergency manager means by "flooding". What the change does not do
 is add warning time the gauge record cannot give: median lead is two hours
 either way, and Wimberley-type rivers (§5e) are no better served.
 
+## 5q. Routing an upstream flood downstream — Kerr County 2025
+
+The unseen Kerr County flood (`historical_event_validation.md`) was paged at
+onset at Hunt, Kerrville and Comfort. Downstream of Hunt that is not
+physics: the model read Hunt in record flood, rising 18 ft in three hours,
+and forecast Kerrville three hours downstream to rise five feet. The obvious
+remedy, without a retrain, is what a river forecaster does by hand: page a
+gauge when an official gauge upstream of it is in moderate flooding and
+rising. `scripts/47 --rules prob20up…` adds that watch to the default stream
+(same upstream slots the model reads, `scripts/51`). Unseen time, NWS's 336
+gauges, 304 floods:
+
+| | FAR | false pages | warned ≥ 1 h | median lead | CRITICAL ≥ 1 h | fast-rising ≥ 1 h | false pages on a quiet river |
+|---|---|---|---|---|---|---|---|
+| page at 20% (shipped) | 46.9% | 268 | 91.8% | 4 h | 85% | 60% | 1% |
+| + any upstream flood, rising | 63.4% | 529 | 92.4% | 4 h | 88% | 64% | 20% |
+| + upstream rising ≥ 3 ft / 3 h | 49.3% | 296 | 92.4% | 4 h | 88% | 64% | 8% |
+| + upstream rising ≥ 6 ft / 3 h | 47.9% | 279 | 92.4% | 4 h | 88% | 64% | 4% |
+
+**The naive version does not ship**: it doubles false pages, mostly on the
+lower Trinity and Sabine, long backwater-influenced rivers where upstream
+flooding lasts for weeks and attenuates before the next gauge. Requiring a
+flood *wave* upstream (the 3 ft threshold was fixed before the run; 6 ft is
+a sensitivity check) removes nearly all of that cost, and the gain survives:
+two more CRITICAL and two more fast-rising floods warned an hour ahead, for
+11 extra false pages statewide over 2.6 years.
+
+**Not shipped, deliberately.** The gain is two floods, and Kerrville and
+Comfort — the event that motivated the rule — are inside this same test set,
+so it is not independent confirmation. It is a candidate with a measured
+cost, recorded so the decision can be made with the numbers. Making it live
+needs each gauge's 3-hour rise in the statewide snapshot (a schema bump) and
+the rule in `scripts/33`. The model-side fix — upstream inputs expressed
+relative to the upstream gauge's own flood stages, so a record flood
+upstream reads as one — needs a dataset rebuild and retrain.
+
 ---
 
 ## 6. What this means for the pitch
@@ -1668,7 +1704,12 @@ chance, unseen time, `data/combined_stream_dallas_v8.json`):
    Greenville Ave, Dallas's flashiest gauge. At a 50% threshold Dallas gets
    9 false pages instead of 17, every one with the river in minor flooding,
    but only 5 of 9 floods paged an hour ahead.
-3. **Say the Wimberley result out loud, first.** §5e replayed the Memorial
+3. **Say the Kerr County 2025 result out loud, first** — it is the only
+   unseen catastrophic flood, and an EM in Texas will ask about it. The
+   system paged Hunt, Kerrville and Comfort at onset, no lead, and NWS's
+   Flash Flood Warnings were earlier at all three
+   (`historical_event_validation.md`). Then say what was learned (§5q).
+   **And Wimberley:** §5e replayed the Memorial
    Day 2015 Blanco River flood — the deadliest of the three — through the real
    alerting pipeline (re-run on v8 with probability paging, still in-sample)
    and it produced **one alert, at the same hour the river reached moderate

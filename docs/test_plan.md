@@ -117,4 +117,7 @@ and 2.5 against the hosted URL.
 | 2026-10-07 | 3 (panel) | **fail → fixed** | map zoom buttons printed over the drawer's confidence column; controls now slide left of an open drawer |
 | 2026-10-07 | 3 (offline) | **fail → fixed** | header said "Service offline" while the slider still said "Live reading"; now "Last reading · offline" |
 | 2026-10-07 | 3 (load, phone, counties) | pass | headless Chromium: no console errors, no horizontal scroll at 390/1440 px, Dallas "N of 18 in this sweep", `est.` tags |
+| 2026-10-07 | 3 (LIMITED, phone drawer, freshness) | pass | White Rk Ck shows "Reliable to +4h", +5/+6h at reduced confidence; phone drawer full-screen, search → drawer, no horizontal scroll; header and slider ages agree |
+| 2026-10-07 | 6 (numbers audit) | **40 findings → fixed** | v5/v7/old-rule figures presented as current, rates without lead time, unlabelled in-sample floods, scripts/20 pointers; badge now shows the alert record |
+| 2026-10-07 | system check | fixed | `/alerts/dallas` printed the response's key count as "9 at WARNING+" |
 | | | | |

@@ -61,6 +61,15 @@ full results, including an honest account of where and why it fell short.
 in-sample**: they show how the system behaves in a real flood, not how well it
 forecasts unseen ones. The unseen-time numbers are the table above.
 
+**The one unseen catastrophic flood is the result to read first.** On 4 July
+2025 the Guadalupe flooded Kerr County after the training cutoff. Replayed
+through the real dispatcher, Hunt, Kerrville and Comfort were each paged at
+the hour they reached moderate flooding — no warning — and NWS's Flash Flood
+Warnings were earlier at all three. Downstream of Hunt the crest took hours
+to arrive and the model was reading the upstream gauge the whole time; why it
+still missed, and what was done about it, is in
+[`docs/historical_event_validation.md`](docs/historical_event_validation.md).
+
 Those lead times are also compared against what the National Weather Service
 actually issued for the same events, in
 [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md). NWS's Flash
