@@ -1560,6 +1560,15 @@ The dispatcher's 25% confidence floor removes nothing under it (identical
 results at 0% and 25%); it starts trading lead for fewer alarms only from
 50%. Defaults unchanged.
 
+**Tried and rejected: weighting flood hours.** Upweighting rows whose
+target is MODERATE or worse ×10 when training the change-in-height models
+(`scripts/59`, 140 stations, identical rows/split/seed) moved onset recall at
+the paging threshold from 0.618 to 0.643 at T+3h — inside the ±2.8-point
+noise of 600 onsets — and not at all at T+6h (0.507 → 0.505), while quiet
+hours that would page rose 60% at T+6h and height error worsened. The
+fast-rise limit is in the data, not the loss; forecast rainfall remains the
+route to more warning on flash-prone creeks.
+
 **Caveat.** Severity labels are themselves the flood class of observed
 height, so a good height forecast is structurally favoured over a
 classifier at this task — which is the point, not a flaw: the labels are
