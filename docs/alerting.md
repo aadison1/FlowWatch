@@ -56,7 +56,9 @@ wrong. `--stats` shows open episodes and the audit-log histogram.
 |---|---|
 | `--official-only` **on** | §5c: estimated-threshold gauges produce the overwhelming majority of unsupported alerts. One gauge with estimated stages (Alligator Ck, Conroe) generated 75% of every alert the model raised on a river that never left its banks. `--include-estimated` opts back in. |
 | `--min-severity HIGH` | below that is not a callout |
-| `--min-confidence 25` | interacts with the horizon-reliability caps (§5d): a T+6h call at a creek that floods in two hours is served at ~30% confidence and will not page |
+| `--alert-on probability`, `--min-probability 0.20` | §5p: page when the forecast gives a 20% chance of reaching the moderate flood stage (CRITICAL: the major stage). More floods warned, earlier, than paging on reported severity at the same false alarm rate; the probability is calibrated, and the page quotes it: *"34% chance of moderate flooding in 3h at …"*. Raise it to trade warning for fewer false alarms (0.30 → 37%, 0.50 → 20%). |
+| `--confirm-minutes 60` | a NEW call 4 h or more out must hold for an hour before it pages; long-horizon calls flicker. Never delays CRITICAL or a call under 4 h away |
+| `--min-confidence 25` | severity mode only (`--alert-on severity`, the pre-2026-10-07 behaviour): interacts with the horizon-reliability caps (§5d) |
 | `--max-horizon 6` | alert on the earliest qualifying horizon, because lead time is the product |
 
 ### Two asymmetries, deliberately

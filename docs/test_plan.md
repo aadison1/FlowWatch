@@ -55,6 +55,7 @@ Open `http://localhost:8001/app/`. For each, note pass/fail and a screenshot:
 |---|---|---|---|
 | 4.1 | Dry run on live data | `python3 scripts/33_alert_dispatcher.py --dry-run` | runs, numbers plausible vs §5l (~0.5 alerts/gauge-yr) |
 | 4.2 | Real floods replayed | `python3 scripts/34_replay_alerts.py` (drive) | Harvey/Memorial Day/Halloween: one NEW per episode, reminders not repeats |
+| 4.2b | Probability pages read right | dry-run with `--min-probability 0.05 --include-estimated --confirm-minutes 0` on a county with a nonzero chance | message reads "N% chance of moderate flooding in Xh at …" and carries `flood_probability_pct` |
 | 4.3 | Webhook end to end | run a local receiver (`python3 -m http.server` won't do — use `nc -l 9999`) and `--webhook http://localhost:9999` | payload arrives, contains TX-FloodForecast-1.0 |
 | 4.4 | Stale sweep refusal | stop the API's refresh (or wait out a USGS outage) | dispatcher exits 3, says why |
 | 4.5 | County that can't be polled | `--counties 48113,99999` | exits non-zero naming 99999, still dispatches Dallas |
