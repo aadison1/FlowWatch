@@ -25,7 +25,7 @@ National Weather Service's own river warnings were scored on:
 | false alarm rate | 46.9% | **26.7%** |
 
 The 20% threshold is a dial: at 50% the false alarm rate is 20.4% and 85%
-of floods are still warned an hour ahead. NWS warns much earlier when it
+of floods are still warned an hour ahead, at a median lead of 2 h. NWS warns much earlier when it
 warns; this system's case is a per-gauge forecast with a stated probability,
 not speed. Height forecasts beat "the river stays put" at every horizon
 (mean error 0.017 ft at one hour, 0.096 ft at six), and the probabilities
@@ -34,12 +34,14 @@ Full account in [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison
 §5k–§5p and, in one page, [`docs/model_scorecard.md`](docs/model_scorecard.md).
 
 **How much warning it actually gives depends on the river, and the system says so.**
-On slow-rising gauges the six-hour forecast holds up — 0.95 detection at T+6h. On
-flash-prone gauges it does not, because it cannot: a creek that goes from below
+On slow-rising rivers 98% of floods are paged at least an hour ahead, median lead
+4 h. On fast-rising ones it is 60%, median 1 h, and on the flashiest it is zero, because
+it cannot be otherwise: a creek that goes from below
 action stage to major flooding in ninety minutes has nothing in its level history to
 read six hours out. Replayed through the real alerting pipeline, the Memorial Day
 2015 Blanco River flood at Wimberley produced **one alert, at the hour the river
-reached HIGH — zero hours of warning**. Every forecast now carries a per-gauge
+reached moderate flooding — zero hours of warning** (and that flood is in the
+training period, so the real figure is no better). Every forecast now carries a per-gauge
 `horizon_reliability` block and caps its own confidence where the watershed cannot
 support the horizon. Details in
 [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md) §5d–§5e.
@@ -55,6 +57,9 @@ three real, named historical Texas flash floods (Memorial Day 2015 / Wimberley,
 Hurricane Harvey 2017 / Houston, Halloween 2013 / Onion Creek) — see
 [`docs/historical_event_validation.md`](docs/historical_event_validation.md) for the
 full results, including an honest account of where and why it fell short.
+**All three floods predate the 2023-11-17 training cutoff, so they are
+in-sample**: they show how the system behaves in a real flood, not how well it
+forecasts unseen ones. The unseen-time numbers are the table above.
 
 Those lead times are also compared against what the National Weather Service
 actually issued for the same events, in
@@ -152,10 +157,10 @@ python3 scripts/33_alert_dispatcher.py --counties 48113 --dry-run --stdout
 
 Alerts on *episodes*, not readings: a gauge going HIGH, staying a while and coming
 back down is one alert whether it lasted two hours or fourteen. Polled every fifteen
-minutes through a 14-hour flood that is one page and two reminders, not 56. Defaults
-come from measured false-alarm rates rather than taste, a CRITICAL is never
-suppressed for low confidence, and a stale sweep or an unpollable county exits
-non-zero rather than going quietly silent. See [`docs/alerting.md`](docs/alerting.md).
+minutes through a 14-hour flood that is one page and two reminders, not 56. It pages
+when a gauge's forecast gives a 20% chance of moderate flooding within six hours
+(official-stage gauges only), quotes that chance in the message, and a stale sweep
+or an unpollable county exits non-zero rather than going quietly silent. See [`docs/alerting.md`](docs/alerting.md).
 
 ## Structure
 

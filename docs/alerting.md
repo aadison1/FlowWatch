@@ -42,10 +42,11 @@ major; official gauges only; one-hour confirmation from 4 h out), at NWS's
   (false alarm rate 46.9%)
 - **92% of moderate-or-worse floods paged at least an hour before onset**,
   65% at least three hours; median lead 4 h
-- `--min-probability 0.30`: 37.0% false, 89% an hour ahead;
-  `0.50`: 20.4% false, 85% an hour ahead
+- `--min-probability 0.30`: 37.0% false, 89% an hour ahead, median lead 3 h;
+  `0.50`: 20.4% false, 85% an hour ahead, median lead 2 h
 - for comparison, NWS's moderate+ river warnings at the same gauges: 0.32
-  per gauge-year, 26.7% false
+  per gauge-year, 26.7% false, 67% of floods warned before onset, median
+  lead 11.8 h
 
 If the dispatcher is producing dramatically more than this, something is
 wrong. `--stats` shows open episodes and the audit-log histogram.
@@ -56,18 +57,21 @@ wrong. `--stats` shows open episodes and the audit-log histogram.
 |---|---|
 | `--official-only` **on** | §5c: estimated-threshold gauges produce the overwhelming majority of unsupported alerts. One gauge with estimated stages (Alligator Ck, Conroe) generated 75% of every alert the model raised on a river that never left its banks. `--include-estimated` opts back in. |
 | `--min-severity HIGH` | below that is not a callout |
-| `--alert-on probability`, `--min-probability 0.20` | §5p: page when the forecast gives a 20% chance of reaching the moderate flood stage (CRITICAL: the major stage). More floods warned, earlier, than paging on reported severity at the same false alarm rate; the probability is calibrated, and the page quotes it: *"34% chance of moderate flooding in 3h at …"*. Raise it to trade warning for fewer false alarms (0.30 → 37%, 0.50 → 20%). |
+| `--alert-on probability`, `--min-probability 0.20` | §5p: page when the forecast gives a 20% chance of reaching the moderate flood stage (CRITICAL: the major stage). More floods warned, earlier, than paging on reported severity at the same false alarm rate; the probability is calibrated, and the page quotes it: *"34% chance of moderate flooding in 3h at …"*. Raise it to trade warning for fewer false alarms (0.30 → 37% false at a 3 h median lead, 0.50 → 20% at 2 h). |
 | `--confirm-minutes 60` | a NEW call 4 h or more out must hold for an hour before it pages; long-horizon calls flicker. Never delays CRITICAL or a call under 4 h away |
 | `--min-confidence 25` | severity mode only (`--alert-on severity`, the pre-2026-10-07 behaviour): interacts with the horizon-reliability caps (§5d) |
 | `--max-horizon 6` | alert on the earliest qualifying horizon, because lead time is the product |
 
 ### Two asymmetries, deliberately
 
-1. **A CRITICAL is never suppressed for low confidence.** Low confidence there
-   means a wide prediction interval — uncertainty about *magnitude*, not about
-   *direction*. Cedar Bayou nr Crosby reads CRITICAL at 10% confidence on a
-   perfectly healthy gauge. It is marked `low_confidence` in the payload and
-   says so in the message, but it pages. Over-warning is recoverable.
+1. **A CRITICAL is never held back.** In the default probability mode there
+   is no confidence floor at all — the probability *is* the confidence, and a
+   20% chance of reaching the major stage pages as CRITICAL. The one-hour
+   confirmation hold never applies to CRITICAL. In severity mode
+   (`--alert-on severity`), a CRITICAL is exempt from the 25% confidence
+   floor: low confidence there means a wide prediction interval — uncertainty
+   about *magnitude*, not *direction* — so it pages, marked `low_confidence`.
+   Over-warning is recoverable.
 2. **A stale sweep stops dispatch loudly.** The statewide cache survives
    restarts on disk and a full refresh takes minutes across 800 live stations,
    so a freshly started API genuinely serves an old snapshot for a while.
@@ -171,14 +175,17 @@ and 4 (county filter matches nothing) all land there, and all of them mean
 - **Never tested against a *live* flood.** `scripts/34` now replays three real
   events through this exact pipeline (§5e of the NWS baseline doc), which is
   the closest available substitute and validates the behaviour that matters:
-  **14 messages across 1,380 polls**, with Harvey's multi-day catastrophe
-  producing ten rather than 668. But a replay is not an operational test — no
+  **12 messages across 1,380 polls** (v8, probability paging), with Harvey's
+  multi-day catastrophe producing eight rather than 668. All three events
+  are in the training period, so the replay tests the alerting logic, not
+  forecast skill on unseen floods. But a replay is not an operational test — no
   network flakiness, no API restarts mid-event, no USGS 503s at the worst
   moment. Until it has run through a live Texas flood, the failure modes that
   matter are the ones nobody has thought of.
 - **It cannot warn for the fastest rivers, and should say so.** The same replay
   found the Memorial Day 2015 Blanco River flood produced exactly one alert, at
-  the hour the river reached HIGH — zero hours of lead. That river rises in
+  the hour the river reached moderate flooding — zero hours of lead, even
+  in-sample. That river rises in
   about ninety minutes. This is a property of the watershed, not of the
   dispatcher, but anyone deploying this in the Hill Country needs to know it
   before an event, not after.
