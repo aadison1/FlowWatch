@@ -128,10 +128,16 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years):
                 cls = q.argmax(1)
                 from_height = ep.height_to_severity(pred_h, st)
                 sev = (np.maximum(cls, from_height) if rule == "shipped" else
-                       from_height if rule == "height" else obs)
-                m, alpha = corr[h] if corr else (None, None)
-                conf = api_confidence(calib.stated_confidence(q, sev, m, alpha),
-                                      pred_h, q10, q90, current)
+                       from_height if rule in ("height", "heightconf") else obs)
+                if rule == "heightconf":
+                    # severity AND confidence from the height forecast
+                    # (scripts/58: calibrated to ~0.01 ECE); no width
+                    # penalty, the spread is already in the probability
+                    conf = 100 * ep.train_mod.class_probability(pred_h, q10, q90, st, sev)
+                else:
+                    m, alpha = corr[h] if corr else (None, None)
+                    conf = api_confidence(calib.stated_confidence(q, sev, m, alpha),
+                                          pred_h, q10, q90, current)
                 f = (sev >= HIGH) & ((conf >= floor) | (sev == CRITICAL))
                 fire |= persisted(f, hours, 2 if h >= 4 else 1)
             alerts = ep.episodes(fire, hours)
@@ -273,15 +279,18 @@ def main():
                 from_height = ep.height_to_severity(pred_h, st)
                 if rule == "shipped":
                     shipped = np.maximum(cls, from_height)
-                elif rule == "height":
+                elif rule in ("height", "heightconf"):
                     shipped = from_height
                 elif rule == "persistence":      # today's category, no forecast at all
                     shipped = ep.height_to_severity(current, st)
                 else:
                     raise ValueError(rule)
-                m, alpha = corr[h] if corr else (None, None)   # confidence may be corrected
-                conf = api_confidence(calib.stated_confidence(q, shipped, m, alpha),
-                                      pred_h, q10, q90, current)
+                if rule == "heightconf":         # confidence from the same height forecast
+                    conf = 100 * ep.train_mod.class_probability(pred_h, q10, q90, st, shipped)
+                else:
+                    m, alpha = corr[h] if corr else (None, None)   # confidence may be corrected
+                    conf = api_confidence(calib.stated_confidence(q, shipped, m, alpha),
+                                          pred_h, q10, q90, current)
                 for floor, k in gates:
                     fire = (shipped >= HIGH) & ((conf >= floor) | (shipped == CRITICAL))
                     fire = persisted(fire[ok], hours[ok], k)

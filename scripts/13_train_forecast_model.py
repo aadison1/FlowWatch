@@ -1157,6 +1157,34 @@ def assert_storage_present(where: str) -> None:
             )
 
 
+Z90 = 1.2815515655446004          # standard normal 90th percentile
+
+
+def class_probability(pred, q10, q90, stages, cls) -> np.ndarray:
+    """
+    Probability the river lands in flood class `cls` (0..4), from the height
+    forecast and its calibrated 80% interval (v8: coverage 0.80-0.815).
+
+    Treats the forecast as normal with mean `pred` and sigma from the q10-q90
+    spread, and integrates it over the class's stage band — [minor, moderate)
+    for MODERATE, >= major for CRITICAL, and so on. A stage NWS never defined
+    is unreachable (infinite). This is the confidence that matches a
+    severity read off the forecast height: same forecast, same thresholds.
+    """
+    from scipy.special import ndtr            # vectorised normal CDF
+    pred, q10, q90, cls = (np.atleast_1d(np.asarray(x, dtype=np.float64))
+                           for x in (pred, q10, q90, cls))
+    st = np.array([np.inf if (v is None or (isinstance(v, float) and np.isnan(v))) else float(v)
+                   for v in stages])
+    st = np.maximum.accumulate(st)
+    edges = np.concatenate([[-np.inf], st, [np.inf]])          # 6 edges, 5 classes
+    sigma = np.maximum(np.abs(q90 - q10) / (2 * Z90), 0.01)
+    ci = cls.astype(int)
+    lo, hi = edges[ci], edges[ci + 1]
+    with np.errstate(invalid="ignore"):
+        return ndtr((hi - pred) / sigma) - ndtr((lo - pred) / sigma)   # ndtr(±inf) = 1 / 0
+
+
 def atomic_dump(obj, path) -> None:
     """
     joblib.dump to a temp file, then rename over the target.

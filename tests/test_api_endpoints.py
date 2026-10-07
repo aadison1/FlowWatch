@@ -278,7 +278,9 @@ def test_severity_is_never_milder_than_the_stations_own_thresholds(client):
 
 def test_threshold_escalation_is_labelled(client, api_module, monkeypatch):
     """An escalated call must say it was escalated, not pass as a confident
-    classifier call — it's a threshold decision the classifier disagreed with."""
+    classifier call — it's a threshold decision the classifier disagreed with.
+    (The pre-v8 max() rule, still one setting away.)"""
+    monkeypatch.setattr(api_module, "SEVERITY_RULE", "max")
     if not api_module.BUNDLE:
         pytest.skip("no model bundle loaded")
 
@@ -308,8 +310,9 @@ def test_threshold_escalation_is_labelled(client, api_module, monkeypatch):
         assert h["confidence_pct"] < 90.0
 
 
-def test_calm_gauge_still_reports_the_classifier(client):
-    """Reconciliation must not relabel every ordinary forecast."""
+def test_calm_gauge_still_reports_the_classifier(client, api_module, monkeypatch):
+    """Reconciliation must not relabel every ordinary forecast (max() rule)."""
+    monkeypatch.setattr(api_module, "SEVERITY_RULE", "max")
     body = _post_forecast(client, current_height_ft=1.0, rate_1h=0.0,
                           rate_6h=0.0, rate_24h=0.0, max_height_24h=1.0)
     assert all(h["severity_source"] == "classifier" for h in body["hourly_forecast"])
@@ -512,3 +515,46 @@ def test_missing_stage_reaches_the_model_as_training_saw_it(api_module):
     """scripts/12 left it NaN and scripts/13 fillna(0)'d every feature."""
     assert api_module._feat(None) == 0.0
     assert api_module._feat(53.4) == 53.4
+
+
+
+# ─── Default rule: severity and confidence from the height forecast ─────────
+
+def test_height_rule_reports_the_forecast_heights_class(client, api_module, monkeypatch):
+    monkeypatch.setattr(api_module, "SEVERITY_RULE", "height")
+    body = _post_forecast(client, current_height_ft=6.0, rate_1h=0.2)
+    stages = {k: body[f"{k}_ft"] for k in ("action_stage", "minor_stage", "moderate_stage", "major_stage")}
+    for h in body["hourly_forecast"]:
+        assert h["severity_source"] == "height-forecast"
+        expect = api_module.height_to_severity_code(h["predicted_height_ft"], stages)
+        # rounding of the displayed height can only matter right on a stage
+        assert abs(h["severity_code"] - expect) <= 1
+        assert "classifier_severity" in h            # the second opinion stays visible
+        assert 0 < h["confidence_pct"] <= 99.9
+
+
+def test_height_confidence_is_the_class_probability():
+    """Integrates a normal fitted to the forecast and its q10/q90."""
+    from importlib import import_module
+    api = import_module("14_forecast_api")
+    stages = [10.0, 12.0, 15.0, 20.0]
+    # well inside the MINOR-flood band [12, 15) with a tight interval
+    assert api._height_class_probability(13.5, 13.2, 13.8, stages, 2) > 0.99
+    # straddling the minor stage: about even
+    assert 0.4 < api._height_class_probability(12.0, 11.0, 13.0, stages, 2) < 0.6
+    # all five classes sum to one
+    total = sum(api._height_class_probability(13.0, 9.0, 17.0, stages, c) for c in range(5))
+    assert abs(total - 1) < 1e-9
+    # a stage NWS never defined is unreachable
+    assert api._height_class_probability(40.0, 39.0, 41.0, [10.0, 12.0, None, None], 4) == 0.0
+
+
+def test_api_and_offline_class_probability_agree():
+    import numpy as np
+    from importlib import import_module
+    api = import_module("14_forecast_api")
+    train = import_module("13_train_forecast_model")
+    stages = [10.0, 12.0, 15.0, 20.0]
+    for pred, lo, hi, c in [(13.0, 11.0, 15.0, 2), (21.0, 19.5, 22.0, 4), (9.0, 8.0, 10.5, 0)]:
+        assert np.isclose(api._height_class_probability(pred, lo, hi, stages, c),
+                          train.class_probability([pred], [lo], [hi], stages, [c])[0])

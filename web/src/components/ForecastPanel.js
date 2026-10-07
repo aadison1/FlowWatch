@@ -176,6 +176,11 @@ function HourRow({ hour }) {
   const depth = hour.depth_above_action_ft;
   const above = depth >= 0;
   const escalated = hour.severity_source === 'threshold-escalated';
+  // Under the default rule severity is the flood class of the forecast
+  // height. The severity classifier still runs; when it reads the hour
+  // differently, say so rather than hide the disagreement.
+  const disagrees = hour.severity_source === 'height-forecast'
+    && hour.classifier_severity && hour.classifier_severity !== hour.severity;
   // Whether this gauge's own flood history supports a call this far ahead.
   // A creek that goes from quiet to HIGH in two hours cannot be forecast six
   // hours out from its level alone, however good the model — see docs 5d.
@@ -222,6 +227,15 @@ function HourRow({ hour }) {
               style={{ color: 'var(--warn)', fontSize: 10, cursor: 'help' }}
             >
               ▲
+            </span>
+          )}
+          {disagrees && (
+            <span
+              title={`From the forecast height against this gauge's flood stages. The `
+                + `severity classifier reads this hour as ${hour.classifier_severity}.`}
+              style={{ color: 'var(--silt-dim)', fontSize: 10, cursor: 'help' }}
+            >
+              ◆
             </span>
           )}
           {hour.severity}

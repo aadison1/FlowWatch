@@ -371,6 +371,25 @@ def load_shap_explainer():
 
 SHAP_EXPLAINER = load_shap_explainer()
 
+
+def load_height_shap_explainer():
+    """
+    The SHAP explainer for the T+1h HEIGHT model: under the default severity
+    rule (SEVERITY_RULE == "height") the height forecast is what sets the
+    severity, so it is what an explanation must be about. Its values are in
+    feet of the forecast change.
+    """
+    if BUNDLE is None:
+        return None
+    reg = BUNDLE.get("horizon_models_reg", {}).get(1)
+    if reg is None:
+        return None
+    import shap
+    return shap.TreeExplainer(reg)
+
+
+SHAP_HEIGHT_EXPLAINER = load_height_shap_explainer()
+
 TRAINING_SUMMARY = {}
 summary_path = MODELS_DIR / "forecast_training_summary.json"
 if summary_path.exists():
@@ -558,7 +577,11 @@ class HourlyForecast(BaseModel):
     risk_pct:          float       # 0–100 risk score
     confidence_pct:    float       # 0–100 model confidence
     confidence_interval_ft: dict   # {"low": x, "high": y, "adjusted": bool} 80% CI for height
-    severity_source:   str         # "classifier" | "threshold-escalated". The latter means
+    classifier_severity: Optional[str] = None  # the severity classifier's own call — a
+                                    # second opinion, shown even when it does not set severity
+    severity_source:   str         # "height-forecast" (default rule: the flood class of the
+                                    # forecast height) | "classifier" | "threshold-escalated" (the
+                                    # pre-v8 max() rule). The latter means
                                     # the classifier called it milder than the station's own
                                     # flood stages say the predicted height is, and the more
                                     # severe reading won — see run_forecast().
@@ -793,6 +816,41 @@ def build_forecast_features(reading: GaugeReading) -> dict:
     ))
 
     return feats
+
+
+# How severity and confidence are produced (2026-10-07, docs §5p).
+#   height  severity = the flood class of the forecast height; confidence =
+#           that forecast's probability of the class, from its calibrated
+#           80% interval (scripts/58: within ~0.01 of how often it is right).
+#   max     the pre-v8 rule: max(classifier, height class), confidence from
+#           the classifier. Kept one setting away for comparison/rollback.
+# On unseen time v8's height class beats the classifier at every horizon
+# (scripts/57) and, through the dispatcher, halves the false alarm rate at
+# the same median lead (scripts/47 --combined).
+SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "height").strip().lower()
+_Z90 = 1.2815515655446004
+
+
+def _height_class_probability(pred: float, lo: float, hi: float, stages: list, code: int) -> float:
+    """scripts/13 class_probability() for one forecast: P(height in class
+    `code`'s stage band) under a normal fitted to the forecast and its
+    q10/q90. A stage NWS never defined is unreachable."""
+    edges = [-math.inf]
+    run = -math.inf
+    for v in stages:
+        v = math.inf if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)
+        run = max(run, v)
+        edges.append(run)
+    edges.append(math.inf)
+    sigma = max(abs(hi - lo) / (2 * _Z90), 0.01)
+
+    def cdf(x):
+        if x == math.inf:
+            return 1.0
+        if x == -math.inf:
+            return 0.0
+        return 0.5 * (1 + math.erf((x - pred) / (sigma * math.sqrt(2))))
+    return max(0.0, cdf(edges[code + 1]) - cdf(edges[code]))
 
 
 def _bundle_height(model, X_sc, current: float) -> float:
@@ -1170,8 +1228,13 @@ def run_forecast(
                 "action_stage": action, "minor_stage": minor,
                 "moderate_stage": moderate, "major_stage": major,
             })
-            sev_code = sev_code_thr if sev_code_cls is None else max(sev_code_cls, sev_code_thr)
-            severity_escalated = sev_code_cls is not None and sev_code > sev_code_cls
+            height_rule = SEVERITY_RULE == "height" and lstm_h is None
+            if height_rule:
+                sev_code = sev_code_thr
+                severity_escalated = False
+            else:
+                sev_code = sev_code_thr if sev_code_cls is None else max(sev_code_cls, sev_code_thr)
+                severity_escalated = sev_code_cls is not None and sev_code > sev_code_cls
 
             # Confidence is the classifier's probability for the severity
             # actually REPORTED, not for the class it picked. When a call is
@@ -1215,13 +1278,21 @@ def run_forecast(
             # below then correctly collapses the confidence score.
             ci_crossed  = ci_low > ci_high
             ci_low, ci_high = min(ci_low, ci_high), max(ci_low, ci_high)
+            spread_lo, spread_hi = ci_low, ci_high          # before widening
             ci_excluded = not (ci_low <= pred_h <= ci_high)
             ci_low, ci_high = min(ci_low, pred_h), max(ci_high, pred_h)
 
-            ci_width  = ci_high - ci_low
-            # Shrink confidence if CI is wide relative to current height
-            ci_penalty = min(30.0, ci_width / max(0.1, reading.current_height_ft) * 30.0)
-            conf = max(10.0, min(99.0, conf - ci_penalty))
+            if height_rule:
+                # The forecast's own probability of the class it reports —
+                # the interval's width is already in it, so no penalty.
+                conf = 100.0 * _height_class_probability(
+                    pred_h, spread_lo, spread_hi, [action, minor, moderate, major], sev_code)
+                conf = max(1.0, min(99.9, conf))
+            else:
+                ci_width  = ci_high - ci_low
+                # Shrink confidence if CI is wide relative to current height
+                ci_penalty = min(30.0, ci_width / max(0.1, reading.current_height_ft) * 30.0)
+                conf = max(10.0, min(99.0, conf - ci_penalty))
             # Stale/dead gauge ceiling, applied last so it can't be undone by
             # anything above. The floor stays 10.0 rather than 0 — the forecast
             # is still the best available estimate, it just isn't trustworthy.
@@ -1257,7 +1328,9 @@ def run_forecast(
                     # to see in the response and audit later.
                     "adjusted": bool(ci_crossed or ci_excluded),
                 },
-                severity_source="threshold-escalated" if severity_escalated else "classifier",
+                severity_source=("height-forecast" if height_rule else
+                                 "threshold-escalated" if severity_escalated else "classifier"),
+                classifier_severity=(SEVERITY_NAMES[sev_code_cls] if sev_code_cls is not None else None),
                 horizon_reliability=hz,
                 interpretation=interpretation,
             ))
@@ -1389,6 +1462,8 @@ def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: s
     "supports_prediction" field spells that out explicitly so it isn't
     misread by whoever's reading it during an actual event.
     """
+    if SEVERITY_RULE == "height" and SHAP_HEIGHT_EXPLAINER is not None:
+        return _height_shap_features(X_sc, feats, sev_name)
     if SHAP_EXPLAINER is None:
         return None
 
@@ -1421,6 +1496,34 @@ def _get_shap_features(X_sc: np.ndarray, feats: dict, sev_code: int, sev_name: s
                 "description": _feature_description(fname),
             })
         return result
+    except Exception:
+        return None
+
+
+def _height_shap_features(X_sc: np.ndarray, feats: dict, sev_name: str) -> Optional[List[Dict]]:
+    """
+    Top 5 drivers of the T+1h height forecast, in feet. Positive pushes the
+    forecast up — toward flooding — which, unlike the classifier's
+    per-class SHAP, means the same thing whatever the severity is.
+    """
+    try:
+        vals = SHAP_HEIGHT_EXPLAINER(X_sc).values[0]
+        ranked = sorted(zip(BUNDLE["feature_cols"], vals), key=lambda p: abs(p[1]), reverse=True)[:5]
+        out = []
+        for fname, v in ranked:
+            val = feats.get(fname)
+            out.append({
+                "feature":             fname,
+                "value":               round(val, 3) if val is not None else None,
+                "shap_value":          round(float(v), 4),
+                "units":               "ft of forecast height at T+1h",
+                "supports_prediction": bool(v > 0) if sev_name != "NONE" else bool(v < 0),
+                "interpretation": (f"Raises the 1-hour height forecast by {abs(float(v)):.2f} ft"
+                                   if v > 0 else
+                                   f"Lowers the 1-hour height forecast by {abs(float(v)):.2f} ft"),
+                "description":         _feature_description(fname),
+            })
+        return out
     except Exception:
         return None
 
