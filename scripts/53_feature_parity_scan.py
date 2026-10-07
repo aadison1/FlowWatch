@@ -37,6 +37,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 DATASET_DIR = Path("data/processed/forecast_dataset")
+train_mod = import_module("13_train_forecast_model")   # predict_height()
 
 
 def main() -> int:
@@ -49,7 +50,6 @@ def main() -> int:
     api = import_module("14_forecast_api")
     b = api.BUNDLE
     fc = b["feature_cols"]
-    train_mod = import_module("13_train_forecast_model")
     ids = list(api.STAGES.keys())
     api._prefetch_upstream_live_for_stations(ids)
     api._prefetch_precip_for_stations(ids)
