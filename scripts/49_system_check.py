@@ -89,8 +89,22 @@ def check_forecast(fc: dict, where: str, live: bool) -> list:
             p.append(f"{tag} confidence interval missing")
         elif not lo - 0.01 <= pred <= hi + 0.01:
             p.append(f"{tag} interval [{lo}, {hi}] excludes prediction {pred}")
-        if h.get("severity_source") not in ("classifier", "threshold-escalated", None):
-            p.append(f"{tag} severity_source {h.get('severity_source')!r}")
+        src = h.get("severity_source")
+        if src not in ("height-forecast", "classifier", "threshold-escalated", None):
+            p.append(f"{tag} severity_source {src!r}")
+        # under the default rule, severity IS the flood class of the forecast
+        # height; check that against the stages the response itself carries
+        if src == "height-forecast" and isinstance(pred, (int, float)):
+            stages = [fc.get(f"{k}_stage_ft") for k in ("action", "minor", "moderate", "major")]
+            run, code = -1e18, 0
+            for i, v in enumerate(stages):
+                if v is None:
+                    continue
+                run = max(run, v)
+                if pred >= run + 0.01:          # displayed height is rounded to 0.01
+                    code = i + 1
+            if h.get("severity_code") is not None and abs(h["severity_code"] - code) > 1:
+                p.append(f"{tag} severity {h.get('severity')} disagrees with forecast height {pred}")
         vt = h.get("valid_time")
         if last_valid and vt and vt <= last_valid:
             p.append(f"{tag} valid_time not increasing")
