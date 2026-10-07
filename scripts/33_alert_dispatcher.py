@@ -119,20 +119,43 @@ def save_state(path: Path, state: dict) -> None:
 
 # ── detection ─────────────────────────────────────────────────────
 
+# Probability alerting (default, 2026-10-07): an hour counts as HIGH when the
+# forecast gives at least ALERT_TAU chance of reaching the moderate stage, and
+# CRITICAL at that chance of the major stage. None = page on reported
+# severity (the pre-2026-10-07 behaviour, --alert-on severity). On unseen
+# time at NWS's 336 gauges (scripts/47 --combined, docs §5p), tau = 0.20
+# warns 91.8% of floods >= 1 h ahead with a 4 h median lead at 46.9% false
+# alarms — more warning and fewer false alarms than paging on severity.
+ALERT_TAU = None
+
+
+def _code_for_hour(code, p_mod, p_maj):
+    if ALERT_TAU is None or (p_mod is None and p_maj is None):
+        return code                       # no probabilities: fall back, never go quiet
+    if p_maj is not None and p_maj >= ALERT_TAU:
+        return SEV_CODE["CRITICAL"]
+    if p_mod is not None and p_mod >= ALERT_TAU:
+        return SEV_CODE["HIGH"]
+    return min(code, SEV_CODE["MODERATE"])
+
+
 def hourly_codes(station: dict):
     """
-    (horizon, severity_code) pairs, from either shape the API serves.
+    (horizon, alerting code) pairs, from either shape the API serves.
 
     /forecast/statewide is a slim snapshot using "hourly"/"h"; /live/{id} and
     /counties/{fips}/forecast return full ForecastResponses using
-    "hourly_forecast"/"horizon_hours". Both feed this dispatcher.
+    "hourly_forecast"/"horizon_hours". Both feed this dispatcher. In
+    probability mode the code comes from the hour's flood probability.
     """
     for hr in station.get("hourly", []) or []:
         if hr.get("h") is not None:
-            yield hr["h"], hr.get("severity_code", 0)
+            yield hr["h"], _code_for_hour(hr.get("severity_code", 0), hr.get("p_mod"), hr.get("p_maj"))
     for hr in station.get("hourly_forecast", []) or []:
         if hr.get("horizon_hours") is not None:
-            yield hr["horizon_hours"], hr.get("severity_code", 0)
+            fp = hr.get("flood_probability") or {}
+            yield hr["horizon_hours"], _code_for_hour(hr.get("severity_code", 0),
+                                                      fp.get("moderate"), fp.get("major"))
 
 
 def triggering_horizon(station: dict, min_code: int, max_horizon: int):
@@ -213,6 +236,16 @@ def enrich(sid: str) -> dict | None:
     except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, OSError) as e:
         print(f"  ! {sid}: could not fetch detail ({e})", file=sys.stderr)
         return None
+
+
+def alert_probability(detail: dict, horizon: int, severity: str):
+    """The flood probability behind a probability-mode page, in percent."""
+    key = "major" if severity == "CRITICAL" else "moderate"
+    for f in (detail or {}).get("hourly_forecast", []) or []:
+        if f.get("horizon_hours") == max(horizon, 1):
+            v = (f.get("flood_probability") or {}).get(key)
+            return None if v is None else round(100 * v, 1)
+    return None
 
 
 def alert_confidence(detail: dict, horizon: int):
@@ -384,10 +417,13 @@ def decide_clear(episode: dict, clear_polls: int) -> bool:
 # ── event construction ────────────────────────────────────────────
 
 def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="",
-                low_confidence=False):
+                low_confidence=False, probability=None):
     name = (detail or {}).get("station_name") or sid
     lead = "now" if horizon == 0 else f"in {horizon}h"
     conf_txt = f"{conf:.0f}% confidence" if conf is not None else "confidence unknown"
+    if probability is not None and horizon > 0:
+        stage = "major" if severity == "CRITICAL" else "moderate"
+        conf_txt = f"{probability:.0f}% chance of reaching {stage} flood stage"
     caveat = ""
     if (reliability or {}).get("status") == "LIMITED":
         caveat = (" NOTE: this gauge's floods historically arrive faster than "
@@ -409,6 +445,7 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
         "severity": severity,
         "horizon_hours": horizon,
         "confidence_pct": conf,
+        "flood_probability_pct": probability,
         "horizon_reliability": reliability or {},
         "message": msgs[kind],
         "low_confidence": bool(low_confidence),
@@ -439,7 +476,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--min-severity", default="HIGH", choices=SEVERITY_ORDER[1:])
     ap.add_argument("--max-horizon", type=int, default=6)
-    ap.add_argument("--min-confidence", type=float, default=25.0)
+    ap.add_argument("--alert-on", choices=["probability", "severity"], default="probability",
+                    help="page on the forecast's flood probability (default) or on its "
+                         "reported severity (the pre-2026-10-07 behaviour)")
+    ap.add_argument("--min-probability", type=float, default=0.20,
+                    help="probability mode: page when P(moderate stage) reaches this; "
+                         "CRITICAL when P(major stage) does (docs §5p)")
+    ap.add_argument("--min-confidence", type=float, default=25.0,
+                    help="severity mode only: hold a non-CRITICAL page below this confidence")
     ap.add_argument("--official-only", dest="official_only", action="store_true", default=True)
     ap.add_argument("--include-estimated", dest="official_only", action="store_false",
                     help="also alert on estimated-threshold gauges (see docs 5c — "
@@ -476,6 +520,8 @@ def main():
     ap.add_argument("--stats", action="store_true", help="show state and exit")
     args = ap.parse_args()
     args.counties = {c.strip() for c in args.counties.split(",") if c.strip()}
+    global ALERT_TAU
+    ALERT_TAU = args.min_probability if args.alert_on == "probability" else None
 
     state = load_state(Path(args.state))
     if args.stats:
@@ -563,12 +609,15 @@ def main():
         # under-warning is not. Cedar Bayou nr Crosby reads CRITICAL at 10%
         # confidence on a healthy gauge — suppressing that would have been
         # exactly the wrong failure.
-        if (conf is not None and conf < args.min_confidence
+        probability = (alert_probability(detail, horizon, severity)
+                       if args.alert_on == "probability" else None)
+        if (args.alert_on == "severity" and conf is not None and conf < args.min_confidence
                 and severity != "CRITICAL"):
             print(f"    .. {sid} {severity} held: {conf:.0f}% confidence "
                   f"below floor ({args.min_confidence:.0f}%)")
             continue
-        low_confidence = conf is not None and conf < args.min_confidence
+        low_confidence = (args.alert_on == "severity" and conf is not None
+                          and conf < args.min_confidence)
 
         seen.add(sid)
         ep = episodes.get(sid)
@@ -603,7 +652,8 @@ def main():
         if kind == "SILENT":
             continue
         dispatch(build_event(kind, sid, detail, horizon, severity, conf,
-                             reliability, low_confidence=low_confidence), args)
+                             reliability, low_confidence=low_confidence,
+                             probability=probability), args)
         fired += 1
 
     # A held call that is no longer at threshold was a flicker: forget it —

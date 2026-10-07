@@ -89,6 +89,15 @@ def check_forecast(fc: dict, where: str, live: bool) -> list:
             p.append(f"{tag} confidence interval missing")
         elif not lo - 0.01 <= pred <= hi + 0.01:
             p.append(f"{tag} interval [{lo}, {hi}] excludes prediction {pred}")
+        fp = h.get("flood_probability")
+        if fp is None and fc.get("model_name") != "heuristic":
+            p.append(f"{tag} flood_probability missing (the dispatcher pages on it)")
+        elif fp:
+            vals = [v for v in fp.values() if v is not None]
+            if any(not 0 <= v <= 1 for v in vals):
+                p.append(f"{tag} flood_probability out of [0,1]: {fp}")
+            if None not in (fp.get("moderate"), fp.get("major")) and fp["major"] > fp["moderate"] + 1e-6:
+                p.append(f"{tag} P(major) exceeds P(moderate): {fp}")
         src = h.get("severity_source")
         if src not in ("height-forecast", "classifier-escalated", "classifier",
                        "threshold-escalated", None):

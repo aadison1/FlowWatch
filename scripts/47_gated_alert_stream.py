@@ -131,6 +131,25 @@ def rule_severity_and_confidence(rule, q, pred_h, q10, q90, current, st, corr_h)
         sev = np.where(cls >= HIGH, np.maximum(cls, from_height), from_height)
     elif rule == "persistence":
         sev = ep.height_to_severity(current, st)
+    elif rule.startswith("prob"):
+        # probabilistic: page when P(height >= the moderate stage) >= tau,
+        # CRITICAL when P(height >= major) >= tau — from the same calibrated
+        # forecast. One interpretable knob: "a tau chance of a moderate flood".
+        # "probhyb<tau>": the same, OR the classifier calling HIGH+.
+        hybrid = rule.startswith("probhyb")
+        tau = int(rule[7:] if hybrid else rule[4:]) / 100
+        from scipy.special import ndtr
+        stv = np.maximum.accumulate(np.array([np.inf if pd.isna(v) else float(v) for v in st]))
+        sigma = np.maximum(np.abs(q90 - q10) / (2 * 1.2815515655446004), 0.01)
+        with np.errstate(invalid="ignore"):
+            p_high = 1 - ndtr((stv[2] - pred_h) / sigma)
+            p_crit = 1 - ndtr((stv[3] - pred_h) / sigma)
+        sev = np.minimum(from_height, HIGH - 1)
+        sev = np.where(p_high >= tau, HIGH, sev)
+        sev = np.where(p_crit >= tau, CRITICAL, sev)
+        if hybrid:
+            sev = np.where(cls >= HIGH, np.maximum(sev, cls), sev)
+        return sev, np.full(len(sev), 100.0)      # tau IS the confidence gate
     else:
         raise ValueError(rule)
     m, alpha = corr_h if corr_h else (None, None)

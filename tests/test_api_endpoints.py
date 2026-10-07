@@ -573,3 +573,28 @@ def test_severity_rules(api_module):
     assert choose("max", 1, 3) == (3, True)
     assert choose("max", 4, 1) == (4, False)
     assert choose("max", None, 2) == (2, False)
+
+
+def test_flood_probability_agrees_with_the_class_probabilities():
+    """P(height >= moderate stage) is P(HIGH) + P(CRITICAL) of the same forecast."""
+    from importlib import import_module
+    api = import_module("14_forecast_api")
+    stages = [10.0, 12.0, 15.0, 20.0]
+    for pred, lo, hi in [(14.0, 12.5, 16.0), (19.0, 17.0, 22.0), (8.0, 7.0, 9.5)]:
+        p_mod = api._exceedance(pred, lo, hi, stages[2])
+        p_classes = sum(api._height_class_probability(pred, lo, hi, stages, c) for c in (3, 4))
+        assert abs(p_mod - p_classes) < 1e-9
+    assert api._exceedance(14.0, 13.0, 15.0, None) is None     # no moderate stage defined
+
+
+def test_every_forecast_hour_carries_flood_probability(client):
+    body = _post_forecast(client, current_height_ft=6.0, rate_1h=0.2)
+    for h in body["hourly_forecast"]:
+        fp = h["flood_probability"]
+        assert set(fp) == {"moderate", "major"}
+        for v in fp.values():
+            assert v is None or 0.0 <= v <= 1.0
+        if fp["moderate"] is not None and fp["major"] is not None:
+            assert fp["major"] <= fp["moderate"] + 1e-9           # reaching major implies moderate
+    em = body["emergency_services_payload"]["alert"]["flood_probability_by_hour"]
+    assert [x["hours_ahead"] for x in em] == [1, 2, 3, 4, 5, 6]

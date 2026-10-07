@@ -176,6 +176,7 @@ function HourRow({ hour }) {
   const depth = hour.depth_above_action_ft;
   const above = depth >= 0;
   const escalated = hour.severity_source === 'threshold-escalated';
+  const pMod = hour.flood_probability ? hour.flood_probability.moderate : null;
   // Hybrid rule: the severity classifier called a flood above the height
   // forecast's class, and its call stands — mark it, it is a different kind
   // of evidence from the height.
@@ -213,6 +214,20 @@ function HourRow({ hour }) {
         <span style={{ fontSize: 11, color: above ? 'var(--warn)' : 'var(--silt-dim)', marginLeft: 8 }}>
           <span className="num">{above ? '+' : ''}{depth.toFixed(1)}</span> ft vs action
         </span>
+        {/* The chance of reaching moderate flood stage this hour. Alerts are
+            sent on this (at 20% by default), not on the most-likely class
+            shown on the right — so a gauge can page while reading NONE, and
+            this is why. Hidden when NWS defines no moderate stage. */}
+        {typeof pMod === 'number' && pMod >= 0.005 && (
+          <div
+            className="num"
+            title="Chance of reaching this gauge's moderate flood stage at this hour, from the calibrated height forecast. Alerts are sent when it reaches 20%."
+            style={{ fontSize: 10, marginTop: 2,
+                     color: pMod >= 0.2 ? 'var(--warn)' : 'var(--silt-dim)' }}
+          >
+            {Math.round(pMod * 100)}% chance of moderate flooding
+          </div>
+        )}
       </div>
 
       <div style={{ textAlign: 'right' }}>

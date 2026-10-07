@@ -124,6 +124,21 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
         lo = backtest.train_mod.predict_height(bundle, "q10", h, X, now_h)
         hi = backtest.train_mod.predict_height(bundle, "q90", h, X, now_h)
         from_height = severity_from_height(hgt, stage_vals)
+        if rule.startswith("prob"):
+            # page on P(height >= moderate / major stage) >= tau
+            # ("probhyb": or on the classifier calling HIGH+)
+            hyb = rule.startswith("probhyb")
+            tau = int(rule[7:] if hyb else rule[4:]) / 100
+            from scipy.special import ndtr
+            stv = np.maximum.accumulate(np.array([np.inf if pd.isna(v) else float(v) for v in stage_vals]))
+            sigma = np.maximum(np.abs(hi - lo) / (2 * 1.2815515655446004), 0.01)
+            p_high = 1 - ndtr((stv[2] - hgt) / sigma)
+            p_crit = 1 - ndtr((stv[3] - hgt) / sigma)
+            sev[h] = np.where(p_crit >= tau, 4, np.where(p_high >= tau, 3, np.minimum(from_height, 2)))
+            if hyb:
+                sev[h] = np.where(cls >= HIGH, np.maximum(sev[h], cls), sev[h])
+            conf[h] = np.full(len(hgt), 100.0)             # tau is the gate
+            continue
         if rule == "height":
             sev[h] = from_height
         elif rule == "hybrid":      # height class; the classifier may escalate at HIGH+
@@ -240,7 +255,8 @@ def main():
     ap.add_argument("--poll-minutes", type=int, default=15)
     ap.add_argument("--min-confidence", type=float, default=25.0,
                     help="scripts/33's floor; 0 reproduces the pre-v7 replay")
-    ap.add_argument("--rule", default="height", choices=["height", "hybrid", "max"],
+    ap.add_argument("--rule", default="height", choices=["height", "hybrid", "max", "prob10", "prob20", "prob30",
+                             "probhyb20", "probhyb30"],
                     help="severity rule: the API's default (height) or the pre-v8 max()")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="scripts/33's long-horizon confirmation; 0 = off")

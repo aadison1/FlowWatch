@@ -577,6 +577,10 @@ class HourlyForecast(BaseModel):
     risk_pct:          float       # 0–100 risk score
     confidence_pct:    float       # 0–100 model confidence
     confidence_interval_ft: dict   # {"low": x, "high": y, "adjusted": bool} 80% CI for height
+    flood_probability: Optional[Dict[str, Optional[float]]] = None  # P(height >= the
+                                    # moderate / major stage) this hour, from the calibrated
+                                    # height forecast; null where NWS defines no such stage.
+                                    # The dispatcher pages on these (scripts/33).
     classifier_severity: Optional[str] = None  # the severity classifier's own call — a
                                     # second opinion, shown even when it does not set severity
     severity_source:   str         # "height-forecast" (the flood class of the forecast height)
@@ -833,7 +837,11 @@ def build_forecast_features(reading: GaugeReading) -> dict:
 # CRITICAL floods (72%) and 55% of fast-rising ones (30%), at 49.7% false
 # alarms (46.8%). Choosing hybrid over height is a policy trade of alert
 # fatigue for lead time, left to the operator.
-SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "hybrid").strip().lower()
+# Default "height" once paging moved to flood probability (scripts/33
+# --alert-on probability): the map and panel show the most likely outcome,
+# and each hour's flood_probability says how likely worse is — the page is
+# driven by that probability, not by the displayed class.
+SEVERITY_RULE = os.environ.get("FLOODWATCH_SEVERITY_RULE", "height").strip().lower()
 _Z90 = 1.2815515655446004
 
 
@@ -877,6 +885,15 @@ def _height_class_probability(pred: float, lo: float, hi: float, stages: list, c
             return 0.0
         return 0.5 * (1 + math.erf((x - pred) / (sigma * math.sqrt(2))))
     return max(0.0, cdf(edges[code + 1]) - cdf(edges[code]))
+
+
+def _exceedance(pred: float, lo: float, hi: float, stage) -> Optional[float]:
+    """P(height >= stage) under the same normal as _height_class_probability;
+    None for a stage NWS never defined (there is nothing to exceed)."""
+    if stage is None or (isinstance(stage, float) and math.isnan(stage)):
+        return None
+    sigma = max(abs(hi - lo) / (2 * _Z90), 0.01)
+    return 0.5 * (1 - math.erf((float(stage) - pred) / (sigma * math.sqrt(2))))
 
 
 def _bundle_height(model, X_sc, current: float) -> float:
@@ -1330,6 +1347,12 @@ def run_forecast(
                 conf = max(10.0, min(conf, hz["confidence_ceiling_pct"]))
 
             interpretation = _interpret(sev_name, pred_h, depth, action, minor, moderate, major, h)
+            p_mod = _exceedance(pred_h, spread_lo, spread_hi, moderate)
+            p_maj = _exceedance(pred_h, spread_lo, spread_hi, major)
+            flood_probability = {
+                "moderate": round(p_mod, 4) if p_mod is not None else None,
+                "major":    round(p_maj, 4) if p_maj is not None else None,
+            }
 
             hourly.append(HourlyForecast(
                 horizon_hours=h,
@@ -1354,6 +1377,7 @@ def run_forecast(
                                  if height_rule else
                                  "threshold-escalated" if severity_escalated else "classifier"),
                 classifier_severity=(SEVERITY_NAMES[sev_code_cls] if sev_code_cls is not None else None),
+                flood_probability=flood_probability,
                 horizon_reliability=hz,
                 interpretation=interpretation,
             ))
@@ -1620,6 +1644,11 @@ def _build_em_payload(
             "peak_severity": peak_sev,
             "peak_hour_ahead": peak_hour,
             "action_recommended": _action_recommendation(peak_sev),
+            # Additive (schema stays 1.0): the chance of reaching each flood
+            # stage, hour by hour — what a page from this system is based on.
+            "flood_probability_by_hour": [
+                {"hours_ahead": f.horizon_hours, **(f.flood_probability or {})} for f in hourly
+            ],
         },
         "data_quality": {
             "status":                  dq.get("status"),
@@ -2994,7 +3023,8 @@ STATEWIDE_REFRESH_INTERVAL_S = 900
 #   2 — added county_code, county_name, station_name, max_reliable_horizon_h
 #   3 — added county_roster (gauges a county HAS, vs those in this snapshot)
 #   4 — added horizon_profile_source (own vs borrowed from neighbours)
-STATEWIDE_SNAPSHOT_SCHEMA = 4
+#   5 — added per-hour p_mod / p_maj (flood probability; the dispatcher pages on it)
+STATEWIDE_SNAPSHOT_SCHEMA = 5
 
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
@@ -3084,6 +3114,9 @@ def run_statewide_forecast_refresh() -> None:
                         "severity_code": hf.severity_code,
                         "color": hf.severity_color,
                         "height_ft": hf.predicted_height_ft,
+                        # what the dispatcher pages on (scripts/33 --alert-on probability)
+                        "p_mod": (hf.flood_probability or {}).get("moderate"),
+                        "p_maj": (hf.flood_probability or {}).get("major"),
                     }
                     for hf in fc.hourly_forecast
                 ],

@@ -309,3 +309,39 @@ def test_critical_and_short_horizons_are_never_delayed():
 
 def test_unreadable_pending_timestamp_pages_rather_than_goes_quiet():
     assert d.confirmed({"first_seen_utc": "garbage"}, C_HIGH, 6, CT0, 60, 4)
+
+
+# ── probability alerting (default) ───────────────────────────────────
+
+def test_probability_mode_pages_on_the_chance_of_each_stage(monkeypatch):
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    H, C, M = d.SEV_CODE["HIGH"], d.SEV_CODE["CRITICAL"], d.SEV_CODE["MODERATE"]
+    assert d._code_for_hour(0, 0.25, 0.01) == H        # 25% chance of moderate -> page
+    assert d._code_for_hour(0, 0.60, 0.30) == C        # 30% chance of major -> CRITICAL
+    assert d._code_for_hour(4, 0.10, 0.05) == M        # median says CRITICAL, chance low -> no page
+    assert d._code_for_hour(1, 0.19, None) == 1
+
+
+def test_probability_mode_reads_both_api_shapes(monkeypatch):
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    snapshot = {"hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.05, "p_maj": 0.0},
+                           {"h": 3, "severity_code": 1, "p_mod": 0.35, "p_maj": 0.02}]}
+    full = {"hourly_forecast": [{"horizon_hours": 3, "severity_code": 1,
+                                 "flood_probability": {"moderate": 0.35, "major": 0.02}}]}
+    assert dict(d.hourly_codes(snapshot)) == {1: 0, 3: d.SEV_CODE["HIGH"]}
+    assert dict(d.hourly_codes(full)) == {3: d.SEV_CODE["HIGH"]}
+    h, peak = d.triggering_horizon(snapshot, d.SEV_CODE["HIGH"], 6)
+    assert (h, peak) == (3, d.SEV_CODE["HIGH"])
+
+
+def test_missing_probabilities_fall_back_to_severity_not_silence(monkeypatch):
+    """An older API, or the heuristic path, sends no probabilities."""
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    st = {"hourly": [{"h": 2, "severity_code": d.SEV_CODE["CRITICAL"]}]}
+    assert dict(d.hourly_codes(st)) == {2: d.SEV_CODE["CRITICAL"]}
+
+
+def test_severity_mode_ignores_probabilities(monkeypatch):
+    monkeypatch.setattr(d, "ALERT_TAU", None)
+    st = {"hourly": [{"h": 2, "severity_code": 1, "p_mod": 0.9, "p_maj": 0.9}]}
+    assert dict(d.hourly_codes(st)) == {2: 1}
