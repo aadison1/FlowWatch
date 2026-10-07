@@ -167,11 +167,15 @@ creek that barely moves. It is an estimated-stage gauge, so the dispatcher
 - **Whether the 41 elevation-datum gauges could be modelled at all.**
   `scripts/12` discards any reading above 200 ft, on the grounds that a gauge
   reporting water-surface elevation is a different quantity from stage above a
-  local datum — 1.4M readings, 39 gauges losing their entire record, including
-  Hill Country flash-flood sites. That is a deliberate modelling choice, not an
+  local datum — 1.4M readings, 39 gauges losing their entire record. That is a deliberate modelling choice, not an
   oversight, and changing the training feature space deserves its own ablation
   rather than an assumption. Today those gauges are refused with a 422 and
-  marked unsupported rather than answered badly.
+  marked unsupported rather than answered badly. Which ones they are
+  matters: 6 have official NWS stages, all Brazos Valley creeks (Carters,
+  Mathis, Grassy, New Year, Caney, Hurricane Bayou); the rest are estimated
+  East and Central Texas creeks plus one short-record Guadalupe gauge above
+  Kerrville. The Hill Country main stems — Guadalupe at Hunt, Kerrville and
+  Comfort, the Blanco through Wimberley — all report stage and are served.
 - **Out-of-sample performance on the three named events.** They predate the
   cutoff, so those lead times are optimistic. The genuinely unseen numbers
   are `scripts/45`/`57` (severity) and `scripts/47 --combined` (pages).

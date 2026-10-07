@@ -31,8 +31,13 @@ future leakage within a row, but these lead times are optimistic and are not
 out-of-sample performance. Quote them as an illustration of *alert behaviour*,
 never as evidence of accuracy — `scripts/20` is for that.
 
+**Except the Kerr County flood of 4 July 2025** (`--events unseen`): it is
+after the cutoff, so the model never saw it — the one replay here that is
+out-of-sample. Its gauges went dark at the worst moment; the replay walks only
+the hours a gauge actually reported, and says how long each was dark.
+
 Usage:
-  python3 scripts/34_replay_alerts.py [--poll-minutes 15]
+  python3 scripts/34_replay_alerts.py [--poll-minutes 15] [--events all|insample|unseen]
 Output:
   data/alert_replay.json
 """
@@ -69,6 +74,20 @@ STAGE_COLS = ["action_stage", "minor_stage", "moderate_stage", "major_stage"]
 def severity_from_height(height, stages):
     st = np.maximum.accumulate(np.asarray(stages, dtype=float))
     return np.searchsorted(st, height, side="right")
+
+
+# After the training cutoff (2023-11-17 15:00), so never seen in training.
+# All three are official NWS-stage gauges on the Guadalupe main stem,
+# upstream to downstream; the flood crest travelled Hunt -> Kerrville ->
+# Comfort over about six hours on the morning of 4 July 2025.
+UNSEEN_EVENTS = [
+    {"name": "Kerr County Flood 2025 (Guadalupe Rv at Hunt)", "wfo": "EWX",
+     "station_id": "08165500", "window": ("2025-07-03", "2025-07-07"), "in_sample": False},
+    {"name": "Kerr County Flood 2025 (Guadalupe Rv at Kerrville)", "wfo": "EWX",
+     "station_id": "08166200", "window": ("2025-07-03", "2025-07-07"), "in_sample": False},
+    {"name": "Kerr County Flood 2025 (Guadalupe Rv at Comfort)", "wfo": "EWX",
+     "station_id": "08167000", "window": ("2025-07-03", "2025-07-07"), "in_sample": False},
+]
 
 
 def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0,
@@ -235,9 +254,23 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
             first_utc = first_utc.tz_localize("UTC")
         lead_h = (onset_time - first_utc).total_seconds() / 3600
 
+    # Longest run of hours the gauge did not report, before the crest and in
+    # the whole window. The replay can only poll hours that exist, so a dark
+    # gauge is silent here exactly as it would be live (where the API would
+    # also flag it STALE / gauge_dark_while_rising).
+    gaps = w.datetime.diff().dt.total_seconds().div(3600).fillna(1)
+    pk = int(w["current_height"].idxmax())
+    gap_before_peak = float(gaps[:pk + 1].max() - 1) if pk >= 0 else 0.0
+
     return {
         "event": event["name"],
+        "in_sample": event.get("in_sample", True),
         "station_id": sid,
+        "longest_gap_h": float(gaps.max() - 1),
+        "longest_gap_before_peak_h": gap_before_peak,
+        "rows_in_window": int(len(w)),
+        "lat": stages.get("latitude"),
+        "lon": stages.get("longitude"),
         "window": list(event["window"]),
         "polls": polls,
         "alerts": events_out,
@@ -250,6 +283,41 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
     }
 
 
+def nws_on_same_clock(event, r):
+    """
+    When NWS first warned the spot this gauge stands on, in hours before the
+    same onset the replay's lead is measured from (positive = before the
+    river reached moderate flooding). scripts/25's fetch and point-in-polygon
+    test, imported rather than copied; the warning must contain the gauge,
+    not merely its county.
+    """
+    import tempfile
+    nws = import_module("25_nws_baseline_comparison")
+    wfo = event.get("wfo") or {"08074000": "HGX"}.get(event["station_id"], "EWX")
+    def naive_utc(t):
+        t = pd.Timestamp(t)
+        return t.tz_convert("UTC").tz_localize(None) if t.tz is not None else t
+    onset = naive_utc(r["observed_onset_utc"] or r["observed_peak_utc"])
+    peak = naive_utc(r["observed_peak_utc"])
+    cache = Path(tempfile.gettempdir()) / "nws_replay_cache"
+    cache.mkdir(exist_ok=True)
+    out = {"wfo": wfo}
+    for code in ("FF", "FL"):
+        gdf = nws.fetch_warnings(wfo, *event["window"], code, cache)
+        found = nws.first_warning_covering(gdf, r["lon"], r["lat"], peak) if r["lat"] else None
+        if not found or "polygon" not in found:
+            out[code] = None
+            continue
+        issued = pd.Timestamp(found["polygon"]["issued_utc"])
+        out[code] = {"issued_utc": str(issued),
+                     "hours_before_onset": round((onset - issued).total_seconds() / 3600, 2)}
+        if "emergency" in found:
+            em = pd.Timestamp(found["emergency"]["issued_utc"])
+            out[code]["emergency_utc"] = str(em)
+            out[code]["emergency_hours_before_onset"] = round((onset - em).total_seconds() / 3600, 2)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--poll-minutes", type=int, default=15)
@@ -260,27 +328,41 @@ def main():
                     help="severity rule: the API's default (height) or the pre-v8 max()")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="scripts/33's long-horizon confirmation; 0 = off")
+    ap.add_argument("--events", default="all", choices=["all", "insample", "unseen"],
+                    help="the three in-sample named floods, the unseen 2025 Kerr County "
+                         "flood, or both")
+    ap.add_argument("--nws", action="store_true",
+                    help="also fetch the NWS Flash Flood and Flood Warnings that covered "
+                         "each gauge (IEM VTEC archive, scripts/25's point-in-polygon "
+                         "test) and time them from the same onset; needs network and "
+                         "requirements-geo.txt")
     ap.add_argument("--out", default=str(OUT_FILE))
     args = ap.parse_args()
 
     print("=" * 70)
     print("ALERT REPLAY — what an EM would have been sent")
     print("=" * 70)
-    print("  IN-SAMPLE: these events predate the v5 training cutoff "
-          "(2023-11-17).\n  Alert BEHAVIOUR is the finding here; accuracy is not.\n")
+    print("  The 2013/2015/2017 events are IN-SAMPLE (before the 2023-11-17 cutoff):\n"
+          "  alert BEHAVIOUR is the finding there, not accuracy. The 2025 Kerr County\n"
+          "  flood is after the cutoff — never seen in training.\n")
 
     bundle = joblib.load(MODELS_DIR / "forecast_model_xgb.pkl")
     ctx = backtest.load_context()
 
     results = []
-    for event in backtest.EVENTS:
-        print(f"\n{'─' * 70}\n{event['name']}\n{'─' * 70}")
+    events = {"all": backtest.EVENTS + UNSEEN_EVENTS, "insample": backtest.EVENTS,
+              "unseen": UNSEEN_EVENTS}[args.events]
+    for event in events:
+        tag = "in-sample" if event.get("in_sample", True) else "UNSEEN — after the training cutoff"
+        print(f"\n{'─' * 70}\n{event['name']}  [{tag}]\n{'─' * 70}")
         r = replay(event, bundle, ctx, args.poll_minutes,
                    min_conf=args.min_confidence, confirm_minutes=args.confirm_minutes,
                    rule=args.rule)
         if r is None:
             print("  ✗ no usable data for this station/window")
             continue
+        if args.nws:
+            r["nws"] = nws_on_same_clock(event, r)
         results.append(r)
 
         print(f"  {r['baseline_height_ft']:.1f} ft baseline → "
@@ -293,8 +375,18 @@ def main():
         for e in r["alerts"]:
             when = "now" if e["horizon_hours"] in (0, None) else f"T+{e['horizon_hours']}h"
             print(f"    {e['utc']}  {e['kind']:10s} {e['severity']:8s} ({when})")
+        print(f"  gauge reported {r['rows_in_window']} hourly rows; longest dark spell "
+              f"{r['longest_gap_h']:.0f} h ({r['longest_gap_before_peak_h']:.0f} h before the recorded crest)")
         print(f"  polls held by the confidence floor: {r['polls_held']['confidence']}, "
               f"awaiting confirmation: {r['polls_held']['confirmation']}")
+        for code, label in (("FF", "NWS Flash Flood Warning"), ("FL", "NWS Flood Warning")):
+            n = (r.get("nws") or {}).get(code)
+            if n:
+                print(f"  {label:24s} {n['issued_utc']}  ({n['hours_before_onset']:+.1f} h vs onset)"
+                      + (f"; EMERGENCY {n['emergency_utc']} ({n['emergency_hours_before_onset']:+.1f} h)"
+                         if "emergency_utc" in n else ""))
+            elif "nws" in r:
+                print(f"  {label:24s} none covering this gauge before the crest")
         if r["lead_hours_vs_onset"] is not None:
             print(f"\n  First alert led the flood by "
                   f"{r['lead_hours_vs_onset']:.1f} h")
