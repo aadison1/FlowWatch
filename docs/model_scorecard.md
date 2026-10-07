@@ -4,9 +4,11 @@ One page on what this system does well, where it does not, and how much of
 each claim is actually backed. Written to be read before any of the deep-dive
 docs, and to be calibrating rather than flattering.
 
-**Model v7**, trained 2026-09-28 on 735 stations / 7.6M sampled rows,
-2007-10-03 → 2026-07-02, with inverse-frequency class weights on the
-severity classifier. Chronological train/test cutoff 2023-11-17 15:00.
+**Model v8**, deployed 2026-10-07: v7's severity classifiers (inverse-
+frequency class weights, trained 2026-09-28 on 735 stations / 7.6M sampled
+rows, 2007-10-03 → 2026-07-02) with height models retrained to forecast the
+**change** in height (`nws_baseline_comparison.md` §5o). Chronological
+train/test cutoff 2023-11-17 15:00.
 
 **Every figure below is measured on time after that cutoff** — chronologically
 unseen — unless it says otherwise. Earlier versions of this page quoted
@@ -35,23 +37,32 @@ CRITICAL — is met for HIGH through T+3h and for CRITICAL at T+1h, and is
 **not** met for CRITICAL beyond T+1h on unseen time. (v5's published
 "cleared at every horizon" rested on `scripts/20`.)
 
-**At one hour ahead, v7 alerts less and catches more.** Episode-level, shipped
-rule, official gauges: false alarm rate 32.5% (v5: 36.6%), detection 0.994
-(v5: 0.978), 0.53 alerts per gauge-year (v5: 0.59), 0.17 of them false.
+**Height forecasts beat "the river stays put" at every horizon.** Held-out
+mean absolute error 0.017 ft at T+1h and 0.096 ft at T+6h, against 0.031 and
+0.147 for persistence (v7: 0.113 and 0.190 — it lost to persistence at 544 of
+711 gauges). The 80% intervals cover 80–81.5% of outcomes. This is the
+"flood depth in feet" every forecast carries, and it feeds the severity rule.
+
+**At one hour ahead, the shipped rule alerts less and catches more.**
+Episode-level, official gauges, before the dispatcher's gates: false alarm
+rate 29.2% (v5: 36.6%), detection 0.997, 0.51 alerts per gauge-year, 0.15 of
+them false.
 
 **Detection holds up at six hours where the river allows it.** On slow-rising
 gauges, detection only falls from 0.99 at T+1h to 0.95 at T+6h.
 
-**False alarms at one hour ahead are near-misses, not fabrications.** Of v7's
-148 false alarms at official gauges at T+1h, **zero** were raised on a quiet
-river; 82% came with the river one severity class below the alert. This does
+**False alarms at one hour ahead are near-misses, not fabrications.** Of
+v8's 128 false alarms at official gauges at T+1h, **zero** were raised on a
+quiet river; 81% came with the river one severity class below the alert.
+Across all gauges, quiet-river false alarms at T+1h fell from 115 (v7) to 18
+once phantom height jumps stopped escalating severity. This does
 **not** hold at six hours ahead — see below.
 
-**One hour out, the model's false alarm rate matches NWS's and it catches
+**One hour out, the model over-warns slightly less than NWS and catches
 more floods.** On the same 336 official gauges over the same unseen period,
-through the dispatcher's real gates (`scripts/47`, §5l): 27.1% false alarms
-and 0.947 detection, against NWS moderate+ river warnings' 26.7% and 0.80.
-NWS's warning comes a median 11.8 h before onset and this one an hour
+through the dispatcher's real gates (`scripts/47`, §5l/§5o): 26.0% false
+alarms and 0.964 detection, against NWS moderate+ river warnings' 26.7% and
+0.80. NWS's warning comes a median 11.8 h before onset and this one an hour
 before — the comparison is about specificity, not speed.
 
 **The system knows what it cannot do.** Every forecast carries per-gauge
@@ -67,12 +78,10 @@ than gauges it clears, having never seen a post-cutoff flood.
 ## What is weak, and by how much
 
 **Six hours out, the model over-warns relative to NWS.** With the shipped
-gates, T+6h runs a 41.8% false alarm rate at 0.58 alerts per gauge-year,
-against NWS's 26.7% and 0.32, for similar detection (0.82 vs 0.80). v7's
-class weighting had made this worse (64% FAR raw, 31% of false alarms on a
-quiet river); a one-hour persistence rule on new long-horizon calls brought
-it back below v5 as shipped (43.5%). It is no longer a regression, but it is
-not parity with NWS either.
+gates, T+6h runs a 40.9% false alarm rate at 0.60 alerts per gauge-year,
+against NWS's 26.7% and 0.32, for similar detection (0.85 vs 0.80). The
+class-weighted classifier flickers at long range; a one-hour persistence
+rule on new long-horizon calls is what keeps it below v5 as shipped.
 
 **Confidence had been inflated by the weighting, and is corrected.** v7
 stated 0.82 on HIGH+ calls that were right 0.73 of the time (T+1h). A
@@ -189,6 +198,8 @@ maintenance has caught.
 | Class weights documented, never applied | CRITICAL recall 0.55 at T+6h; fixed in v7 |
 | `scripts/20` treated as "unseen" | every published F1 ~0.1 high; holdout now quoted |
 | Confidence read off class-weighted probabilities | v7 overstated HIGH+ confidence by ~0.09 |
+| Height regressor predicted absolute height | lost to persistence at 544 of 711 gauges; phantom jumps escalated severity |
+| Non-atomic checkpoint and bundle writes | a full disk truncated the last good checkpoint; could have corrupted the live bundle |
 | Live API served long-term station statistics from 48 h, drainage area 0 | quiet gauges forecast to jump 20 ft in an hour live; training-row forecasts were fine |
 | Live upstream slots ordered and filled differently from training | the model saw upstream inputs it never learned (182 of 775 slots) |
 | Undefined NWS moderate/major stages filled with 15/20 ft | three official Houston gauges paged CRITICAL all night |
