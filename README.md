@@ -7,6 +7,32 @@ hours, plus a live statewide map, a per-county view, and episode-based alerting.
 
 Built by Aadi Soni.
 
+## What it does, measured
+
+Each gauge gets a six-hour forecast of its height, with a calibrated 80%
+interval, and from that forecast: the most likely flood class, how confident
+that call is, and the **chance of reaching moderate and major flood stage**
+hour by hour. Alerts go out when that chance reaches 20%.
+
+Measured on time the model never saw (after 2023-11-17), at the 336 gauges
+with NWS flood stages, against the same 304 moderate-or-worse floods the
+National Weather Service's own river warnings were scored on:
+
+| | this system | NWS river Flood Warnings |
+|---|---|---|
+| floods warned ahead of onset | **92% at least 1 h ahead** | 67% before onset |
+| median lead | 4 h | **11.8 h** |
+| false alarm rate | 46.9% | **26.7%** |
+
+The 20% threshold is a dial: at 50% the false alarm rate is 20.4% and 85%
+of floods are still warned an hour ahead. NWS warns much earlier when it
+warns; this system's case is a per-gauge forecast with a stated probability,
+not speed. Height forecasts beat "the river stays put" at every horizon
+(mean error 0.017 ft at one hour, 0.096 ft at six), and the probabilities
+mean what they say (a stated 25% chance comes true 26–28% of the time).
+Full account in [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md)
+§5k–§5p and, in one page, [`docs/model_scorecard.md`](docs/model_scorecard.md).
+
 **How much warning it actually gives depends on the river, and the system says so.**
 On slow-rising gauges the six-hour forecast holds up — 0.95 detection at T+6h. On
 flash-prone gauges it does not, because it cannot: a creek that goes from below
@@ -37,14 +63,12 @@ Flood Warning was earlier on all three, so this system's case rests on
 gauge-level specificity — predicted height, severity class, and confidence
 interval per station — rather than on beating NWS to the alert.
 
-**The model effectively has no rainfall input.** The ASOS precipitation archive
-begins 2016-05-02 while the gauge record begins 2007, and missing hours were encoded
-as zero rain and labelled as observed — so during floods that delivered 6.54, 5.84
-and 40.62 inches, the training data said 0.00. Gridded 1 km rainfall covering the
-whole record has since been pulled from NOAA AORC (`scripts/37`) but is not yet in
-the model, because the API serves live point observations and swapping only the
-training source would be train/serve skew. §5g has the full account. Until that is
-resolved, treat this as a system that forecasts floods from river dynamics alone.
+**Rainfall barely enters the forecast.** Point rainfall from airport stations
+covers only 2016 onward and about a third of gauges, and a controlled test with
+gridded 1 km rainfall (NOAA AORC) found no improvement — upstream gauge levels
+already carry the signal (§5g–§5h). Treat this as a system that forecasts floods
+from river dynamics; forecast rainfall is the route to more warning on
+flash-prone creeks, and is not in it.
 
 Only 366 of the 800 gauges have flood stages designated by the NWS. The rest
 use stages estimated from the gauge's own history, which are far less
@@ -59,15 +83,18 @@ Rebuilding the dataset or retraining requires the external data drive ("NONAME")
 mounted at `/Volumes/NO NAME/FlashfloodSpread/` — `data/` and `models/` in this repo
 are symlinks to it and are not tracked in git.
 
-**Running the API and dashboard does not.** Serving forecasts reads ~142 MB of model
-and lookup files, which `scripts/27_export_runtime_bundle.py` copies into a
-self-contained directory:
+**Running the system does not.** Serving reads ~170 MB of model and lookup
+files, which `scripts/27_export_runtime_bundle.py` copies into a self-contained
+directory, and `scripts/48_serve.py` runs everything from it — the API, the
+dashboard at `/app/`, and the alert dispatcher every 15 minutes:
 
 ```bash
-python3 scripts/27_export_runtime_bundle.py ~/flowwatch-runtime
-FLOODWATCH_DATA_DIR=~/flowwatch-runtime/data \
-FLOODWATCH_MODELS_DIR=~/flowwatch-runtime/models python3 scripts/14_forecast_api.py
+python3 scripts/27_export_runtime_bundle.py ~/flowwatch-runtime   # once per retrain
+python3 scripts/48_serve.py                                          # then open http://localhost:8001/app/
+python3 scripts/49_system_check.py                                   # checks the running system
 ```
+
+See [`docs/deploy.md`](docs/deploy.md) for keeping it running (launchd or a container).
 
 Live forecasts still need network access to USGS NWIS (and Iowa State IEM for
 precipitation). Re-export the bundle after any retrain — a stale one serves the old

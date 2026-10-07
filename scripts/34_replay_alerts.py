@@ -255,7 +255,7 @@ def main():
     ap.add_argument("--poll-minutes", type=int, default=15)
     ap.add_argument("--min-confidence", type=float, default=25.0,
                     help="scripts/33's floor; 0 reproduces the pre-v7 replay")
-    ap.add_argument("--rule", default="height", choices=["height", "hybrid", "max", "prob10", "prob20", "prob30",
+    ap.add_argument("--rule", default="prob20", choices=["height", "hybrid", "max", "prob10", "prob20", "prob30",
                              "probhyb20", "probhyb30"],
                     help="severity rule: the API's default (height) or the pre-v8 max()")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
