@@ -1,15 +1,34 @@
 # Historical Flood Event Validation
 
-Backtest of the trained model (v5, `models/forecast_model_xgb.pkl`) against three
-real, well-documented Texas flash floods, using only data the model would
-actually have had available at each point in time (no future leakage — see
-`scripts/18_backtest_historical_events.py`).
+> **All three floods are in-sample.** They predate the 2023-11-17 15:00
+> training cutoff, so the model was trained on these exact events. There is
+> no future leakage within a row, but every lead time here is optimistic and
+> none is out-of-sample performance. Unseen-time numbers: `scripts/45`/`57`
+> (severity) and `scripts/47 --combined` (what the dispatcher sends).
 
-Run: 2026-09-20 (`logs/18_backtest_v5.log`). Lead times are unchanged from the
-v4 run of 2026-07-29: all three gauges carry official NWS flood stages, so the
-September 2026 threshold recalibration did not touch their labels.
+## Current model (v8, 2026-10-07) — read this first
 
-## Summary
+Two measurements exist and they answer different questions:
+
+| Event | `scripts/18`: classifier's first HIGH+ call, hours **before the peak** | `scripts/34`: real dispatcher, first page, hours **before onset** |
+|---|---|---|
+| Memorial Day 2015, Blanco R. at Wimberley | 2.0 h | **0 h** |
+| Halloween 2013, Onion Ck nr Driftwood | 4.0 h | **0 h** |
+| Harvey 2017, Buffalo Bayou at Houston | 13.0 h | **16 h** |
+
+**Quote the right-hand column.** It is what an emergency manager would have
+received (v8, page at a 20% chance of moderate flooding, `data/alert_replay_v8_prob20.json`),
+measured from when the river actually reached moderate flooding. The
+left-hand column is the severity classifier alone (it no longer sets
+displayed severity) measured to the crest, which flatters it: at Onion Creek
+its "4 hours" came at the hour the flood began.
+
+Harvey moved from v5's 0 h to 13 h because v7's class-weighted classifier
+calls HIGH earlier, before the gauge's 13-hour outage, not because the
+outage stopped mattering. The sections below are the **v5** run of
+2026-09-20 (`logs/18_backtest_v5.log`), kept for the diagnosis.
+
+## Summary (v5, in-sample)
 
 | Event | Peak height | Lead time before peak | Result |
 |---|---|---|---|
@@ -80,9 +99,11 @@ This is the one that needs honest framing in any pitch, not a footnote.
 
 ## What this means for an operational pitch
 
-- **Honest headline:** in 2 of 3 named historical disasters, the model would
-  have given Dallas-County-EM-relevant advance warning (2–4 hours) ahead of
-  the actual flood peak, with generally tight height accuracy throughout.
+- **Honest headline (v8, in-sample):** through the real alerting pipeline,
+  Harvey was paged 16 hours before the river reached moderate flooding;
+  Wimberley and Onion Creek were paged at the hour they began, with no
+  warning. The v5 "2–4 hours ahead of the peak" figure measured the classifier
+  to the crest and should not be quoted.
 - **Honest caveat:** the model's warning is only as good as the live gauge
   feeding it. During Harvey, the single most extreme event tested, the
   physical sensor itself failed 13 hours before peak — and no model can
@@ -101,7 +122,7 @@ This is the one that needs honest framing in any pitch, not a footnote.
 ## Important caveat: these events are in-sample
 
 `scripts/13_train_forecast_model.py` splits chronologically at
-**2023-11-18 13:00**, holding out only the most recent 20% of rows as test
+**2023-11-17 15:00** (v5–v8; v4 used 2023-11-18 13:00), holding out only the most recent 20% of rows as test
 data. All three events here (2013, 2015, 2017) fall inside the *training*
 period — the model has seen these exact floods.
 
@@ -109,9 +130,11 @@ The backtest is still faithful in the sense that matters most: each row's
 features reflect only data available as of that timestamp, so there is no
 future leakage within a prediction. But these lead times are **optimistic**
 and should not be presented as out-of-sample performance. For genuinely
-unseen-data numbers, use `scripts/20_comprehensive_backtest.py` (which
-excludes training rows) or `scripts/23_evaluate_weak_sources.py` (which
-evaluates strictly post-cutoff).
+unseen-data numbers, use `scripts/45`/`57` (severity on post-cutoff time) and
+`scripts/47 --combined` (the dispatcher's pages, with lead time), or
+`scripts/23_evaluate_weak_sources.py` for the weak-threshold stations.
+(`scripts/20` excludes training rows but its test rows sit an hour from
+training rows at the same gauge and read ~0.1 F1 high — §5k.)
 
 ## Reproducing this
 

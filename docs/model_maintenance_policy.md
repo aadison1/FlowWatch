@@ -84,11 +84,11 @@ succeeding). Until an automated pipeline exists:
    re-run script 25 and update `docs/nws_baseline_comparison.md`.
 7. **Re-run script 28 (episode-level false alarms)** and refresh §5b of
    `docs/nws_baseline_comparison.md`. Unlike script 25 it re-runs the model
-   rather than carrying constants, so it can't go silently stale — but it is
-   the only measurement of what the API actually *ships* (the reconciled
-   `max(classifier, threshold)` rule), and it is the false-alarm figure the
-   pitch quotes, so a retrain that moves it should be known about before the
-   model goes live. Full sweep is ~20 min; the default run alone is enough
+   rather than carrying constants, so it can't go silently stale. It scores
+   the pre-v8 `max(classifier, threshold)` rule without lead time; what the
+   dispatcher actually sends, and the false-alarm figure the pitch quotes, is
+   `scripts/47 --combined` (step 47 of `scripts/43`), so check that one
+   before the model goes live. Full sweep is ~20 min; the default run alone is enough
    for a regression check.
 8. **Re-run scripts 29 and 30** (county alert load, false-alarm
    decomposition) and refresh §5c. Script 29 re-runs the model (~20 min) and
@@ -124,7 +124,15 @@ hand-copied from script 18's output and need a human who has read them.
 
 ## Reported severity is not purely the classifier's output
 
-As of 2026-08-13 the API reports `max(classifier severity, severity derived
+**Superseded 2026-10-07 (v8).** The API now reports the flood class of the
+forecast height (`SEVERITY_RULE=height`, the default; `hybrid` and `max`
+remain selectable), and the dispatcher pages on the forecast's probability
+of reaching the moderate stage rather than on reported severity at all
+(`docs/nws_baseline_comparison.md` §5p). The section below is the history of
+the `max` rule, kept because the reasoning about threshold quality still
+applies.
+
+From 2026-08-13 to 2026-10-07 the API reported `max(classifier severity, severity derived
 from the predicted height against the station's flood stages)`. The two
 models disagreed often enough to emit self-contradicting responses — 4.34 ft
 against a 3.75 ft major stage reported as MODERATE — and for a flood warning
@@ -155,6 +163,28 @@ Two consequences worth keeping straight:
   `docs/fallback_threshold_calibration.md`.
 
 ## Retrain log
+
+**v8 — 2026-10-07.** Only the height models were retrained (`scripts/56`),
+to forecast the **change** in height rather than the height: v7's absolute
+height forecast lost to persistence at 544 of 711 gauges (§5o). Held-out
+MAE 0.017 ft at T+1h and 0.096 ft at T+6h, against persistence's 0.031 and
+0.147 (v7: 0.113 and 0.190). Severity classifiers, scaler and confidence
+correction are v7's. Shipped with two behaviour changes measured on unseen
+time (§5p): displayed severity from the forecast height, and paging on flood
+probability (92% of floods paged ≥ 1 h ahead, median lead 4 h, 46.9% false
+alarms, at NWS's 336 gauges). v7 is kept as `forecast_model_xgb_v7.pkl`.
+
+**v7 — 2026-09-28.** v6's dataset and features with inverse-frequency class
+weights on the severity classifier (§5k). On unseen time at 331
+official-stage gauges, T+1h HIGH F1 0.771 → 0.873 and CRITICAL 0.614 →
+0.809, with station-bootstrap intervals excluding zero at every horizon. It
+inflated stated confidence (0.82 stated vs 0.73 observed on HIGH+), which a
+correction fitted on unseen time repairs (§5m).
+
+**v6 — 2026-09-23.** Retrained on the regionally-calibrated estimated flood
+stages (`scripts/40`: HIGH+ F1 against real stages 0.386 → 0.461) and the
+fixed precipitation-coverage flag. Compared against v5 on the same dataset
+by threshold source (`scripts/41`, §5i), since the labels moved.
 
 **v5 — 2026-09-20.** Triggered by the fallback-threshold recalibration
 (`docs/fallback_threshold_calibration.md`), which changed both the severity
@@ -215,7 +245,7 @@ failure mode here is a silent SIGKILL with nothing in the log.
   `docs/historical_event_validation.md`. If this ever needs re-explaining
   in a pitch context, that's where the detail lives.
 - **The three named historical events are all in-sample.** The chronological
-  train/test cutoff is 2023-11-18, so 2013/2015/2017 sit in the training
+  train/test cutoff is 2023-11-17 15:00, so 2013/2015/2017 sit in the training
   period. Script 18's lead times are optimistic and are not out-of-sample
   performance. Don't quote them as such — see
   `docs/historical_event_validation.md`.
@@ -224,7 +254,7 @@ failure mode here is a silent SIGKILL with nothing in the log.
   predictions (measured over 236k rows / 40 stations). The API repairs this
   at inference — sorts the bounds, widens to contain the prediction, and
   flags `confidence_interval_ft.adjusted`. Interval *calibration* is fine:
-  76.6-79.2% coverage against a nominal 80%. Don't "fix" the training in
+  80–81.5% coverage against a nominal 80% (v8; v5 was 76.6–79.2%). Don't "fix" the training in
   response to a crossed interval; fix it only if coverage drifts.
 - **NWS beat this model on Flash Flood Warning lead time on all three
   events.** Any "we warn earlier than NWS" claim is unsupported; the
