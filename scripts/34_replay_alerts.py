@@ -329,6 +329,8 @@ def main():
                     help="severity rule: the API's default (height) or the pre-v8 max()")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="scripts/33's long-horizon confirmation; 0 = off")
+    ap.add_argument("--bundle", default=str(MODELS_DIR / "forecast_model_xgb.pkl"),
+                    help="model bundle to replay (default: the live one)")
     ap.add_argument("--events", default="all", choices=["all", "insample", "unseen"],
                     help="the three in-sample named floods, the unseen 2025 Kerr County "
                          "flood, or both")
@@ -347,7 +349,8 @@ def main():
           "  alert BEHAVIOUR is the finding there, not accuracy. The 2025 Kerr County\n"
           "  flood is after the cutoff — never seen in training.\n")
 
-    bundle = joblib.load(MODELS_DIR / "forecast_model_xgb.pkl")
+    bundle = joblib.load(args.bundle)
+    print(f"  bundle: {args.bundle} — {(bundle.get('lineage') or '')[:70]}")
     ctx = backtest.load_context()
 
     results = []
