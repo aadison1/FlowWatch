@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { SEVERITY_ORDER } from '../constants/severity';
+import { maxFloodChance } from '../utils/floodWatch';
 
 /**
  * County rollups derived from the statewide snapshot.
@@ -51,6 +52,11 @@ export function rollupCounties(stations, roster) {
           // (a 0.16 ft stage band, an irrigation canal), while the dispatcher —
           // official gauges only — would page none of them.
           worstPeakOfficial: 'NONE',
+          // The number the dispatcher pages on, at the gauges it pages for:
+          // the highest chance of reaching moderate flood stage within six
+          // hours at an official-stage gauge, and which gauge it is.
+          maxChanceOfficial: null,
+          maxChanceStation: null,
           counts: {},
         };
       }
@@ -61,6 +67,11 @@ export function rollupCounties(stations, roster) {
       c.worstPeak = worse(c.worstPeak, st.peak_severity);
       if (st.threshold_confidence === 'official') {
         c.worstPeakOfficial = worse(c.worstPeakOfficial, st.peak_severity);
+        const chance = maxFloodChance(st);
+        if (chance !== null && (c.maxChanceOfficial === null || chance > c.maxChanceOfficial)) {
+          c.maxChanceOfficial = chance;
+          c.maxChanceStation = st.station_name || st.station_id;
+        }
       }
       c.counts[st.peak_severity] = (c.counts[st.peak_severity] || 0) + 1;
     }

@@ -85,6 +85,15 @@ export default function CountyPanel({ counties, selectedFips, onSelectCounty,
               </span>
             )}
           </span>
+          {c.maxChanceOfficial !== null && c.maxChanceOfficial >= 0.2 && (
+            <span
+              className="num"
+              title={`${Math.round(c.maxChanceOfficial * 100)}% chance of moderate flooding within 6h at ${c.maxChanceStation} — alerts are sent at 20%`}
+              style={{ fontSize: 11, color: 'var(--warn)', marginRight: 8 }}
+            >
+              {Math.round(c.maxChanceOfficial * 100)}%
+            </span>
+          )}
           <span className="num" style={{ fontSize: 11, color: 'var(--silt-dim)' }}>
             {c.stations.length}/{c.total}
           </span>
@@ -118,6 +127,18 @@ function CountyDetail({ county, onStationSelect }) {
         {' · '}{official} on official NWS stages
         {dark > 0 && ` · ${dark} degraded`}
       </div>
+      {county.maxChanceOfficial !== null && (
+        <div
+          className="num"
+          title="The highest chance of reaching moderate flood stage within six hours at any of this county's official-stage gauges. The alert dispatcher pages at 20%."
+          style={{ fontSize: 12, marginBottom: 'var(--s3)',
+                   color: county.maxChanceOfficial >= 0.2 ? 'var(--warn)' : 'var(--silt)' }}
+        >
+          Highest chance of moderate flooding in the next 6 h:{' '}
+          <b>{Math.round(county.maxChanceOfficial * 100)}%</b>
+          {county.maxChanceOfficial >= 0.005 && ` at ${county.maxChanceStation}`}
+        </div>
+      )}
       {county.total > county.stations.length && (
         <div style={{
           fontSize: 11, color: 'var(--warn)', marginBottom: 'var(--s3)',

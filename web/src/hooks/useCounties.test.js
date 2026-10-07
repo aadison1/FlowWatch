@@ -140,3 +140,18 @@ describe('ranking prefers official flood stages', () => {
     expect(counties[0].worstPeakOfficial).toBe('NONE');
   });
 });
+
+describe('county flood chance', () => {
+  it('is the highest chance at an official gauge, and names it', () => {
+    const { counties } = rollupCounties({
+      a: { station_id: 'a', station_name: 'Official A', county_code: '1', county_name: 'C1',
+           current_severity: 'NONE', peak_severity: 'NONE', threshold_confidence: 'official',
+           data_status: 'OK', hourly: [{ h: 1, p_mod: 0.03 }, { h: 6, p_mod: 0.22 }] },
+      b: { station_id: 'b', station_name: 'Estimated B', county_code: '1', county_name: 'C1',
+           current_severity: 'NONE', peak_severity: 'NONE', threshold_confidence: 'estimated',
+           data_status: 'OK', hourly: [{ h: 1, p_mod: 0.9 }] },
+    });
+    expect(counties[0].maxChanceOfficial).toBe(0.22);   // the estimated gauge's 0.9 does not count
+    expect(counties[0].maxChanceStation).toBe('Official A');
+  });
+});
