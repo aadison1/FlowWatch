@@ -133,10 +133,14 @@ T+1h (official: 0.87), but CRITICAL recall is still only 0.48 (official:
 0.83) at precision 0.91 — near-record events at estimated gauges are missed
 about half the time, retrain or not.
 
-**Almost half of pages are false alarms.** 46.9% of the dispatcher's pages
-at its default threshold are not followed by moderate flooding (NWS's river
-warnings: 26.7%), at a median lead of 4 h. That is 0.68 pages per official
-gauge per year, 0.32 of them false. The threshold trades this directly: 30%
+**Almost half of pages are false alarms — but nearly all are near-misses.**
+46.9% of the dispatcher's pages at its default threshold are not followed by
+moderate flooding (NWS's river warnings: 26.7%), at a median lead of 4 h.
+That is 0.68 pages per official gauge per year, 0.32 of them false. Of those
+268 false pages, **1% came on a quiet river and 88% with the river in minor
+flooding — one class short — cresting a median 0.78 ft below the moderate
+stage** (`scripts/47 --combined`, `combined_false_detail`). Under the old
+severity rule it was 10% quiet and 1.91 ft short. The threshold trades this directly: 30%
 gives 37.0% false alarms (median lead 3 h, 89% warned ≥ 1 h ahead), 50%
 gives 20.4% (median 2 h, 85%). Which point to run at is a policy choice for
 the people receiving the pages, not a modelling result.

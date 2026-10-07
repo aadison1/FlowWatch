@@ -1554,6 +1554,30 @@ Against NWS on the same floods: NWS's moderate+ river warnings were false
 longer median lead (11.8 h). Paging at P ≥ 20% warns 92% of them at least
 an hour ahead (median 4 h) at 46.9% false alarms; at P ≥ 50%, 85% at 20.4%.
 
+### What the false pages were wrong by
+
+A false alarm rate says how often a page did not come true; it does not say
+how wrong it was. `scripts/47 --combined` now records, for every false page,
+the highest class the river reached while the page could still have come
+true (the alert plus the six-hour look-ahead), and how far below the
+moderate stage it crested. Same 336 gauges, unseen time:
+
+| | false pages | river stayed quiet | reached action stage | reached minor flooding | median crest below moderate |
+|---|---|---|---|---|---|
+| old severity rule | 266 | 10% | 18% | 72% | 1.91 ft |
+| **page at 20%** | 268 | **1%** | 10% | **88%** | **0.78 ft** |
+| page at 30% | 177 | 1% | 5% | 94% | 0.43 ft |
+| page at 50% | 80 | 0% | 2% | 98% | 0.27 ft |
+
+Probability paging produces as many false pages as the old rule did, but
+almost none of them on a river that did nothing: nine in ten are rivers
+already in minor flooding that stopped under a foot short of the line. The
+most frequent are official gauges with 3 ft between minor and moderate
+stage (Cowleech Fork Sabine at Greenville, 19; South Fork Sabine near
+Quinlan and East Fork Angelina near Cushing, 12 each) and White Rock Creek
+in Dallas. Dallas alone: 17 false pages, none quiet, 82% in minor flooding,
+median 1.1 ft short.
+
 ### Confidence to match
 
 Severity now comes from the height forecast, so confidence does too: the

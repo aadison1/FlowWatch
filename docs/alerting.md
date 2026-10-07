@@ -44,6 +44,9 @@ major; official gauges only; one-hour confirmation from 4 h out), at NWS's
   65% at least three hours; median lead 4 h
 - `--min-probability 0.30`: 37.0% false, 89% an hour ahead, median lead 3 h;
   `0.50`: 20.4% false, 85% an hour ahead, median lead 2 h
+- of the false pages, 1% come on a quiet river and 88% with the river in
+  minor flooding, a median 0.78 ft short of the moderate stage — near-misses,
+  not fabrications
 - for comparison, NWS's moderate+ river warnings at the same gauges: 0.32
   per gauge-year, 26.7% false, 67% of floods warned before onset, median
   lead 11.8 h
