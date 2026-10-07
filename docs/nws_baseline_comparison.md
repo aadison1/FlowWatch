@@ -673,6 +673,32 @@ a multi-day catastrophe generated ten messages (one NEW, one ESCALATION to
 CRITICAL, eight six-hourly reminders) rather than 668. That is the episode
 design working on a real event rather than in a unit test.
 
+### Re-run on v7 with the shipped gates (2026-10-06)
+
+The table above is v5 with no confidence floor — the dispatcher's 25% floor
+and the one-hour confirmation of new long-horizon calls (§5l) were never in
+the replay until now. `scripts/34` now applies both, using the dispatcher's
+own functions and the API's own calibrated confidence.
+
+| Event | v5, ungated | v7, ungated | **v7, as shipped** |
+|---|---|---|---|
+| Memorial Day 2015 — Wimberley | 1 msg, 0.0 h | 1 msg, 2.0 h | **1 msg, 2.0 h** |
+| Halloween 2013 — Onion Ck | 3 msgs, 1.0 h | 4 msgs, 3.0 h | **3 msgs, 3.0 h** |
+| Harvey 2017 — Buffalo Bayou | 10 msgs, 27.0 h | 9 msgs, 19.0 h | **8 msgs, 15.0 h** |
+
+- **The confirmation rule never delayed a real flood** (0 polls held on any
+  of the three). Real floods trigger at short horizons or at CRITICAL, both
+  of which it exempts by design; what it removes is long-horizon flicker.
+- **The confidence floor has a measurable cost:** it held Harvey's first
+  page back four hours (19 → 15 h) — honest confidence on an early
+  long-horizon HIGH is low, and the floor is doing what it is for.
+- **v7 warns for Wimberley two hours before onset where v5 gave zero** —
+  but this is in-sample, and two hours on a river that rises in ninety
+  minutes is the edge of what any gauge-based system can do. The paragraph
+  below still stands.
+- **v7 warns for Harvey later than v5 did** (19 h vs 27 h ungated). Not every
+  event moved the same way, and this one moved the wrong way.
+
 ### The result that must not be buried
 
 **On the Blanco River at Wimberley — the deadliest event of the three — this

@@ -55,6 +55,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 build_mod = import_module("12_build_forecast_dataset")
 dispatch  = import_module("33_alert_dispatcher")
 backtest  = import_module("18_backtest_historical_events")
+gated     = import_module("47_gated_alert_stream")
+calib     = import_module("46_confidence_calibration")
 
 DATA_DIR   = Path("data")
 MODELS_DIR = Path("models")
@@ -69,7 +71,8 @@ def severity_from_height(height, stages):
     return np.searchsorted(st, height, side="right")
 
 
-def replay(event, bundle, ctx, poll_minutes):
+def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0,
+           confirm_min_horizon=4):
     sid = event["station_id"]
     lookup_id = sid.lstrip("0") or sid
     stages_lookup, meta_lookup, precip_map_df, upstream_pairs = ctx
@@ -109,11 +112,25 @@ def replay(event, bundle, ctx, poll_minutes):
     # Per-horizon shipped severity: max(classifier, height-thresholded), the
     # rule the API actually serves (docs 5a), not the classifier alone.
     horizons = sorted(bundle["forecast_horizons"])
-    sev = {}
+    sev, conf = {}, {}
+    corr = bundle.get("class_prior_correction") or {}
     for h in horizons:
-        cls = bundle["horizon_models_cls"][h].predict(X)
+        q = bundle["horizon_models_cls"][h].predict_proba(X)
+        if q.shape[1] < 5:
+            q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
+        cls = q.argmax(1)
         hgt = bundle["horizon_models_reg"][h].predict(X)
         sev[h] = np.maximum(cls, severity_from_height(hgt, stage_vals))
+        # confidence exactly as the API states it (calibrated probability of
+        # the reported class, less the interval-width penalty) — the floor
+        # the dispatcher applies is on this number
+        m = np.array(corr["multiplier"][h]) if corr else None
+        a = corr["alpha"][h] if corr else None
+        conf[h] = gated.api_confidence(
+            calib.stated_confidence(q, sev[h], m, a), hgt,
+            bundle["horizon_models_q10"][h].predict(X),
+            bundle["horizon_models_q90"][h].predict(X),
+            w["current_height"].to_numpy())
 
     # When the flood actually became real: first hour observed >= HIGH.
     obs = severity_from_height(w["current_height"].to_numpy(), stage_vals)
@@ -125,7 +142,8 @@ def replay(event, bundle, ctx, poll_minutes):
     # hourly; a finer poll interval just re-reads the same row, which is
     # exactly what the real dispatcher does between USGS updates and is the
     # point — it must stay silent.
-    episode, events_out = None, []
+    episode, events_out, pending = None, [], None
+    held = {"confidence": 0, "confirmation": 0}
     polls = 0
     step = max(1, int(round(poll_minutes / 60))) if poll_minutes >= 60 else 1
     substeps = max(1, int(round(60 / poll_minutes))) if poll_minutes < 60 else 1
@@ -140,7 +158,22 @@ def replay(event, bundle, ctx, poll_minutes):
             now = row_time + timedelta(minutes=poll_minutes * sub)
             polls += 1
             h_trig, peak_code = dispatch.triggering_horizon(station, HIGH, max(horizons))
+            # scripts/33's gates, in its order: the confidence floor (never on
+            # CRITICAL), then confirmation of a NEW long-horizon call
+            # (a "now" trigger is judged on the T+1h confidence, as
+            # scripts/33's alert_confidence() does for horizon 0)
+            if h_trig is not None and peak_code < 4 \
+                    and conf[max(h_trig, 1)][i] < min_conf:
+                held["confidence"] += 1
+                h_trig = None
+            if h_trig is not None and episode is None:
+                if not dispatch.confirmed(pending, peak_code, h_trig, now,
+                                          confirm_minutes, confirm_min_horizon):
+                    pending = pending or {"first_seen_utc": dispatch.iso(now)}
+                    held["confirmation"] += 1
+                    continue
             if h_trig is None:
+                pending = None
                 if episode is not None:
                     episode["quiet"] = episode.get("quiet", 0) + 1
                     if dispatch.decide_clear(episode, 2):
@@ -150,6 +183,7 @@ def replay(event, bundle, ctx, poll_minutes):
                         episode = None
                 continue
 
+            pending = None
             kind = dispatch.decide(episode, peak_code, now, 6.0)
             severity = dispatch.SEVERITY_ORDER[peak_code]
             if episode is None:
@@ -185,12 +219,17 @@ def replay(event, bundle, ctx, poll_minutes):
         "peak_height_ft": float(w["current_height"].max()),
         "baseline_height_ft": float(w["current_height"].iloc[0]),
         "lead_hours_vs_onset": round(lead_h, 1) if lead_h is not None else None,
+        "polls_held": held,
     }
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--poll-minutes", type=int, default=15)
+    ap.add_argument("--min-confidence", type=float, default=25.0,
+                    help="scripts/33's floor; 0 reproduces the pre-v7 replay")
+    ap.add_argument("--confirm-minutes", type=float, default=60.0,
+                    help="scripts/33's long-horizon confirmation; 0 = off")
     ap.add_argument("--out", default=str(OUT_FILE))
     args = ap.parse_args()
 
@@ -206,7 +245,8 @@ def main():
     results = []
     for event in backtest.EVENTS:
         print(f"\n{'─' * 70}\n{event['name']}\n{'─' * 70}")
-        r = replay(event, bundle, ctx, args.poll_minutes)
+        r = replay(event, bundle, ctx, args.poll_minutes,
+                   min_conf=args.min_confidence, confirm_minutes=args.confirm_minutes)
         if r is None:
             print("  ✗ no usable data for this station/window")
             continue
@@ -222,6 +262,8 @@ def main():
         for e in r["alerts"]:
             when = "now" if e["horizon_hours"] in (0, None) else f"T+{e['horizon_hours']}h"
             print(f"    {e['utc']}  {e['kind']:10s} {e['severity']:8s} ({when})")
+        print(f"  polls held by the confidence floor: {r['polls_held']['confidence']}, "
+              f"awaiting confirmation: {r['polls_held']['confirmation']}")
         if r["lead_hours_vs_onset"] is not None:
             print(f"\n  First alert led the flood by "
                   f"{r['lead_hours_vs_onset']:.1f} h")
