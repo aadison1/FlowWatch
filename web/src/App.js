@@ -491,6 +491,8 @@ function MapLegend({ isMobile }) {
     color: SEVERITY_COLORS[key],
   }));
   items.push({ label: 'No gauge nearby', color: NO_DATA_COLOR });
+  // The ring is what pages: >= 20% chance of moderate flooding within 6h.
+  items.push({ label: '≥20% flood chance', color: 'transparent', ring: '#F59E0B' });
 
   // Desktop has vertical room for the full legend sitting above the time
   // slider. On mobile the slider already claims the bottom strip, so the
@@ -553,9 +555,10 @@ function MapLegend({ isMobile }) {
           </button>
         )}
       </div>
-      {items.map(({ label, color }) => (
+      {items.map(({ label, color, ring }) => (
         <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 5 }}>
-          <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0 }} />
+          <div style={{ width: 10, height: 10, borderRadius: '50%', background: color, flexShrink: 0,
+                        boxSizing: 'border-box', border: ring ? `2px solid ${ring}` : undefined }} />
           <span style={{ fontSize: 12, color: 'var(--silt)' }}>{label}</span>
         </div>
       ))}

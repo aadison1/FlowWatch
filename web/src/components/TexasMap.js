@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { isOnWatch, maxFloodChance } from '../utils/floodWatch';
+
+const WATCH_RING = '#F59E0B';   // amber, the dashboard's --warn
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { NO_DATA_COLOR } from '../constants/severity';
@@ -212,11 +215,15 @@ export default function TexasMap({
     if (!entry) {
       return { radius: 3, fillColor: NO_DATA_COLOR, color: NO_DATA_COLOR, fillOpacity: 0.4, opacity: 0.5, weight: 1 };
     }
+    // A gauge the dispatcher would page on (>= 20% chance of moderate
+    // flooding within six hours) gets an amber ring whatever its colour —
+    // see utils/floodWatch.js.
+    const watch = isOnWatch(latestRef.current.statewideData?.stations?.[stationId]);
     return {
-      radius: 5 + entry.intensity * 9,
+      radius: 5 + entry.intensity * 9 + (watch ? 2 : 0),
       fillColor: entry.color,
-      color: '#0d1117',
-      weight: 1.2,
+      color: watch ? WATCH_RING : '#0d1117',
+      weight: watch ? 3 : 1.2,
       fillOpacity: 0.55 + entry.intensity * 0.4,
       opacity: 0.9,
     };
@@ -228,7 +235,11 @@ export default function TexasMap({
     if (!entry) return `<div style="font-size:12px;color:#9ca3af">${name}<br/>Not currently reporting</div>`;
     const hourLabel = formatHourLabel(latestRef.current.activeHour);
     const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
-    return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}</div>`;
+    const chance = maxFloodChance(latestRef.current.statewideData?.stations?.[stationId]);
+    const watchLine = chance !== null && chance >= 0.005
+      ? `<br/><span style="color:${chance >= 0.2 ? WATCH_RING : '#9ca3af'}">${Math.round(chance * 100)}% chance of moderate flooding within 6h</span>`
+      : '';
+    return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}${watchLine}</div>`;
   }
 
   function applyRestyle() {
