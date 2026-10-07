@@ -1522,6 +1522,22 @@ screen that looks calm without saying why. τ is the operator's dial:
 reproduces the strict height rule (20.4%).** `--alert-on severity` and
 `FLOODWATCH_SEVERITY_RULE=max` restore the old behaviour.
 
+**Dallas County, the pitch county** — its 5 official-stage gauges, 9
+observed moderate-or-worse floods in the unseen period (small numbers;
+indicative, not firm):
+
+| | old severity rule | **P ≥ 20% (shipped)** | P ≥ 30% |
+|---|---|---|---|
+| floods warned ≥ 1 h ahead | 5 of 9 | **7 of 9** | 7 of 9 |
+| fast-rising floods warned ≥ 1 h | 3 of 6 | **4 of 6** | 4 of 6 |
+| false alarm rate | 73.5% | **65.4%** | 62.5% |
+| alerts per gauge-year (false) | 2.60 (1.91) | **1.99 (1.30)** | 1.83 (1.15) |
+
+Better than the old rule on every row, and still a hard county: its urban
+creeks (White Rock Ck above all, §5d) rise in about two hours, so the median
+lead is one hour and most alerts do not end in moderate flooding — about 10
+alerts a year across the five gauges, 6–7 of them false. Say both halves.
+
 Against NWS on the same floods: NWS's moderate+ river warnings were false
 26.7% of the time and went out before onset for 67% of floods, with a far
 longer median lead (11.8 h). Paging at P ≥ 20% warns 92% of them at least
