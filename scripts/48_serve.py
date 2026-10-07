@@ -53,6 +53,25 @@ def log(msg: str) -> None:
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
 
 
+def keep_awake(allowed_to_sleep: bool) -> None:
+    """
+    Hold the Mac awake for exactly as long as this process lives.
+
+    The second overnight soak ran without caffeinate (restarted by hand with
+    plain nohup), the Mac idle-slept, and one statewide sweep took 6.3 hours
+    instead of ~2 minutes — a warning system that sleeps warns nobody. It is
+    the launcher's job, not whoever happens to start it: `caffeinate -w PID`
+    releases the assertion the moment this process exits, so nothing lingers.
+    """
+    if allowed_to_sleep or sys.platform != "darwin":
+        return
+    import shutil
+    if shutil.which("caffeinate"):
+        subprocess.Popen(["caffeinate", "-ims", "-w", str(os.getpid())],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log("holding the Mac awake while running (caffeinate; --allow-sleep to disable)")
+
+
 def health(port: int, timeout: float = 5.0):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=timeout) as r:
@@ -147,6 +166,9 @@ def main() -> int:
     ap.add_argument("--state-dir", default=None,
                     help="alert state + audit log (default: <bundle>/var)")
     ap.add_argument("--ready-timeout", type=int, default=300)
+    ap.add_argument("--allow-sleep", action="store_true",
+                    help="do not hold the Mac awake (by default this process "
+                         "keeps it from idle-sleeping for as long as it runs)")
     args = ap.parse_args()
 
     bundle = Path(args.bundle).expanduser().resolve()
@@ -156,6 +178,7 @@ def main() -> int:
     logs.mkdir(exist_ok=True)
 
     log(f"FlowWatch — bundle {bundle}, port {args.port}")
+    keep_awake(args.allow_sleep)
     if not check_bundle(bundle):
         log("FATAL: export one with `python3 scripts/27_export_runtime_bundle.py "
             f"{bundle}` (needs the external drive once).")
