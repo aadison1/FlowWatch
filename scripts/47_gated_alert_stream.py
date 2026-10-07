@@ -152,9 +152,10 @@ def main():
         for name, b in bundles.items():
             X = b["scaler"].transform(df[b["feature_cols"]].fillna(0).to_numpy(dtype=np.float32))
             preds[name] = {h: (b["horizon_models_cls"][h].predict_proba(X),
-                               b["horizon_models_reg"][h].predict(X),
-                               b["horizon_models_q10"][h].predict(X),
-                               b["horizon_models_q90"][h].predict(X)) for h in HORIZONS}
+                               ep.train_mod.predict_height(b, "reg", h, X, current),
+                               ep.train_mod.predict_height(b, "q10", h, X, current),
+                               ep.train_mod.predict_height(b, "q90", h, X, current))
+                           for h in HORIZONS}
 
         for h in HORIZONS:
             y = df[f"target_severity_{h}h"].to_numpy()

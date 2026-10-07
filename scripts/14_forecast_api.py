@@ -795,6 +795,15 @@ def build_forecast_features(reading: GaugeReading) -> dict:
     return feats
 
 
+def _bundle_height(model, X_sc, current: float) -> float:
+    """A height model's output as an absolute height in feet — the API's
+    copy of scripts/13 predict_height(), which every offline script uses."""
+    pred = float(model.predict(X_sc)[0])
+    if (BUNDLE or {}).get("height_target", "absolute") == "delta":
+        pred += float(current)
+    return pred
+
+
 def reported_probability(probs: np.ndarray, horizon: int, code: int) -> float:
     """
     The probability to state for severity `code` — something an emergency
@@ -1098,16 +1107,22 @@ def run_forecast(
         for h in BUNDLE["forecast_horizons"]:
             valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-            # Regression: predicted height
+            # Regression: predicted height. From v8 the height models predict
+            # the CHANGE (scripts/56), so the current reading is added back;
+            # older bundles predict absolute height. _bundle_height() is the
+            # one place that knows which.
             reg_model = BUNDLE["horizon_models_reg"].get(h)
-            pred_h    = float(reg_model.predict(X_sc)[0]) if reg_model else reading.current_height_ft
+            pred_h    = (_bundle_height(reg_model, X_sc, reading.current_height_ft)
+                         if reg_model else reading.current_height_ft)
 
             # Quantile: confidence interval. Ordering/containment is enforced
             # below, once pred_h is final (the LSTM blend can still change it).
             q10_model = BUNDLE["horizon_models_q10"].get(h)
             q90_model = BUNDLE["horizon_models_q90"].get(h)
-            ci_low    = float(q10_model.predict(X_sc)[0]) if q10_model else pred_h * 0.9
-            ci_high   = float(q90_model.predict(X_sc)[0]) if q90_model else pred_h * 1.1
+            ci_low    = (_bundle_height(q10_model, X_sc, reading.current_height_ft)
+                         if q10_model else pred_h * 0.9)
+            ci_high   = (_bundle_height(q90_model, X_sc, reading.current_height_ft)
+                         if q90_model else pred_h * 1.1)
 
             # Classification: severity. Kept separate from the reconciliation
             # below so the LSTM blend can finish deciding pred_h first.

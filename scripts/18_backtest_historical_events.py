@@ -140,9 +140,9 @@ def run():
         first_warning_row = None
         mae_by_horizon = {}
         for h in bundle["forecast_horizons"]:
-            reg_model = bundle["horizon_models_reg"].get(h)
             cls_model = bundle["horizon_models_cls"].get(h)
-            pred_h = reg_model.predict(X_sc)
+            pred_h = train_mod.predict_height(bundle, "reg", h, X_sc,
+                                              window_df["current_height"].to_numpy())
             pred_s = cls_model.predict(X_sc)
 
             true_h = window_df[f"target_height_{h}h"].values

@@ -48,7 +48,8 @@ def main() -> int:
 
     api = import_module("14_forecast_api")
     b = api.BUNDLE
-    fc, reg = b["feature_cols"], b["horizon_models_reg"][1]
+    fc = b["feature_cols"]
+    train_mod = import_module("13_train_forecast_model")
     ids = list(api.STAGES.keys())
     api._prefetch_upstream_live_for_stations(ids)
     api._prefetch_precip_for_stations(ids)
@@ -77,7 +78,8 @@ def main() -> int:
                 example.setdefault(c, {"station": sid, "live": v,
                                        "train_range": [float(lo[c]), float(hi[c])]})
         X = b["scaler"].transform(np.array([[f.get(c) or 0 for c in fc]], np.float32))
-        jumps.append(abs(float(reg.predict(X)[0]) - l["current_height_ft"]))
+        pred = train_mod.predict_height(b, "reg", 1, X, [l["current_height_ft"]])[0]
+        jumps.append(abs(float(pred) - l["current_height_ft"]))
 
     j = np.array(jumps)
     print(f"\n{n} live gauges scanned")

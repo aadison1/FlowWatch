@@ -119,7 +119,8 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
         if q.shape[1] < 5:
             q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
         cls = q.argmax(1)
-        hgt = bundle["horizon_models_reg"][h].predict(X)
+        now_h = w["current_height"].to_numpy()
+        hgt = backtest.train_mod.predict_height(bundle, "reg", h, X, now_h)
         sev[h] = np.maximum(cls, severity_from_height(hgt, stage_vals))
         # confidence exactly as the API states it (calibrated probability of
         # the reported class, less the interval-width penalty) — the floor
@@ -128,8 +129,8 @@ def replay(event, bundle, ctx, poll_minutes, min_conf=25.0, confirm_minutes=60.0
         a = corr["alpha"][h] if corr else None
         conf[h] = gated.api_confidence(
             calib.stated_confidence(q, sev[h], m, a), hgt,
-            bundle["horizon_models_q10"][h].predict(X),
-            bundle["horizon_models_q90"][h].predict(X),
+            backtest.train_mod.predict_height(bundle, "q10", h, X, now_h),
+            backtest.train_mod.predict_height(bundle, "q90", h, X, now_h),
             w["current_height"].to_numpy())
 
     # When the flood actually became real: first hour observed >= HIGH.

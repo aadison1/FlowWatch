@@ -268,7 +268,7 @@ def main():
                 continue
 
             pred_cls = bundle["horizon_models_cls"][h].predict(X)
-            pred_h   = bundle["horizon_models_reg"][h].predict(X)
+            pred_h   = train_mod.predict_height(bundle, "reg", h, X, df["current_height"].to_numpy())
             pred_thr = height_to_severity(pred_h, st)
             rules = {
                 "classifier": pred_cls,

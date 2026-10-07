@@ -1157,6 +1157,23 @@ def assert_storage_present(where: str) -> None:
             )
 
 
+def predict_height(bundle: dict, kind: str, h: int, X, current) -> np.ndarray:
+    """
+    Absolute predicted height (ft) from a bundle's height model — "reg", "q10"
+    or "q90" — whatever that bundle's models were trained to predict.
+
+    From v8 they predict the CHANGE in height (bundle["height_target"] ==
+    "delta", scripts/56), so the current height has to be added back. Every
+    consumer goes through here: reading a delta bundle as absolute would put
+    every gauge at roughly zero feet, and the reverse would double it — both
+    silent. Bundles without the key (v7 and earlier) are absolute.
+    """
+    pred = np.asarray(bundle[f"horizon_models_{kind}"][h].predict(X), dtype=np.float64)
+    if bundle.get("height_target", "absolute") == "delta":
+        pred = pred + np.asarray(current, dtype=np.float64)
+    return pred
+
+
 def inverse_frequency_weights(y: np.ndarray) -> np.ndarray:
     """
     Per-sample weights so the rare severity classes count.

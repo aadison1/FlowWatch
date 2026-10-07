@@ -211,3 +211,31 @@ def test_the_exponent_follows_the_reported_class(api_module, monkeypatch):
     q = np.array(Q)
     assert abs(api_module.reported_probability(q, 1, 3) - q[3]) < 1e-12   # alpha 0 = raw
     assert api_module.reported_probability(q, 1, 2) < q[2]                # alpha 1 = full shift
+
+
+# ─── Height models trained on change-in-height (v8, scripts/56) ─────────────
+
+def test_delta_bundle_adds_the_current_height_back(api_module, monkeypatch):
+    import numpy as np
+
+    class Fixed:
+        def predict(self, X):
+            return np.array([0.4])
+
+    monkeypatch.setattr(api_module, "BUNDLE", {"height_target": "delta"})
+    assert api_module._bundle_height(Fixed(), None, 12.0) == 12.4
+    monkeypatch.setattr(api_module, "BUNDLE", {})          # v7 and earlier: absolute
+    assert api_module._bundle_height(Fixed(), None, 12.0) == 0.4
+
+
+def test_offline_scripts_and_api_agree_on_delta_bundles(api_module):
+    import numpy as np
+    from importlib import import_module
+    train = import_module("13_train_forecast_model")
+
+    class Fixed:
+        def predict(self, X):
+            return np.array([0.4, -0.2])
+
+    b = {"height_target": "delta", "horizon_models_reg": {1: Fixed()}}
+    assert np.allclose(train.predict_height(b, "reg", 1, None, [12.0, 5.0]), [12.4, 4.8])

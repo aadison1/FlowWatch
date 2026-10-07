@@ -214,9 +214,8 @@ def run(model_path: Path | None = None, out_path: Path | None = None):
         months = df["month"].values if "month" in df.columns else None
 
         for h in horizons:
-            reg_model = bundle["horizon_models_reg"][h]
             cls_model = bundle["horizon_models_cls"][h]
-            pred_h = reg_model.predict(X_sc)
+            pred_h = train_mod.predict_height(bundle, "reg", h, X_sc, df["current_height"].to_numpy())
             pred_s = cls_model.predict(X_sc)
             true_h = df[f"target_height_{h}h"].values
             true_s = df[f"target_severity_{h}h"].values
