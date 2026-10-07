@@ -165,3 +165,28 @@ def test_bundle_export_expands_home_when_run_without_a_shell(tmp_path, monkeypat
     exp.main()
     assert "~" not in str(seen["dest"])
     assert str(seen["dest"]).startswith(str(tmp_path))
+
+
+def test_a_bundle_rewrite_reruns_every_later_step(tmp_path, monkeypatch):
+    """
+    2026-10-07: an export run by hand was carried over as done, step 46 then
+    rewrote the bundle, and the runtime bundle shipped September's backtest.
+    """
+    import json
+    seq = import_module("43_post_retrain")
+    ran = []
+    fingerprints = iter(["v8", "v8-rewritten", "v8-rewritten", "v8-rewritten"])
+    monkeypatch.setattr(seq, "CHECKPOINT", tmp_path / "state.json")
+    monkeypatch.setattr(seq, "STEPS", [("46", "calib", ["46.py"], 1), ("27", "export", ["27.py"], 1)])
+    monkeypatch.setattr(seq, "BUNDLE_WRITERS", {"46"})
+    monkeypatch.setattr(seq, "storage_ok", lambda: True)
+    monkeypatch.setattr(seq, "model_fingerprint", lambda: next(fingerprints))
+
+    class Done:
+        returncode = 0
+    monkeypatch.setattr(seq.subprocess, "run", lambda argv, **k: ran.append(argv[-1]) or Done())
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "state.json").write_text(json.dumps({"model": "v8", "done": {"27": {}}}))
+    monkeypatch.setattr("sys.argv", ["43"])
+    assert seq.main() == 0
+    assert ran == ["46.py", "27.py"], "the export must re-run after the bundle is rewritten"

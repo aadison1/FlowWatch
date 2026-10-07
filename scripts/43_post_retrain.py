@@ -173,8 +173,17 @@ def main():
                      "minutes": round(mins_taken, 1)}
         if sid in BUNDLE_WRITERS:
             # this step rewrote the bundle itself; that is not a new model,
-            # so re-key the checkpoint rather than restart the sequence
+            # so re-key the checkpoint rather than restart the sequence —
+            # but anything AFTER it in the sequence consumed the old bundle
+            # and is stale. On 2026-10-07 an export done by hand earlier was
+            # carried over as "done", and the runtime bundle shipped
+            # September's backtest results.
             state["model"] = model_fingerprint()
+            order = [s[0] for s in STEPS]
+            for later in order[order.index(sid) + 1:]:
+                done.pop(later, None)
+            todo.extend(s for s in STEPS
+                        if s[0] in order[order.index(sid) + 1:] and s not in todo)
         save_state(state)
         print(f"  ✓ {sid} done in {mins_taken:.1f} min  ({log})")
 
