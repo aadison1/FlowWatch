@@ -86,6 +86,9 @@ def main():
     ap.add_argument("--bundle", action="append", required=True, help="label=path")
     ap.add_argument("--calibration", default=None,
                     help="optional scripts/46 JSON; adds a '<label>_cal' variant for the last bundle")
+    ap.add_argument("--rules", default="shipped",
+                    help="severity rules to compare: shipped = max(classifier, "
+                         "height), height = forecast height's flood category alone")
     ap.add_argument("--floors", default="0,25")
     ap.add_argument("--persist", default="1,2",
                     help="consecutive hourly runs a call must hold before it pages; "
@@ -115,7 +118,9 @@ def main():
         return {int(h): (np.array(c["multiplier"][h]),
                          a if isinstance(a, dict) else {"high": a, "low": a})
                 for h, a in c["alpha"].items()}
-    variants = {k: (k, own_correction(b)) for k, b in bundles.items()}
+    rules = args.rules.split(",")
+    variants = {(k if rule == "shipped" else f"{k}_{rule}"): (k, own_correction(b), rule)
+                for k, b in bundles.items() for rule in rules}
     cal_path = Path(args.calibration) if args.calibration else None
     if cal_path is not None and cal_path.is_file():
         c = json.loads(cal_path.read_text())
@@ -124,7 +129,7 @@ def main():
         corr = {int(h): (np.array(c["multiplier"][h]),
                          a if isinstance(a, dict) else {"high": a, "low": a})
                 for h, a in c["alpha"].items()}
-        variants[f"{last}_cal"] = (last, corr)
+        variants[f"{last}_cal"] = (last, corr, "shipped")
         print(f"calibration for {last}: alpha {c['alpha']}")
 
     cutoff = ep.train_test_cutoff()
@@ -174,12 +179,13 @@ def main():
             if ok.sum() < 24:
                 continue
             ev = ep.episodes(y[ok] >= HIGH, hours[ok])
-            for vname, (bname, corr) in variants.items():
+            for vname, (bname, corr, rule) in variants.items():
                 q, pred_h, q10, q90 = preds[bname][h]
                 if q.shape[1] < 5:
                     q = np.pad(q, ((0, 0), (0, 5 - q.shape[1])))
                 cls = q.argmax(1)                              # the call is always raw
-                shipped = np.maximum(cls, ep.height_to_severity(pred_h, st))
+                from_height = ep.height_to_severity(pred_h, st)
+                shipped = np.maximum(cls, from_height) if rule == "shipped" else from_height
                 m, alpha = corr[h] if corr else (None, None)   # confidence may be corrected
                 conf = api_confidence(calib.stated_confidence(q, shipped, m, alpha),
                                       pred_h, q10, q90, current)
