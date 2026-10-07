@@ -434,6 +434,19 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
     if (reliability or {}).get("status") == "LIMITED":
         caveat = (" NOTE: this gauge's floods historically arrive faster than "
                   f"{horizon}h, so treat this as a watch signal.")
+    # Gauge data quality. Paging on probability bypasses the confidence floor
+    # that used to hold back calls from stale gauges (their confidence was
+    # capped), and suppressing them would be wrong — a gauge going dark while
+    # rising is the Harvey failure. So the page carries it instead.
+    dq = (detail or {}).get("data_quality") or {}
+    if dq.get("gauge_dark_while_rising"):
+        caveat += (" WARNING: this gauge stopped reporting while the river was "
+                   "rising — the forecast is built on its last readings.")
+    elif dq.get("status") in ("STALE", "OUTAGE"):
+        age = dq.get("reading_age_minutes")
+        caveat += (f" NOTE: gauge data is {dq['status']}"
+                   + (f" (last reading {age:.0f} min ago)" if isinstance(age, (int, float)) else "")
+                   + " — the forecast may not reflect current conditions.")
     if low_confidence:
         caveat += (" NOTE: the model's height interval here is wide — the call "
                    "is uncertain in magnitude, not in direction.")

@@ -357,3 +357,15 @@ def test_a_probability_page_leads_with_the_probability():
     # a flood already under way is reported as such, not as a probability
     now = d.build_event("NEW", "x", {"station_name": "X"}, 0, "HIGH", 90.0, {}, probability=None)
     assert "flooding forecast now" in now["message"]
+
+
+def test_a_page_from_a_stale_or_dark_gauge_says_so():
+    """Probability pages skip the confidence floor that capped stale gauges."""
+    stale = {"station_name": "X", "data_quality": {"status": "STALE", "reading_age_minutes": 190}}
+    e = d.build_event("NEW", "x", stale, 3, "HIGH", 50.0, {}, probability=30.0)
+    assert "STALE" in e["message"] and "190 min" in e["message"]
+    dark = {"station_name": "X", "data_quality": {"status": "OUTAGE", "gauge_dark_while_rising": True}}
+    e = d.build_event("NEW", "x", dark, 3, "HIGH", 50.0, {}, probability=30.0)
+    assert "stopped reporting while the river was rising" in e["message"]
+    ok = {"station_name": "X", "data_quality": {"status": "OK"}}
+    assert "NOTE" not in d.build_event("NEW", "x", ok, 3, "HIGH", 50.0, {}, probability=30.0)["message"]
