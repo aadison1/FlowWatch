@@ -120,4 +120,10 @@ and 2.5 against the hosted URL.
 | 2026-10-07 | 3 (LIMITED, phone drawer, freshness) | pass | White Rk Ck shows "Reliable to +4h", +5/+6h at reduced confidence; phone drawer full-screen, search → drawer, no horizontal scroll; header and slider ages agree |
 | 2026-10-07 | 6 (numbers audit) | **40 findings → fixed** | v5/v7/old-rule figures presented as current, rates without lead time, unlabelled in-sample floods, scripts/20 pointers; badge now shows the alert record |
 | 2026-10-07 | system check | fixed | `/alerts/dallas` printed the response's key count as "9 at WARNING+" |
+| 2026-10-08 | dispatcher, disk full | **fail → fixed** | 10-07 a training run filled the disk; dispatcher died writing state (ENOSPC). Audit log was written *before* the webhook, so a page would have been lost, along with every later page that cycle. Pages now go first, delivery is tracked, a page that reached nobody retries next cycle, exit 7 |
+| 2026-10-08 | 1.5 cold start | **fail → fixed** | after an overnight shutdown the 20 h-old disk cache read FAIL while the first sweep ran; now WARN while a first sweep is running, FAIL only if none is. 19/19 after restart |
+| 2026-10-08 | 2.3 coverage | pass, explained | 715–716/800 every sweep; the "35 failed" were the elevation-datum gauges refused by design, now logged as such (0 failed). Sweeps 77–272 s (was ~1226 s in September) |
+| 2026-10-08 | 5.1 | pass | API killed twice; back in 9 s both times |
+| 2026-10-08 | 4.1 | pass | live dry run: 0 pages statewide on default gates |
+| 2026-10-08 | live event | observed | NWS Brownsville Flood Advisories 10-07 17:28–21:00 CDT. Cameron Co Ditch 1 peaked 9.24 ft 21:30 (est. major 7.85), North Main Drain 3.03 ft (est. major 2.97), still high 19 h later. All four gauges run on estimated stages, so the default dispatcher correctly paged nothing; with `--include-estimated` they page HIGH/CRITICAL "now". Resaca del Rancho Viejo reads CRITICAL off a 0.26 ft action→major band (the known sub-foot-band case) |
 | | | | |
