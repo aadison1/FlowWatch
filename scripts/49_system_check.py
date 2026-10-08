@@ -227,8 +227,20 @@ def main() -> int:
         age = sw.get("age_seconds")
         record("PASS" if cov >= args.min_coverage else "FAIL", "statewide coverage",
                f"{got}/{total} stations forecast ({cov:.0%}; need {args.min_coverage:.0%})")
-        record("PASS" if age is not None and age <= args.max_sweep_age_s else "FAIL",
-               "statewide freshness", f"{age}s old (dispatcher refuses > {args.max_sweep_age_s}s)")
+        running = sw.get("refresh_running_s")
+        fresh = age is not None and age <= args.max_sweep_age_s
+        # An old snapshot right after a restart is the disk cache from before
+        # the restart, with the first sweep (~20 min) still running: expected,
+        # so WARN. An old snapshot with no sweep running, or a sweep that has
+        # run far past its usual length, means the refresh loop is broken.
+        warming = (not fresh and running is not None
+                   and running <= 2 * args.max_sweep_age_s
+                   and (h.get("uptime_s") or 0) <= running + 120)
+        record("PASS" if fresh else "WARN" if warming else "FAIL", "statewide freshness",
+               f"{age}s old (dispatcher refuses > {args.max_sweep_age_s}s)"
+               + (f"; first sweep since start running {running}s" if warming else
+                  f"; a sweep has been running {running}s" if running is not None else
+                  "; no sweep running" if not fresh else ""))
         bad = [sid for sid, s in (sw.get("stations") or {}).items()
                if [x.get("h") for x in s.get("hourly", [])] != HORIZONS
                or any(x.get("severity") not in SEVERITIES for x in s.get("hourly", []))]

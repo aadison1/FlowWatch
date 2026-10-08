@@ -118,10 +118,12 @@ county-scoped deployment it is both staler and less complete than simply asking
 for the county. Dallas (18 gauges) returns in ~12 s; Harris (55) needs well over
 a minute.
 
-Because the sweep runs longer than its interval, refreshes now run effectively
-back to back (the loop sleeps only the remainder), and the snapshot averages
-about 20 minutes old. That is fine for the map, which is a triage surface, and
-it is why the dispatcher does not use it when a county filter is given.
+Since then the sweep has got much faster: on 2026-10-08 four consecutive
+sweeps took 77–272 s (precipitation prefetch ~50–70 s is the largest phase;
+USGS took 114 s in the one slow sweep), so the snapshot is normally under
+15 minutes old. The loop still sleeps only the remainder of the interval in
+case a slow sweep returns. Direct mode remains the right choice for a county
+deployment: it is fresh by construction rather than by luck.
 
 ## Sinks
 

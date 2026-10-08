@@ -2785,6 +2785,7 @@ def health():
         "official_validation":  OFFICIAL_VALIDATION,
         "alert_validation":     ALERT_VALIDATION,
         "disk_free_mb":         _disk_free_mb(),
+        "uptime_s":             int(time.time() - API_STARTED_AT),
         "version": "1.0.0",
     }
 
@@ -3153,6 +3154,11 @@ STATEWIDE_SNAPSHOT_SCHEMA = 6
 
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
+# Lets a checker tell "just restarted, first sweep still running" (expected
+# for ~20 min after a cold start, since the disk cache may be hours old) from
+# "the refresh loop is dead" (a real failure). Both look like an old snapshot.
+_STATEWIDE_REFRESH_STARTED: Optional[float] = None
+API_STARTED_AT = time.time()
 
 
 def run_statewide_forecast_refresh() -> None:
@@ -3182,7 +3188,7 @@ def run_statewide_forecast_refresh() -> None:
         _CURRENT_SEVERITY_CACHE["at"] = time.time()
 
     snapshot: Dict[str, dict] = {}
-    no_data, failed = 0, {}
+    no_data, failed, refused = 0, {}, 0
     for sid in station_ids:
         live = live_batch.get(sid)
         if live is None or not live.get("heights_1h"):
@@ -3248,6 +3254,12 @@ def run_statewide_forecast_refresh() -> None:
                 ],
             }
         except Exception as e:
+            if isinstance(e, HTTPException) and e.status_code == 422:
+                # Elevation-datum gauges (stages > 200 ft) are refused by
+                # design, not broken: counting them as "failed" made every
+                # healthy sweep read "35 failed".
+                refused += 1
+                continue
             # Skipped, not fatal — a partial map beats none — but counted and
             # named. A bare `continue` here meant a code fault that broke
             # every station would present as an empty map with no reason.
@@ -3260,7 +3272,8 @@ def run_statewide_forecast_refresh() -> None:
     phase["inference"] = time.time() - t
     print("[statewide] phases: " + ", ".join(f"{k} {v:.0f}s" for k, v in phase.items())
           + f" — {len(snapshot)}/{len(station_ids)} stations forecast, "
-          f"{no_data} without live data, {sum(map(len, failed.values()))} failed")
+          f"{no_data} without live data, {refused} refused by design "
+          f"(elevation datum), {sum(map(len, failed.values()))} failed")
     for err, sids in sorted(failed.items(), key=lambda kv: -len(kv[1]))[:5]:
         print(f"[statewide]   {len(sids)} x {err}  (e.g. {', '.join(sids[:3])})")
 
@@ -3309,11 +3322,14 @@ def run_statewide_forecast_refresh() -> None:
 
 def _statewide_refresh_loop() -> None:
     while True:
-        started = time.time()
+        global _STATEWIDE_REFRESH_STARTED
+        started = _STATEWIDE_REFRESH_STARTED = time.time()
         try:
             run_statewide_forecast_refresh()
         except Exception as e:
             print(f"[statewide refresh] cycle failed: {e}")
+        finally:
+            _STATEWIDE_REFRESH_STARTED = None
         elapsed = time.time() - started
         # Sleep the REMAINDER of the interval, not a fresh interval on top of
         # however long the refresh took. A full sweep over 800 live gauges runs
@@ -3385,6 +3401,8 @@ def forecast_statewide():
         # background loop (or it's mid-cycle on a slow run) — keep serving
         # the last-good snapshot rather than blanking the map, but flag it.
         "stale": age_s > STATEWIDE_REFRESH_INTERVAL_S * 2.5,
+        "refresh_running_s": (None if _STATEWIDE_REFRESH_STARTED is None
+                              else int(time.time() - _STATEWIDE_REFRESH_STARTED)),
     }
 
 

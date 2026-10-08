@@ -169,6 +169,22 @@ def test_forecast_statewide_returns_503_before_cache_is_populated(client):
     assert r.status_code == 503
 
 
+def test_statewide_says_whether_a_refresh_is_running(client, api_module, monkeypatch):
+    """
+    After a restart the disk cache can be hours old while the first sweep
+    (~20 min) runs. scripts/49 needs refresh_running_s and /health uptime_s
+    to call that a WARN and a dead refresh loop a FAIL.
+    """
+    monkeypatch.setattr(api_module, "_STATEWIDE_CACHE",
+                        {"generated_utc": "2026-01-01T00:00:00Z", "stations": {}})
+    monkeypatch.setattr(api_module, "_STATEWIDE_REFRESH_STARTED", None)
+    assert client.get("/forecast/statewide").json()["refresh_running_s"] is None
+    monkeypatch.setattr(api_module, "_STATEWIDE_REFRESH_STARTED",
+                        api_module.time.time() - 300)
+    assert 299 <= client.get("/forecast/statewide").json()["refresh_running_s"] <= 302
+    assert client.get("/health").json()["uptime_s"] >= 0
+
+
 def test_counties_endpoint_returns_valid_geojson_shape(client):
     r = client.get("/counties")
     assert r.status_code == 200

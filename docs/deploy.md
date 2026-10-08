@@ -11,9 +11,13 @@ open http://localhost:8001/app/
 ```
 
 First start takes ~15 s for the model and ~1 min if the dashboard needs
-building. The first statewide sweep takes ~20 min; until it lands the
-dispatcher logs "statewide sweep not fresh yet" and the map's 1–6 h layers
-are empty. Both are expected.
+building. The first statewide sweep takes 1–5 min (measured 2026-10-08;
+it was ~20 min in September). Until it lands the dispatcher logs "statewide
+sweep not fresh yet", and if the disk cache is from before a long shutdown,
+`scripts/49` shows statewide freshness as a WARN ("first sweep since start
+running"), not a FAIL. Both are expected. Each sweep logs "35 refused by
+design (elevation datum)": those gauges report water-surface elevation and
+get no forecast on purpose.
 
 ## Where it can run
 
