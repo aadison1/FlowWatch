@@ -36,6 +36,7 @@ import json
 import math
 import re
 import os
+import shutil
 import sys
 import threading
 import time
@@ -2783,8 +2784,22 @@ def health():
         "mean_severity_f1":     TRAINING_SUMMARY.get("mean_severity_f1",   "N/A"),
         "official_validation":  OFFICIAL_VALIDATION,
         "alert_validation":     ALERT_VALIDATION,
+        "disk_free_mb":         _disk_free_mb(),
         "version": "1.0.0",
     }
+
+
+def _disk_free_mb() -> Optional[int]:
+    """
+    Free space where the system writes (snapshot cache, alert state, audit
+    log). 2026-10-07 the disk filled during a training run and the
+    dispatcher died writing its state; nothing reported it but a traceback
+    in a log. scripts/49 warns on this.
+    """
+    try:
+        return int(shutil.disk_usage(DATA_DIR.resolve()).free // 2**20)
+    except OSError:
+        return None
 
 
 def _nan_to_none(val):
@@ -3281,7 +3296,11 @@ def run_statewide_forecast_refresh() -> None:
     # map went stale on an error that named neither the drive nor the cache.
     try:
         STATEWIDE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        STATEWIDE_CACHE_FILE.write_text(json.dumps(result))
+        # tmp + rename: a disk that fills mid-write (it did, 2026-10-07)
+        # leaves the previous snapshot intact rather than a truncated one.
+        tmp = STATEWIDE_CACHE_FILE.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(result))
+        tmp.replace(STATEWIDE_CACHE_FILE)
     except OSError as e:
         detail = "" if DATA_DIR.exists() else f" — {DATA_DIR} is not readable (drive unmounted?)"
         print(f"[statewide] cache not persisted ({e}){detail}; "

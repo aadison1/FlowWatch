@@ -171,6 +171,12 @@ def main() -> int:
     n = h.get("stations_with_stages") or 0
     record("PASS" if n >= args.min_stations else "FAIL", "stations with flood stages",
            f"{n} (need >= {args.min_stations})")
+    free = h.get("disk_free_mb")
+    if free is not None:
+        # Below ~200 MB the snapshot write and the dispatcher's state write
+        # start failing (2026-10-07: ENOSPC mid-cycle during a training run).
+        record("FAIL" if free < 200 else "WARN" if free < 2048 else "PASS",
+               "disk free (where the API writes)", f"{free:,} MB")
     v = h.get("official_validation") or {}
     if not v:
         record("WARN", "published F1", "none served — badge shows the model family only")

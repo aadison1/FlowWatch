@@ -30,6 +30,8 @@ def test_health(client, api_module):
     # badge keys off it and must be able to tell "no number available"
     # from a number.
     assert "official_validation" in body
+    # scripts/49 warns on low disk; a full one stopped the dispatcher once.
+    assert isinstance(body["disk_free_mb"], int) and body["disk_free_mb"] > 0
 
 
 def test_official_validation_never_serves_the_scripts20_backtest(api_module, tmp_path, monkeypatch):
