@@ -271,10 +271,10 @@ def test_exit_codes_are_distinct_and_documented():
     filter, 5 bad flags, 6 a county that could not be polled.
     """
     src = (__import__("pathlib").Path("scripts/33_alert_dispatcher.py")).read_text()
-    for code in ("return 2", "return 3", "return 4", "return 5", "return 6"):
+    for code in ("return 2", "return 3", "return 4", "return 5", "return 6", "return 7"):
         assert code in src, f"missing {code}"
     doc = (__import__("pathlib").Path("docs/alerting.md")).read_text()
-    for code in ("2", "3", "4"):
+    for code in ("2", "3", "4", "6", "7"):
         assert code in doc
 
 
@@ -413,3 +413,76 @@ def test_an_upstream_wave_page_says_what_was_seen_upstream():
     assert ev["trigger"] == "upstream_wave"
     assert "Hunt" in ev["message"] and "17.9 ft in 3 h" in ev["message"]
     assert "chance" not in ev["message"]            # no probability the model never gave
+
+
+# ─── Delivery failures (found live 2026-10-07: disk full mid-cycle) ──────────
+
+def _dargs(tmp_path, **kw):
+    base = dict(stdout=False, dry_run=False, webhook="", email="",
+                audit_log=str(tmp_path / "alerts.jsonl"))
+    return SimpleNamespace(**{**base, **kw})
+
+
+EV = {"kind": "NEW", "station_id": "x", "severity": "HIGH", "message": "m"}
+
+
+def test_the_page_goes_out_before_the_audit_write(tmp_path, monkeypatch):
+    """A full disk must not stop the webhook from firing."""
+    calls = []
+    monkeypatch.setattr(d, "sink_webhook", lambda e, u: calls.append("webhook") or True)
+    def full_disk(e, p):
+        calls.append("audit")
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(d, "sink_audit", full_disk)
+    delivered, recorded = d.dispatch(EV, _dargs(tmp_path, webhook="http://hook"))
+    assert calls == ["webhook", "audit"]
+    assert delivered is True and recorded is False
+
+
+def test_a_dead_webhook_is_not_delivered(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "sink_webhook", lambda e, u: False)
+    delivered, recorded = d.dispatch(EV, _dargs(tmp_path, webhook="http://hook"))
+    assert delivered is False and recorded is True
+
+
+def test_with_no_sink_the_audit_log_is_the_delivery(tmp_path, monkeypatch):
+    assert d.dispatch(EV, _dargs(tmp_path)) == (True, True)
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: (_ for _ in ()).throw(OSError(28, "full")))
+    assert d.dispatch(EV, _dargs(tmp_path)) == (False, False)
+
+
+def _run_main(tmp_path, monkeypatch, *extra):
+    st = _quiet_station()
+    st["hourly"][0].update(severity_code=3, p_mod=0.6)
+    sweep = {"age_seconds": 60, "station_count": 1, "stations": {"08057000": st}}
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: sweep)
+    monkeypatch.setattr(d, "enrich", lambda sid: {"station_name": "Trinity Rv at Dallas",
+                                                  "hourly_forecast": st["hourly"]})
+    monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0",
+                                     "--state", str(tmp_path / "state.json"),
+                                     "--audit-log", str(tmp_path / "alerts.jsonl"), *extra])
+    rc = d.main()
+    return rc, d.load_state(tmp_path / "state.json")
+
+
+def test_a_page_that_reached_nobody_is_retried_next_cycle(tmp_path, monkeypatch):
+    monkeypatch.setattr(d, "sink_webhook", lambda e, u: False)
+    rc, state = _run_main(tmp_path, monkeypatch, "--webhook", "http://hook")
+    assert rc == 7
+    assert "08057000" not in state["episodes"]      # not marked notified
+    sent = []
+    monkeypatch.setattr(d, "sink_webhook", lambda e, u: sent.append(e["kind"]) or True)
+    rc, state = _run_main(tmp_path, monkeypatch, "--webhook", "http://hook")
+    assert rc == 0 and sent == ["NEW"]
+    assert state["episodes"]["08057000"]["notify_count"] == 1
+
+
+def test_a_full_disk_still_pages_and_exits_seven(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(d, "sink_webhook", lambda e, u: sent.append(e["kind"]) or True)
+    def full_disk(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(d, "sink_audit", full_disk)
+    monkeypatch.setattr(d, "save_state", full_disk)
+    rc, _ = _run_main(tmp_path, monkeypatch, "--webhook", "http://hook")
+    assert sent == ["NEW"] and rc == 7

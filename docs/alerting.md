@@ -93,6 +93,15 @@ misconfiguration, not a calm night.
    HIGH" and exited 0. Two of those in a row would have declared an active
    CRITICAL episode over *because the network was slow*. Now a failed poll
    holds its episodes open and exits **6**, and `--timeout-s` defaults to 180.
+4. **A page that reached nobody is not a page.** Found live 2026-10-07: a
+   training run filled the disk and the dispatcher died writing its state
+   file. The audit log used to be written *before* the webhook, so a full
+   disk would have stopped the page going out at all, and the exception
+   dropped every later page that cycle. Now pages go out first; a failed
+   audit write or state save is reported and does not stop delivery; and an
+   episode is marked notified only if some sink accepted it, so a dead
+   webhook means a retry in 15 minutes, not silence until the next reminder.
+   Any of these exits **7**.
 
 ## Polling mode
 
@@ -163,9 +172,10 @@ Needs the API reachable at `FLOODWATCH_API` (default `http://localhost:8001`).
 
 `launchctl load ~/Library/LaunchAgents/com.flowwatch.alerts.plist`
 
-Watch `/tmp/flowwatch-alerts.err`: exits 2 (API unreachable), 3 (stale sweep)
-and 4 (county filter matches nothing) all land there, and all of them mean
-**alerts are not being delivered**.
+Watch `/tmp/flowwatch-alerts.err`: exits 2 (API unreachable), 3 (stale sweep),
+4 (county filter matches nothing), 6 (a county could not be polled) and 7 (a
+page reached nobody, or the audit log/state could not be written) all land
+there, and all of them mean **alerts may not be being delivered**.
 
 ## What this still is not
 

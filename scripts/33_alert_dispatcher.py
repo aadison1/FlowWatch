@@ -337,17 +337,39 @@ def sink_email(event: dict, to_addr: str) -> bool:
         return False
 
 
-def dispatch(event: dict, args) -> None:
-    sink_audit(event, Path(args.audit_log))
+def dispatch(event: dict, args) -> tuple[bool, bool]:
+    """
+    Returns (delivered, recorded). Delivered means someone was told: any
+    configured sink succeeded, or -- with no sink configured -- the audit log
+    took it. The caller marks an episode notified only when delivered, so a
+    page that reached nobody is retried next cycle rather than waiting hours
+    for a reminder.
+
+    Pages go out BEFORE the audit write. Found live 2026-10-07: the disk
+    filled during a training run and the state write raised ENOSPC. Had the
+    audit write raised first, as it then did, the webhook would never have
+    fired and the exception would have dropped every later page that cycle --
+    a full disk turning flood pages off.
+    """
     if args.stdout or args.dry_run:
         print(f"    -> {event['kind']:10s} {event['station_id']} "
               f"{event['severity']:8s} {event['message']}")
+    sent = []
+    if not args.dry_run:
+        if args.webhook:
+            sent.append(sink_webhook(event, args.webhook))
+        if args.email:
+            sent.append(sink_email(event, args.email))
+    try:
+        sink_audit(event, Path(args.audit_log))
+        recorded = True
+    except OSError as e:
+        print(f"  ! audit log write failed ({e}); event was "
+              f"{'sent' if any(sent) else 'NOT sent'}", file=sys.stderr)
+        recorded = False
     if args.dry_run:
-        return
-    if args.webhook:
-        sink_webhook(event, args.webhook)
-    if args.email:
-        sink_email(event, args.email)
+        return True, recorded
+    return (any(sent) if sent else recorded), recorded
 
 
 # ── the episode state machine ─────────────────────────────────────
@@ -662,7 +684,7 @@ def main():
     episodes = state["episodes"]
     pending = state.setdefault("pending", {})
     seen = set()
-    fired = 0
+    fired = undelivered = unrecorded = 0
 
     for c in cands:
         sid = c["station_id"]
@@ -702,6 +724,24 @@ def main():
         pending.pop(sid, None)
         kind = decide(ep, c["peak_code"], now, args.renotify_hours)
 
+        if ep is not None:
+            ep["last_seen_utc"] = iso(now)
+            ep["quiet_polls"] = 0
+        if kind == "SILENT":
+            continue
+        delivered, recorded = dispatch(
+            build_event(kind, sid, detail, horizon, severity, conf,
+                        reliability, low_confidence=low_confidence,
+                        probability=probability, upstream=c.get("upstream_wave")), args)
+        undelivered += not delivered
+        unrecorded += not recorded
+        if not delivered:
+            # Leave the episode as it was: a NEW stays new and an ESCALATION
+            # stays pending, so next cycle tries again in 15 minutes.
+            print(f"  ! {kind} for {sid} reached nobody; will retry next cycle",
+                  file=sys.stderr)
+            continue
+        fired += 1
         if ep is None:
             episodes[sid] = {
                 "county": c.get("county", ""),
@@ -711,21 +751,11 @@ def main():
                 "quiet_polls": 0,
             }
         else:
-            ep["last_seen_utc"] = iso(now)
-            ep["quiet_polls"] = 0
-            if kind != "SILENT":
-                ep["severity"] = severity
-                ep["peak_severity"] = SEVERITY_ORDER[
-                    max(c["peak_code"], SEV_CODE.get(ep.get("peak_severity", "NONE"), 0))]
-                ep["last_notified_utc"] = iso(now)
-                ep["notify_count"] = ep.get("notify_count", 0) + 1
-
-        if kind == "SILENT":
-            continue
-        dispatch(build_event(kind, sid, detail, horizon, severity, conf,
-                             reliability, low_confidence=low_confidence,
-                             probability=probability, upstream=c.get("upstream_wave")), args)
-        fired += 1
+            ep["severity"] = severity
+            ep["peak_severity"] = SEVERITY_ORDER[
+                max(c["peak_code"], SEV_CODE.get(ep.get("peak_severity", "NONE"), 0))]
+            ep["last_notified_utc"] = iso(now)
+            ep["notify_count"] = ep.get("notify_count", 0) + 1
 
     # A held call that is no longer at threshold was a flicker: forget it —
     # but only if its gauge was actually looked at this cycle.
@@ -752,17 +782,35 @@ def main():
         started = ep.get("started_utc", "?")
         extra = f" Episode ran from {started}, peak {ep.get('peak_severity')}."
         detail = enrich(sid) or {}
-        dispatch(build_event("ALL_CLEAR", sid, detail, 0,
-                             ep.get("peak_severity", "NONE"), None, {}, extra), args)
+        delivered, recorded = dispatch(
+            build_event("ALL_CLEAR", sid, detail, 0,
+                        ep.get("peak_severity", "NONE"), None, {}, extra), args)
+        undelivered += not delivered
+        unrecorded += not recorded
+        if not delivered:
+            continue           # keep the episode; the clear is retried next cycle
         fired += 1
         del episodes[sid]
 
+    state_saved = True
     if not args.dry_run:
-        save_state(Path(args.state), state)
+        try:
+            save_state(Path(args.state), state)
+        except OSError as e:
+            # Pages already went out. Unsaved state means next cycle re-sends
+            # them once -- noisy, and the safe direction.
+            print(f"  ! alert state not saved ({e}); next cycle may repeat "
+                  f"this cycle's pages", file=sys.stderr)
+            state_saved = False
 
     print(f"\n  {fired} event(s) dispatched, {len(episodes)} episode(s) open")
     if args.dry_run:
         print("  (dry run — nothing sent, state not written)")
+    delivery_trouble = undelivered or unrecorded or not state_saved
+    if delivery_trouble:
+        print(f"DELIVERY PROBLEM: {undelivered} event(s) reached nobody (retried "
+              f"next cycle), {unrecorded} missing from the audit log, state "
+              f"{'saved' if state_saved else 'NOT saved'}.", file=sys.stderr)
     if failed_counties:
         # Whatever we could poll has been dispatched, but exit non-zero: a
         # county that silently failed to be checked is the failure mode this
@@ -771,6 +819,8 @@ def main():
               f"({sorted(failed_counties)}). Those gauges were NOT checked this "
               f"cycle — this is not an all-clear.", file=sys.stderr)
         return 6
+    if delivery_trouble:
+        return 7
     return 0
 
 
