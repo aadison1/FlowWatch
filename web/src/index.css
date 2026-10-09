@@ -129,5 +129,11 @@ button { font-family: inherit; color: inherit; }
   }
 }
 
-/* Forecast drawer open on desktop: keep the zoom control beside it, not under it. */
+/* Forecast drawer open on desktop: keep the zoom control beside it, not under it.
+   Sliding it left drops it onto the centred time slider (found 2026-10-09:
+   "+ −" printed over the slider's T+6.0h readout), so lift it clear too. */
 .drawer-open .leaflet-right { right: 380px; }
+.drawer-open .leaflet-bottom.leaflet-right { bottom: 104px; }
+/* …and centre the time slider on the map that is still visible, not on the
+   window: centred on the window, its readout ran under the 380px drawer. */
+.drawer-open .time-slider { left: calc((100% - 380px) / 2) !important; }

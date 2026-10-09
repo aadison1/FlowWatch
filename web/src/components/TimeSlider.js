@@ -161,7 +161,7 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
   }
 
   return (
-    <div style={{
+    <div className="time-slider" style={{
       position: 'absolute',
       bottom: 24,
       left: '50%',

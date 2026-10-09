@@ -112,6 +112,21 @@ function StationHeader({ forecast }) {
         }}>
           {forecast.current_severity}
         </span>
+        {/* Said at the top, not only in the footnote under the SHAP list:
+            an estimated stage is approximate, and the severity beside it is
+            the first thing anyone reads. */}
+        {forecast.threshold_confidence && forecast.threshold_confidence !== 'official' && (
+          <span
+            title="No NWS flood stage exists here; thresholds are estimated from this gauge's own history. Treat severity as approximate. Alerts page only on official-stage gauges by default."
+            style={{
+              fontFamily: 'var(--font-label)', fontSize: 10, letterSpacing: '0.06em',
+              color: 'var(--silt-dim)', border: '1px solid var(--rule)',
+              borderRadius: 'var(--r1)', padding: '0 5px', marginLeft: 'auto',
+            }}
+          >
+            ESTIMATED STAGES
+          </span>
+        )}
       </div>
       <div style={{ fontSize: 13, color: 'var(--silt)', marginTop: 3 }}>
         {forecast.station_name || 'Texas stream gauge'}
