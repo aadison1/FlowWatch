@@ -102,6 +102,13 @@ misconfiguration, not a calm night.
    episode is marked notified only if some sink accepted it, so a dead
    webhook means a retry in 15 minutes, not silence until the next reminder.
    Any of these exits **7**.
+5. **A page quotes the numbers that fired it.** Found live 2026-10-09. A
+   gauge tripped on the statewide snapshot is re-decided on its fresh
+   forecast (up to ~15 min newer) before it pages, so a page can no longer
+   say "0% chance". A CRITICAL page quotes P(major) at the hour *it* crossed
+   the threshold, not the earlier hour P(moderate) did. And if the fresh
+   fetch fails, the gauge is paged from the snapshot rather than silently
+   skipped, which is what the code used to do.
 
 ## Polling mode
 

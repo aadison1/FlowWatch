@@ -264,14 +264,36 @@ def enrich(sid: str) -> dict | None:
         return None
 
 
-def alert_probability(detail: dict, horizon: int, severity: str):
-    """The flood probability behind a probability-mode page, in percent."""
-    key = "major" if severity == "CRITICAL" else "moderate"
-    for f in (detail or {}).get("hourly_forecast", []) or []:
-        if f.get("horizon_hours") == max(horizon, 1):
-            v = (f.get("flood_probability") or {}).get(key)
-            return None if v is None else round(100 * v, 1)
-    return None
+def _hour_probs(station: dict):
+    """(horizon, p_moderate, p_major) from either API shape (see hourly_codes)."""
+    for hr in station.get("hourly", []) or []:
+        if hr.get("h") is not None:
+            yield hr["h"], hr.get("p_mod"), hr.get("p_maj")
+    for hr in station.get("hourly_forecast", []) or []:
+        if hr.get("horizon_hours") is not None:
+            fp = hr.get("flood_probability") or {}
+            yield hr["horizon_hours"], fp.get("moderate"), fp.get("major")
+
+
+def alert_probability(detail: dict, horizon: int, severity: str, max_horizon: int = 6):
+    """
+    (percent, hour) behind a probability-mode page: the chance of the stage
+    the page names, at the first hour that chance reached the threshold.
+
+    Found live 2026-10-09: a CRITICAL page quoted P(major) at the earliest
+    hour anything tripped -- the hour P(moderate) crossed -- and read "0%
+    chance of major flooding in 3h" for a gauge paged because P(major)
+    crossed at 4h. The hour quoted must be the hour that set the severity.
+    Falls back to the window's highest chance if none reaches the threshold.
+    """
+    i = 2 if severity == "CRITICAL" else 1
+    hours = sorted(r for r in _hour_probs(detail or {})
+                   if max(horizon, 1) <= r[0] <= max_horizon and r[i] is not None)
+    if not hours:
+        return None, horizon
+    tau = ALERT_TAU if ALERT_TAU is not None else 0.0
+    hit = next((r for r in hours if r[i] >= tau), None) or max(hours, key=lambda r: r[i])
+    return round(100 * hit[i], 1), hit[0]
 
 
 def alert_confidence(detail: dict, horizon: int):
@@ -688,12 +710,37 @@ def main():
 
     for c in cands:
         sid = c["station_id"]
-        detail = c.get("detail") or enrich(sid)
+        detail = c.get("detail")
         if detail is None:
-            continue
+            detail = enrich(sid)
+            if detail is None:
+                # Never drop a gauge that tripped because the follow-up fetch
+                # failed: page from the snapshot that tripped it. (This used
+                # to `continue` -- a silent miss, the one unacceptable failure.)
+                detail = dict(c.get("summary") or {})
+                detail.setdefault("station_name", sid)
+                print(f"    .. {sid}: paging from the statewide snapshot "
+                      f"(fresh forecast unavailable)")
+            elif not c.get("upstream_wave"):
+                # The fresh forecast is newer than the snapshot (up to ~15 min);
+                # re-decide on it, so a page never quotes numbers below the
+                # threshold that fired it.
+                h2, peak2 = triggering_horizon(detail, min_code, args.max_horizon)
+                if h2 is None:
+                    print(f"    .. {sid}: tripped on the snapshot, not on the "
+                          f"fresh forecast; not paging")
+                    continue
+                c = {**c, "horizon": h2, "peak_code": peak2}
         horizon = c["horizon"]
-        conf, reliability = alert_confidence(detail, horizon)
         severity = SEVERITY_ORDER[c["peak_code"]]
+        msg_horizon = horizon
+        probability = None
+        if args.alert_on == "probability" and not c.get("upstream_wave"):
+            probability, msg_horizon = alert_probability(detail, horizon, severity,
+                                                         args.max_horizon)
+            if horizon == 0:
+                msg_horizon = 0
+        conf, reliability = alert_confidence(detail, msg_horizon)
 
         # The confidence floor exists to stop marginal HIGH calls paging an
         # EOC at 3am. It must never silence a CRITICAL: low confidence there
@@ -702,8 +749,6 @@ def main():
         # under-warning is not. Cedar Bayou nr Crosby reads CRITICAL at 10%
         # confidence on a healthy gauge — suppressing that would have been
         # exactly the wrong failure.
-        probability = (alert_probability(detail, horizon, severity)
-                       if args.alert_on == "probability" and not c.get("upstream_wave") else None)
         if (args.alert_on == "severity" and conf is not None and conf < args.min_confidence
                 and severity != "CRITICAL" and not c.get("upstream_wave")):
             print(f"    .. {sid} {severity} held: {conf:.0f}% confidence "
@@ -730,7 +775,7 @@ def main():
         if kind == "SILENT":
             continue
         delivered, recorded = dispatch(
-            build_event(kind, sid, detail, horizon, severity, conf,
+            build_event(kind, sid, detail, msg_horizon, severity, conf,
                         reliability, low_confidence=low_confidence,
                         probability=probability, upstream=c.get("upstream_wave")), args)
         undelivered += not delivered

@@ -457,7 +457,7 @@ def _run_main(tmp_path, monkeypatch, *extra):
     sweep = {"age_seconds": 60, "station_count": 1, "stations": {"08057000": st}}
     monkeypatch.setattr(d, "get_json", lambda path, timeout=None: sweep)
     monkeypatch.setattr(d, "enrich", lambda sid: {"station_name": "Trinity Rv at Dallas",
-                                                  "hourly_forecast": st["hourly"]})
+                                                  "hourly": st["hourly"]})
     monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0",
                                      "--state", str(tmp_path / "state.json"),
                                      "--audit-log", str(tmp_path / "alerts.jsonl"), *extra])
@@ -486,3 +486,51 @@ def test_a_full_disk_still_pages_and_exits_seven(tmp_path, monkeypatch):
     monkeypatch.setattr(d, "save_state", full_disk)
     rc, _ = _run_main(tmp_path, monkeypatch, "--webhook", "http://hook")
     assert sent == ["NEW"] and rc == 7
+
+
+# ─── What a probability page quotes (found live 2026-10-09) ──────────────────
+
+def _fresh(pmod, pmaj):
+    return {"station_name": "Clarks Ck", "current_severity": "NONE",
+            "hourly_forecast": [{"horizon_hours": h + 1, "severity_code": 0,
+                                 "flood_probability": {"moderate": a, "major": b}}
+                                for h, (a, b) in enumerate(zip(pmod, pmaj))]}
+
+
+def test_a_critical_page_quotes_the_hour_major_crossed(monkeypatch):
+    """Moderate crosses at 2h, major at 4h: the CRITICAL page must say 4h,
+    not 'N% chance of major flooding in 2h' with N below the threshold."""
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    det = _fresh([0.1, 0.3, 0.5, 0.7, 0.8, 0.8], [0.0, 0.05, 0.1, 0.25, 0.4, 0.5])
+    h, peak = d.triggering_horizon(det, d.SEV_CODE["HIGH"], 6)
+    assert (h, d.SEVERITY_ORDER[peak]) == (2, "CRITICAL")
+    assert d.alert_probability(det, h, "CRITICAL") == (25.0, 4)
+    assert d.alert_probability(det, h, "HIGH") == (30.0, 2)
+
+
+def _main_with(tmp_path, monkeypatch, fresh):
+    st = _quiet_station()
+    st["hourly"][2].update(severity_code=3, p_mod=0.5)       # snapshot trips at 3h
+    sweep = {"age_seconds": 60, "station_count": 1, "stations": {"08163720": st}}
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: sweep)
+    monkeypatch.setattr(d, "enrich", lambda sid: fresh)
+    sent = []
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
+    monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0",
+                                     "--state", str(tmp_path / "s.json"),
+                                     "--audit-log", str(tmp_path / "a.jsonl")])
+    return d.main(), sent
+
+
+def test_the_fresh_forecast_decides_and_the_page_never_quotes_below_threshold(tmp_path, monkeypatch):
+    rc, sent = _main_with(tmp_path, monkeypatch, _fresh([0.0] * 6, [0.0] * 6))
+    assert rc == 0 and sent == []                        # receded since the snapshot
+    rc, sent = _main_with(tmp_path, monkeypatch, _fresh([0, 0, 0, 0.3, 0.4, 0.4], [0] * 6))
+    assert len(sent) == 1 and sent[0]["flood_probability_pct"] == 30.0
+    assert "in 4h" in sent[0]["message"]                 # the fresh trip hour
+
+
+def test_a_failed_detail_fetch_pages_from_the_snapshot_rather_than_dropping(tmp_path, monkeypatch):
+    rc, sent = _main_with(tmp_path, monkeypatch, None)
+    assert rc == 0 and len(sent) == 1
+    assert sent[0]["kind"] == "NEW" and sent[0]["flood_probability_pct"] == 50.0
