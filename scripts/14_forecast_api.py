@@ -2949,7 +2949,7 @@ def live_forecast(
         return {
             "data_source": "USGS NWIS Live",
             "fetched_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-            **fc.dict(),
+            **fc.model_dump(),
         }
     except HTTPException:
         # A deliberate status (e.g. the 422 for a gauge outside the model's
@@ -3491,7 +3491,7 @@ def county_forecast(
         "peak_severity": SEVERITY_NAMES[peak_sev_code],
         "alert_level": alert_level(SEVERITY_NAMES[peak_sev_code]),
         "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "stations": [fc.dict() for fc in forecasts],
+        "stations": [fc.model_dump() for fc in forecasts],
     }
 
 
@@ -3529,8 +3529,8 @@ def dallas_alerts(
         "official_alert_count": len(official_alerts),
         "estimated_alert_count": len(estimated_alerts),
         "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "official_alerts": [fc.dict() for fc in official_alerts],
-        "estimated_alerts": [fc.dict() for fc in estimated_alerts],
+        "official_alerts": [fc.model_dump() for fc in official_alerts],
+        "estimated_alerts": [fc.model_dump() for fc in estimated_alerts],
     }
 
 
