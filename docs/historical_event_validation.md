@@ -37,10 +37,13 @@ Comfort, and the model had the upstream gauge in front of it the whole time:
   hours, upstream-surge flag on. The model forecast Kerrville at **5.4 ft**
   three hours out. It reached 31.6 ft two hours later.
 - At Comfort at 12:00–13:00, Kerrville was at 21.6–25.3 ft and rising
-  20 ft in three hours. The model forecast Comfort at **3.8–7.5 ft**. It
-  reached 34 ft at 15:00.
+  20 ft in three hours. The model forecast Comfort at **3.8 ft** three
+  hours out and **7.5 ft** six hours out. It reached 34 ft at 15:00.
 
-The model reads upstream gauges as raw heights next to hundreds of other
+(Hour-by-hour forecasts and upstream readings: `scripts/62_kerr_forecast_trace.py`
+→ `logs/62_kerr_forecast_trace.log`. Times UTC.)
+
+The model reads upstream gauges as raw heights next to 80-odd other
 inputs, an upstream surge of this size is rare in training, and a model of
 the change in height shrinks rare large rises toward zero (the same
 shrinkage §5o noted). A downstream gauge three to four hours below a gauge
