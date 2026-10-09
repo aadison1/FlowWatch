@@ -143,4 +143,8 @@ and 2.5 against the hosted URL.
 | 2026-10-09 | 4.6 (dry-run half) | pass | 5% test threshold: "08474320 HIGH at T+5h held for confirmation (… needs 60 min)", while a CRITICAL "now" paged undelayed |
 | 2026-10-09 | 2.5 | in progress | `scripts/49 --json` every 6 h × 5 from 12:26 (`logs/soak_checks.log`); first: exit 0 |
 | 2026-10-09 | 6 (re-check of docs changed since the audit) | pass, 2 items pending the drive | §5q table (FAR 46.9/63.4/49.3/47.9%, false pages 268/529/296/279, quiet 1/20/8/4%, warned 91.8→92.4%, CRITICAL 85→88%, fast 60→64%) traces to `logs/47_upstream*.log`; v9 table and MAE (0.0960 vs 0.0957) to `logs/47_v8_v9.log`, `logs/56_v9_upstream_rel.log`; Kerr 0 h ×3 re-measured today. Pending replug: Kerr NWS warning leads (1.8/0.4/2.6 h) and the model's Kerrville/Comfort forecasts, which live in `data/alert_replay_kerr2025_v8.json` |
+| 2026-10-09 | 3 (phone, 390 px) | pass | dashboard in a 390 px same-origin iframe: mobile layout, scrollWidth = innerWidth (388 inside the border), no horizontal scroll |
+| 2026-10-09 | EM payload | **fail → fixed** | `risk_pct` was a fixed per-class value (NONE = 5%) printed beside a calibrated `flood_probability` of 0.0; now equals P(moderate) where a moderate stage exists, with `risk_basis`. Verified live on 08474320: 0/0/0.5/1.5/5.6/5.7 both ways |
+| 2026-10-09 | 1.1 without the drive | **fail → fixed** | one test needed the drive: `scripts/12`'s module-level mkdir broke importing 18/34 on a dangling symlink; moved into `run()`. 264 pass with NO NAME unplugged |
+| 2026-10-09 | soak restart | noted | API restarted 12:32 onto the day's fixes; the 24 h memory/check series counts from there (`logs/soak_memory.log`, `logs/soak_checks.log`) |
 | | | | |
