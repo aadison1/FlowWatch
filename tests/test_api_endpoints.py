@@ -669,3 +669,25 @@ def test_upstream_wave_needs_an_official_gauge_flooding_and_rising_fast(api_modu
     assert api_module.upstream_wave("00000001", {**feats, "up1_height": 11.0}) is None   # below moderate
     monkeypatch.setitem(api_module.STAGES, up, {"source": "calibrated", "moderate_stage": 12.0})
     assert api_module.upstream_wave("00000001", feats) is None                           # estimated stages
+
+
+def test_risk_pct_is_the_flood_probability_not_a_per_class_constant(client):
+    """
+    risk_pct used to be a fixed number per severity class (NONE = 5%), printed
+    in the EM payload beside a calibrated flood_probability of 0.0 -- two
+    'chances' that disagreed. Where a moderate stage exists it is now that
+    probability, and risk_basis says which it is.
+    """
+    r = client.post("/forecast", json={
+        "station_id": "00000001", "current_height_ft": 12.0,
+        "rate_1h": 1.5, "rate_6h": 4.0, "rate_24h": 6.0, "max_height_24h": 12.5,
+        "latitude": 30.0, "longitude": -97.0,
+    })
+    assert r.status_code == 200
+    for h in r.json()["hourly_forecast"]:
+        p = (h.get("flood_probability") or {}).get("moderate")
+        if p is None:
+            assert h["risk_basis"] == "severity_class"
+        else:
+            assert h["risk_basis"] == "flood_probability"
+            assert h["risk_pct"] == round(100 * p, 1)

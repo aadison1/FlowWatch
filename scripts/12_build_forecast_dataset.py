@@ -46,7 +46,10 @@ PRECIP_SOURCE = os.environ.get("PRECIP_SOURCE", "asos").lower()
 PRECIP_MAP    = ASOS_DIR / "_usgs_to_asos_map.csv"
 UPSTREAM_FILE = Path("data/raw/nhd/upstream_pairs.json")
 OUTPUT_DIR    = Path("data/processed/forecast_dataset")
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+# mkdir lives in run(), not here: scripts 18 and 34 import this module for its
+# helpers, and a module-level mkdir on the drive's dangling symlink made them
+# (and the test suite) fail whenever NO NAME was unplugged -- the same trap
+# scripts/13 fell into (CLAUDE.md gotcha 3).
 
 LOOKBACK_HOURS = 48
 FORECAST_HOURS = 6
@@ -486,6 +489,7 @@ def parse_args():
 
 
 def run():
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     args = parse_args()
 
     print("=" * 70)

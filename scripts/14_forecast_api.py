@@ -642,7 +642,11 @@ class HourlyForecast(BaseModel):
     severity_color:    str         # Hex color for UI
     predicted_height_ft: float
     depth_above_action_ft: float   # Negative = below action stage (no flood)
-    risk_pct:          float       # 0–100 risk score
+    risk_pct:          float       # 0–100: chance of reaching the moderate flood
+                                    # stage this hour (= flood_probability.moderate);
+                                    # a fixed per-severity value only where risk_basis
+                                    # says so (no moderate stage, or the heuristic)
+    risk_basis:        str = "severity_class"   # "flood_probability" | "severity_class"
     confidence_pct:    float       # 0–100 model confidence
     confidence_interval_ft: dict   # {"low": x, "high": y, "adjusted": bool} 80% CI for height
     flood_probability: Optional[Dict[str, Optional[float]]] = None  # P(height >= the
@@ -1394,6 +1398,9 @@ def run_forecast(
                 t1_sev_code = sev_code
                 t1_sev_name = sev_name
             depth     = pred_h - (action or 0.0)
+            # Placeholder until flood_probability is known below. A fixed
+            # per-class number (NONE = 5%) beside a calibrated probability
+            # (0.0) made the EM payload contradict itself -- found 2026-10-09.
             risk      = float(SEVERITY_RISK_PCT[sev_name])
 
             # ── Repair the confidence interval ───────────────────────────
@@ -1454,6 +1461,9 @@ def run_forecast(
                 "moderate": round(p_mod, 4) if p_mod is not None else None,
                 "major":    round(p_maj, 4) if p_maj is not None else None,
             }
+            risk_basis = "severity_class"
+            if p_mod is not None:
+                risk, risk_basis = round(100 * p_mod, 1), "flood_probability"
 
             hourly.append(HourlyForecast(
                 horizon_hours=h,
@@ -1464,6 +1474,7 @@ def run_forecast(
                 predicted_height_ft=round(pred_h, 2),
                 depth_above_action_ft=round(depth, 2),
                 risk_pct=risk,
+                risk_basis=risk_basis,
                 confidence_pct=round(conf, 1),
                 confidence_interval_ft={
                     "low":  round(ci_low,  2),
@@ -1792,6 +1803,7 @@ def _build_em_payload(
                 "height_ft":     f.predicted_height_ft,
                 "depth_above_action_ft": f.depth_above_action_ft,
                 "risk_pct":      f.risk_pct,
+                "risk_basis":    f.risk_basis,
                 "confidence_pct": f.confidence_pct,
             }
             for f in hourly
