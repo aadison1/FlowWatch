@@ -91,7 +91,7 @@ between Nov 2023 and Jul 2026.
 |---|---|
 | Floods paged ≥ 1 h before onset | **7 of 9** |
 | Median warning | **1 h** (2 h on the 3 slow-rising floods) |
-| False alarm rate | **65%**: 17 false pages, about 1.3 per gauge per year |
+| False alarm rate | **65%**: 17 of 26 pages, about 1.3 false per gauge per year |
 
 > Dallas is harder than the state average, because 6 of its 9 floods were
 > fast-rising. White Rock Creek at Greenville Ave goes from quiet to flood

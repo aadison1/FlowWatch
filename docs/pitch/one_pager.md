@@ -55,15 +55,14 @@ Five of Dallas County's 18 gauges have official NWS flood stages. They saw
 |---|---|
 | floods paged ≥ 1 hour before onset | **7 of 9** |
 | median warning | **1 hour** (2 h on the 3 slow-rising floods; 6 of 9 were fast-rising) |
-| pages that were false alarms | **65%** (17 pages; about 2 pages per gauge per year, 1.3 false) |
+| pages that were false alarms | **65%**: 17 of 26 pages (about 2 pages per gauge per year, 1.3 false) |
 | false pages on a quiet river | **0 of 17** |
 | false pages with the river in minor flooding | **82%**, cresting a median **1.1 ft** short of moderate |
 
 Ten of the 17 false pages were White Rock Creek at Greenville Ave, the
 county's flashiest gauge. At a 50% threshold Dallas gets 9 false pages
 instead of 17, but only 5 of the 9 floods are paged an hour ahead, and half
-the pages are still false. **Where to
-set that dial is your call, not ours.**
+the pages are still false. **Where to set that dial is your call, not ours.**
 
 ## Statewide, against NWS on the same 336 gauges and 304 floods
 
