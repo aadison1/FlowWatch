@@ -160,8 +160,9 @@ the people receiving the pages, not a modelling result.
 
 **One gauge dominates the unsupported alerts on the map.** Alligator Ck at
 Conroe produced 83 of the 110 statewide alerts (old rule) raised on rivers
-that never left their banks, from estimated stages in a 2.76 ft band above a
-creek that barely moves. It is an estimated-stage gauge, so the dispatcher
+that never left their banks, from estimated stages then sitting in a 2.76 ft band above a
+creek that barely moves (1.58 ft, action 167.1 → major 168.7 ft, since the 2026-09-23
+regional recalibration; the alert count has not been re-measured on the new stages). It is an estimated-stage gauge, so the dispatcher
 (official gauges only by default) never pages for it; it affects the map.
 
 ---
