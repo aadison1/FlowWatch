@@ -129,7 +129,7 @@ flooding, median 0.78 ft short.
 | 30% | 89% | 3 h | 37% |
 | 50% | 85% | 2 h | 20% |
 
-In Dallas at 50%: 9 false pages instead of 17, but 5 of 9 floods paged an hour ahead instead of 7.
+In Dallas at 50%: 9 false pages instead of 17, but 5 of 9 floods paged an hour ahead instead of 7, and still **50% false** (Dallas's floods are flashier than the state's, so the dial buys less here).
 
 ---
 
@@ -194,11 +194,11 @@ next 6 hours:
 | Claim | Source in the repository |
 |---|---|
 | Kerr County 2025 replay, NWS warning times | `scripts/34 --events unseen --nws` → `data/alert_replay_kerr2025_v8.json`; `docs/historical_event_validation.md`; re-run 2026-10-09: `logs/test_4_2_replay.log` |
-| Model forecast at Kerrville (5.4 ft) | `docs/historical_event_validation.md`, Kerr section |
+| Model forecast at Kerrville (5.4 ft at +3h, Hunt 25.9 ft rising 17.9 ft) | `scripts/62_kerr_forecast_trace.py` → `logs/62_kerr_forecast_trace.log` |
 | Upstream-wave rule (+11 false, +2/+2 warned) | `logs/47_upstream_wave.log`; `docs/nws_baseline_comparison.md` §5q |
 | v9 rejected | `logs/47_v8_v9.log`, `logs/56_v9_upstream_rel.log`; §5q |
 | Wimberley 0 h, Harvey 16 h / 8 messages (in-sample) | `scripts/34 --rule prob20` → `data/alert_replay_v8_prob20_20261009.json`, `logs/test_4_2_replay.log` |
-| Dallas: 7/9, 1 h, 65.4%, 17 false, 0 quiet, 82%, 1.1 ft, 10 of 17 White Rock | `scripts/47 --combined` → `data/combined_stream_dallas_v8.json`; `docs/nws_baseline_comparison.md` §6 |
+| Dallas: 7/9, 1 h, 65.4%, 17 false, 0 quiet, 82%, 1.1 ft, 10 of 17 White Rock; at 50%: 9 false, 5/9, 50% FAR | `scripts/47 --combined` → `data/combined_stream_dallas_v8.json` (verified 2026-10-09); `docs/nws_baseline_comparison.md` §6 |
 | Statewide: 92% / 4 h / 46.9%; dial at 30% and 50%; 268 false, 1% quiet, 88% minor, 0.78 ft | `data/combined_stream_live.json` (ships in the runtime bundle; served at `/health`) |
 | NWS: 67% before onset, 11.8 h, 26.7% FAR | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json`; §5l |
 | Probability calibration | `docs/figures/probability_calibration.csv` (`scripts/58`, `scripts/60`) |
