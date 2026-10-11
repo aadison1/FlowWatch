@@ -1,5 +1,10 @@
 # FlowWatch: pitch to Dallas County Office of Emergency Management
 
+**The presentable deck (11 slides, speaker notes on each):**
+https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH. It follows this outline,
+with live dashboard screenshots from 2026-10-11. This file stays as the
+source of the notes and the full sources table.
+
 Slide-by-slide outline with speaker notes. About 12 minutes plus a 5-minute
 live demo (`demo_script.md`). The order is deliberate: **the failures come
 first.** An emergency manager in Texas will ask about Kerr County and
