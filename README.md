@@ -37,7 +37,7 @@ Full account in [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison
 
 **How much warning it actually gives depends on the river, and the system says so.**
 On slow-rising rivers 98% of floods are paged at least an hour ahead, median lead
-4 h. On fast-rising ones it is 60%, median 1 h, and on the flashiest it is zero, because
+4 h. On fast-rising ones it is 64%, median 1 h, and on the flashiest it is zero, because
 it cannot be otherwise: a creek that goes from below
 action stage to major flooding in ninety minutes has nothing in its level history to
 read six hours out. Replayed through the real alerting pipeline, the Memorial Day
@@ -47,6 +47,20 @@ training period, so the real figure is no better). Every forecast now carries a 
 `horizon_reliability` block and caps its own confidence where the watershed cannot
 support the horizon. Details in
 [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md) §5d–§5e.
+
+## Status (October 2026)
+
+- **Model v8:** XGBoost, 24 models per bundle (per horizon: height change,
+  severity class, and 10th/90th-percentile height). Trained on 735 gauges,
+  2007–2023; everything after 17 November 2023 is held out. There is **no
+  LSTM**: the code for one exists, but none has been trained into the bundle.
+- **Paging:** at a 20% chance of moderate flooding, or on an upstream flood
+  wave, at official-stage gauges only, one page per flood. The numbers above
+  are this exact stream.
+- **Tested end to end:** 265 Python + 28 dashboard tests in CI, a 26-hour soak,
+  outage and failure injection (`docs/test_plan.md`).
+- **Not hosted yet.** It runs on a laptop today, and a sleeping laptop warns
+  nobody. A Docker image is ready (`docs/deploy.md`).
 
 ## Validation
 
@@ -68,9 +82,12 @@ forecasts unseen ones. The unseen-time numbers are the table above.
 through the real dispatcher, Hunt, Kerrville and Comfort were each paged at
 the hour they reached moderate flooding — no warning — and NWS's Flash Flood
 Warnings were earlier at all three. Downstream of Hunt the crest took hours
-to arrive and the model was reading the upstream gauge the whole time; why it
-still missed, and what was done about it, is in
-[`docs/historical_event_validation.md`](docs/historical_event_validation.md).
+to arrive and the model was reading the upstream gauge the whole time. A
+retrain did not fix that; a routing rule did: since 2026-10-11 the dispatcher
+also pages a gauge when an official gauge upstream is in moderate flooding and
+rising 6 ft in 3 h, which reaches Kerrville 2 h and Comfort 3 h before onset
+(Kerr County motivated the rule, so this is not independent confirmation).
+Details in [`docs/historical_event_validation.md`](docs/historical_event_validation.md).
 
 Those lead times are also compared against what the National Weather Service
 actually issued for the same events, in

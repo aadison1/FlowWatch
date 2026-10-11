@@ -1,8 +1,10 @@
 # Live demo script (5 minutes)
 
-For Aadi, presenting. It assumes a quiet day: almost every gauge will read
-NONE. That is fine and worth saying ("this is what a normal day looks
-like"). The flood examples come from the replay at the end.
+For Aadi, presenting. It follows slide 7 of the deck
+(https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH) and takes about 4½
+minutes, plus the optional gauges. It assumes a quiet day: almost every gauge
+will read NONE. That is fine and worth saying ("this is what a normal day
+looks like"). The flood examples come from the replay at the end.
 
 ## The night before
 
@@ -41,7 +43,8 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 **Find a gauge**, type "Trinity Rv at Dallas", then Enter.
 
 - Staff gauge: "This is the gauge as a staff plate: current level, flood
-  stages, forecast. Today it's about 16 ft below action stage."
+  stages, forecast." Read the "N ft above now" figure off the action-stage
+  bar (it was about 16 ft on 10-09).
 - Next six hours: "For every hour, the height, the depth versus action
   stage, the severity and our confidence."
 - Point at **◔** on +5h/+6h: "Confidence drops here because this gauge's
@@ -78,14 +81,18 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 
 ## 7. A page and the payload (45 s)
 
-- Switch to the replay log and scroll to the Harvey or Kerrville
-  `PAGER TRAFFIC` block: "This is what you would have received: one NEW,
-  escalations, reminders every six hours, then quiet."
+- Switch to the replay log and scroll to the Harvey `PAGER TRAFFIC` block:
+  "This is what you would have received: one NEW, escalations, reminders
+  every six hours, then quiet." **Use Harvey, not Kerrville:** the replay
+  scores the forecast alone, so its Kerr blocks still show paging at onset.
+  The upstream-wave rule that now gives Kerrville 2 h was measured separately
+  (deck slide 3).
 - Switch to the raw `/live/08057000` tab and point at
   `emergency_services_payload`:
   `schema_version: TX-FloodForecast-1.0`, `flood_probability_by_hour`,
-  `data_quality.gauge_dark_while_rising`, `horizon_reliability`. "A CAD or
-  EOC system can ingest exactly this."
+  `data_quality.gauge_dark_while_rising`, `horizon_reliability`, and
+  `risk_pct`, which is the same chance of moderate flooding. "A CAD or EOC
+  system can ingest exactly this."
 - Example page wording, from the dispatcher: *"34% chance of moderate
   flooding in 3h at White Rk Ck at Greenville Ave, Dallas, TX."* (The number
   is illustrative; the format is real.)
@@ -101,8 +108,8 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   official-stage gauges page."
 - **Brownsville** (Resaca del Rancho Viejo, North Main Drain) has recently
   read CRITICAL/LOW off estimated stages with sub-foot bands. Same answer.
-- **Elevation-datum gauges** (41, mostly Brazos Valley creeks) show as
-  unsupported. "They report elevation, not stage; we refuse rather than guess."
+- **Elevation-datum gauges** (41, mostly small East and Central Texas
+  creeks; none are the Hill Country main stems) show as unsupported. "They report elevation, not stage; we refuse rather than guess."
 - If asked "do you warn before NWS?": **No.** NWS warns earlier when it
   warns (median 11.8 h vs our 4 h). We warn more floods, at a stated
   probability, per gauge.
@@ -110,4 +117,4 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   straight after: 0 on a quiet river, 82% in minor flooding, a median
   1.1 ft short.
 - If asked about Kerr County: lead with it, don't wait to be asked
-  (`dallas_em_pitch.md` slide 2).
+  (deck slide 3).
