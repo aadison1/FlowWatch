@@ -64,13 +64,14 @@ once phantom height jumps stopped escalating severity. This does
 
 **What the dispatcher sends warns more floods in advance than NWS, and says
 how likely each one is.** It pages when the forecast gives a 20% chance of
-reaching moderate flood stage. Over the same 336 official gauges and the
-same 304 observed moderate floods NWS was scored on (`scripts/47
---combined`, §5p): **92% of floods warned at least an hour before onset**,
-85% of CRITICAL floods, 98% of slow-rising and 60% of fast-rising ones,
-**median lead 4 h** —
-against NWS's 67% before onset — at a **46.9% false alarm rate** (NWS:
-26.7%). The threshold is a dial: at 50% it is 85% warned at 20.4% false
+reaching moderate flood stage, or when an official gauge upstream is in
+moderate flooding and rising ≥ 6 ft in 3 h (on since 2026-10-10, §5q). Over
+the same 336 official gauges and the same 304 observed moderate floods NWS
+was scored on (`scripts/47 --combined`, §5p/§5q): **92% of floods warned at
+least an hour before onset**, 88% of CRITICAL floods, 98% of slow-rising and
+64% of fast-rising ones, **median lead 4 h** —
+against NWS's 67% before onset — at a **47.9% false alarm rate** (NWS:
+26.7%). The threshold is a dial: at 50% it is 86% warned at 22.6% false
 alarms. NWS's warnings come far earlier when they do come (median 11.8 h).
 
 **Severity, confidence and flood probability all come from one calibrated
@@ -128,7 +129,7 @@ crest took three and four hours to arrive from upstream gauges the model
 was reading, and it forecast rises of a few feet where 30 came. That is a
 defect. A retrain that reads upstream gauges against their own stages (v9)
 did not fix it; a dispatcher routing rule does (Kerrville 2 h, Comfort 3 h
-ahead, +11 false pages statewide) and is awaiting a decision (§5q).
+ahead, +11 false pages statewide), and has been live since 2026-10-10 (§5q).
 
 **Estimated flood stages are much weaker than official ones.** 434 of 800
 gauges have no NWS-designated stage. Scored against real stages by
@@ -147,15 +148,17 @@ T+1h (official: 0.87), but CRITICAL recall is still only 0.48 (official:
 about half the time, retrain or not.
 
 **Almost half of pages are false alarms — but nearly all are near-misses.**
-46.9% of the dispatcher's pages at its default threshold are not followed by
+47.9% of the dispatcher's pages at its default settings are not followed by
 moderate flooding (NWS's river warnings: 26.7%), at a median lead of 4 h.
-That is 0.68 pages per official gauge per year, 0.32 of them false. Of those
-268 false pages, **1% came on a quiet river and 88% with the river in minor
-flooding — one class short — cresting a median 0.78 ft below the moderate
-stage** (`scripts/47 --combined`, `combined_false_detail`). Under the old
-severity rule it was 10% quiet and 1.91 ft short. The threshold trades this directly: 30%
-gives 37.0% false alarms (median lead 3 h, 89% warned ≥ 1 h ahead), 50%
-gives 20.4% (median 2 h, 85%). Which point to run at is a policy choice for
+That is 0.69 pages per official gauge per year, 0.33 of them false. Of those
+279 false pages, **4% came on a quiet river and 86% with the river in minor
+flooding — one class short — cresting a median 0.84 ft below the moderate
+stage** (`scripts/47 --combined`, `combined_false_detail`). The quiet-river
+share is 1% from the forecast alone; the rest are upstream-wave pages, which
+by design fire before the local river moves. Under the old severity rule it
+was 10% quiet and 1.91 ft short. The threshold trades this directly: 30%
+gives 38.4% false alarms (median lead 3 h, 90% warned ≥ 1 h ahead), 50%
+gives 22.6% (median 2 h, 86%). Which point to run at is a policy choice for
 the people receiving the pages, not a modelling result.
 
 **One gauge dominates the unsupported alerts on the map.** Alligator Ck at

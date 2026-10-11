@@ -15,7 +15,8 @@ USGS feed. For each gauge and each hour it gives:
   Greenville Ave that is 4 hours, and the forecast says so.
 
 When the chance of moderate flooding at a gauge with an NWS flood stage
-reaches 20%, it sends **one page per flood**, not one per update. Each page
+reaches 20%, or a flood wave is coming down from an official gauge upstream,
+it sends **one page per flood**, not one per update. Each page
 reads like *"34% chance of moderate flooding in 3h at …"* and carries a
 machine-readable payload (`TX-FloodForecast-1.0`) that a CAD or EOC system
 can ingest.
@@ -38,8 +39,8 @@ hours earlier at all three.
 - A routing rule fixes it: page a gauge when an official gauge upstream is
   flooding and rising fast. That reaches Kerrville 2 h and Comfort 3 h
   ahead, at a measured cost of 11 extra false pages statewide over 2.6
-  years. It is built, and **switched off until an emergency manager decides
-  that trade.**
+  years. **It is switched on.** In Dallas County it changes nothing: the same
+  floods are warned and there are the same false pages either way.
 
 **Wimberley, Memorial Day 2015** (this flood was part of the training data,
 so if anything the result is generous): **zero hours of warning.** The
@@ -70,7 +71,7 @@ the pages are still false. **Where to set that dial is your call, not ours.**
 |---|---|---|
 | floods warned at least 1 h before onset | **92%** | 67% before onset |
 | median warning | 4 h | **11.8 h** |
-| false alarm rate | 47% | **27%** |
+| false alarm rate | 48% | **27%** |
 
 NWS warns much earlier when it warns. FlowWatch warns more floods, with a
 probability per gauge, at roughly twice the false-alarm rate.

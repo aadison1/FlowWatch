@@ -58,8 +58,10 @@ Aadi Soni · Dallas, TX
   and Comfort 3 h before onset.
 - **The cost, measured over 2.6 years statewide:** 11 extra false pages;
   2 more CRITICAL floods and 2 more fast-rising floods warned an hour ahead.
-- **It's built and switched off.** Whether 11 false pages are worth it is
-  an operational judgement. That belongs to the people who get paged.
+- **It's on.** I switched it on because it's the only fix I found for the
+  worst failure, and in Dallas County it changes nothing: the same 7 of 9
+  floods and the same 17 false pages either way. It's a single switch, so
+  if you'd rather not have it, it goes off.
 
 > One caveat, said honestly: Kerr County is in the same test period that
 > motivated the rule, so its success there isn't independent proof.
@@ -110,8 +112,9 @@ Of Dallas's **17** false pages:
 - crest a median **1.1 ft** below moderate stage
 - **10 of 17** from one gauge, White Rock Ck at Greenville Ave
 
-Statewide: 268 false pages, **1%** on a quiet river, **88%** in minor
-flooding, median 0.78 ft short.
+Statewide: 279 false pages, **4%** on a quiet river (upstream-wave pages
+fire before the local river moves; 1% from the forecast alone), **86%** in
+minor flooding, median 0.84 ft short.
 
 > "65% false" sounds bad on its own. What it means is: "we said moderate
 > flooding was possible, and the river went into minor flooding and stopped
@@ -123,11 +126,11 @@ flooding, median 0.78 ft short.
 
 ![Floods warned vs false alarms](../figures/warning_vs_false_alarms.png)
 
-| Page at a chance of | Floods warned ≥ 1 h (statewide) | Median warning | False alarm rate |
+| Page at a chance of (+ upstream-wave watch) | Floods warned ≥ 1 h (statewide) | Median warning | False alarm rate |
 |---|---|---|---|
-| **20% (default)** | 92% | 4 h | 47% |
-| 30% | 89% | 3 h | 37% |
-| 50% | 85% | 2 h | 20% |
+| **20% (default)** | 92% | 4 h | 48% |
+| 30% | 90% | 3 h | 38% |
+| 50% | 86% | 2 h | 23% |
 
 In Dallas at 50%: 9 false pages instead of 17, but 5 of 9 floods paged an hour ahead instead of 7, and still **50% false** (Dallas's floods are flashier than the state's, so the dial buys less here).
 
@@ -139,7 +142,7 @@ In Dallas at 50%: 9 false pages instead of 17, but 5 of 9 floods paged an hour a
 |---|---|---|
 | Floods warned before onset | **92% (≥ 1 h)** | 67% |
 | Median warning | 4 h | **11.8 h** |
-| False alarm rate | 47% | **27%** |
+| False alarm rate | 48% | **27%** |
 
 > NWS warns much earlier when it warns, and with fewer false alarms. We
 > warn more floods, later, with a stated probability for each gauge. This is
@@ -181,8 +184,8 @@ next 6 hours:
 ## Slide 11: The ask
 
 1. **Twenty minutes of feedback:** which gauges matter, how many false
-   pages per year are tolerable, and whether to switch on the upstream-wave
-   rule.
+   pages per year are tolerable, and whether the upstream-wave rule should
+   stay on.
 2. **A shadow pilot** for one flood season: pages to a test inbox or
    webhook, alongside your normal workflow, with no change to how you respond.
 3. **A debrief after the first real event:** what helped, what was noise.
@@ -199,7 +202,7 @@ next 6 hours:
 | v9 rejected | `logs/47_v8_v9.log`, `logs/56_v9_upstream_rel.log`; §5q |
 | Wimberley 0 h, Harvey 16 h / 8 messages (in-sample) | `scripts/34 --rule prob20` → `data/alert_replay_v8_prob20_20261009.json`, `logs/test_4_2_replay.log` |
 | Dallas: 7/9, 1 h, 65.4%, 17 false, 0 quiet, 82%, 1.1 ft, 10 of 17 White Rock; at 50%: 9 false, 5/9, 50% FAR | `scripts/47 --combined` → `data/combined_stream_dallas_v8.json` (verified 2026-10-09); `docs/nws_baseline_comparison.md` §6 |
-| Statewide: 92% / 4 h / 46.9%; dial at 30% and 50%; 268 false, 1% quiet, 88% minor, 0.78 ft | `data/combined_stream_live.json` (ships in the runtime bundle; served at `/health`) |
+| Statewide (with upstream wave): 92.4% / 4 h / 47.9%; dial at 30% and 50%; 279 false, 4% quiet, 86% minor, 0.84 ft | `data/combined_stream_live.json` (ships in the runtime bundle; served at `/health`) |
 | NWS: 67% before onset, 11.8 h, 26.7% FAR | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json`; §5l |
 | Probability calibration | `docs/figures/probability_calibration.csv` (`scripts/58`, `scripts/60`) |
 | Reliable horizon, White Rock Ck +4 h | live `/live/08057200` `max_reliable_horizon_h` (`scripts/32`) |

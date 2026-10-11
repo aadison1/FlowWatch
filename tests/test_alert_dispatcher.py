@@ -534,3 +534,23 @@ def test_a_failed_detail_fetch_pages_from_the_snapshot_rather_than_dropping(tmp_
     rc, sent = _main_with(tmp_path, monkeypatch, None)
     assert rc == 0 and len(sent) == 1
     assert sent[0]["kind"] == "NEW" and sent[0]["flood_probability_pct"] == 50.0
+
+
+def test_upstream_wave_paging_is_on_by_default(tmp_path, monkeypatch):
+    """Since 2026-10-10 (§5q): a quiet gauge with a flood wave above it pages
+    with no flag, and --no-upstream-wave restores forecast-only paging."""
+    sweep = {"age_seconds": 60, "station_count": 1,
+             "stations": {"08166200": _quiet_station(WAVE)}}
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: sweep)
+    monkeypatch.setattr(d, "enrich", lambda sid: {"station_name": "Guadalupe Rv at Kerrville, TX",
+                                                  **_quiet_station(WAVE)})
+    for extra, expect in (([], 1), (["--no-upstream-wave"], 0)):
+        sent = []
+        monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
+        monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0",
+                                         "--state", str(tmp_path / f"s{expect}.json"),
+                                         "--audit-log", str(tmp_path / "a.jsonl"), *extra])
+        assert d.main() == 0
+        assert len(sent) == expect
+        if expect:
+            assert sent[0]["trigger"] == "upstream_wave" and "Hunt" in sent[0]["message"]

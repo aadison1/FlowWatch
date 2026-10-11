@@ -12,7 +12,9 @@ Built by Aadi Soni.
 Each gauge gets a six-hour forecast of its height, with a calibrated 80%
 interval, and from that forecast: the most likely flood class, how confident
 that call is, and the **chance of reaching moderate and major flood stage**
-hour by hour. Alerts go out when that chance reaches 20%.
+hour by hour. Alerts go out when that chance reaches 20%, or when an
+official gauge upstream is in moderate flooding and rising fast (a flood wave
+on its way down).
 
 Measured on time the model never saw (after 2023-11-17), at the 336 gauges
 with NWS flood stages, against the same 304 moderate-or-worse floods the
@@ -22,9 +24,9 @@ National Weather Service's own river warnings were scored on:
 |---|---|---|
 | floods warned ahead of onset | **92% at least 1 h ahead** | 67% before onset |
 | median lead | 4 h | **11.8 h** |
-| false alarm rate | 46.9% | **26.7%** |
+| false alarm rate | 47.9% | **26.7%** |
 
-The 20% threshold is a dial: at 50% the false alarm rate is 20.4% and 85%
+The 20% threshold is a dial: at 50% the false alarm rate is 22.6% and 86%
 of floods are still warned an hour ahead, at a median lead of 2 h. NWS warns much earlier when it
 warns; this system's case is a per-gauge forecast with a stated probability,
 not speed. Height forecasts beat "the river stays put" at every horizon

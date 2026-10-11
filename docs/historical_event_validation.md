@@ -53,8 +53,9 @@ on unseen time: a model retrained to read upstream gauges against their own
 flood stages (v9) still paged Kerrville and Comfort at onset and was not
 deployed; a dispatcher rule that pages when an official gauge upstream is
 flooding and rising fast reaches Kerrville 2 h and Comfort 3 h before onset,
-for 11 extra false pages statewide over 2.6 years. That rule is not live —
-it is a decision with a measured cost.
+for 11 extra false pages statewide over 2.6 years. **That rule has been live
+since 2026-10-10.** Kerr County is the event that motivated it and sits in
+the same test period, so its success there is not independent confirmation.
 
 ## Current model (v8, 2026-10-07) — in-sample events
 

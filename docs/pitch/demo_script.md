@@ -26,7 +26,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - "Every dot is a USGS river gauge, about 800 in Texas, refreshed every 15
   minutes. The colour is the forecast severity."
 - Point at the header badge: "That's the system's measured record, 92% of
-  floods paged at least an hour ahead with 47% false alarms, measured on
+  floods paged at least an hour ahead with 48% false alarms, measured on
   floods the model never saw. It's read from the server, not typed in."
 - Point at "Map updated N min ago": "It always tells you how old the data is."
 

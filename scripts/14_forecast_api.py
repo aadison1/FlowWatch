@@ -496,16 +496,26 @@ def _load_official_validation() -> dict:
 # official gauges, scripts/33 defaults), as scripts/47 --combined measured it
 # on unseen time. This — not a classifier F1 — is what the system delivers
 # to an emergency manager, so it is what the dashboard badge states.
-ALERT_STREAM_KEY = "live_prob20_floor25"
+# Since 2026-10-10 the dispatcher also pages on an upstream flood wave (§5q),
+# so the shipped stream is prob20upf6. An older record without it falls back
+# to the forecast-only stream, and says which one it is quoting.
+ALERT_STREAM_KEYS = (
+    ("live_prob20upf6_floor25",
+     "page at a 20% chance of moderate flooding, or on a flood wave at an official "
+     "gauge upstream (official-stage gauges)"),
+    ("live_prob20_floor25",
+     "page at a 20% chance of moderate flooding (official-stage gauges)"),
+)
 
 
 def _load_alert_validation() -> dict:
     path = DATA_DIR / "combined_stream_live.json"
     try:
         d = json.loads(path.read_text())
-        r = d["combined"][ALERT_STREAM_KEY]
+        key, rule = next((k, t) for k, t in ALERT_STREAM_KEYS if k in d["combined"])
+        r = d["combined"][key]
         return {
-            "rule":              "page at a 20% chance of moderate flooding (official-stage gauges)",
+            "rule":              rule,
             "method":            "scripts/47 --combined, on time after the training cutoff",
             "floods":            r["floods"],
             "warned_1h_before":  round(r["warned_1h_before"], 3),
@@ -513,7 +523,8 @@ def _load_alert_validation() -> dict:
             "false_alarm_rate":  round(r["far"], 3),
             "alerts_per_gauge_year": round(r["alerts_per_gauge_year"], 2),
         }
-    except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
+    except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError,
+            StopIteration):
         return {}
 
 

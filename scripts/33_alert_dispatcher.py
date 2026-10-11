@@ -599,12 +599,18 @@ def main():
                          "they produce most unsupported alerts)")
     ap.add_argument("--counties", default="", help="comma-separated FIPS, e.g. 48113")
     ap.add_argument("--renotify-hours", type=float, default=6.0)
-    ap.add_argument("--upstream-wave", action="store_true",
+    # On by default since 2026-10-10 (docs §5q). It is the only measured fix
+    # for the one unseen catastrophic flood (Kerr County 2025: Kerrville 2 h
+    # and Comfort 3 h ahead instead of 0), for +11 false pages statewide over
+    # 2.6 years and no change at all in Dallas County.
+    ap.add_argument("--upstream-wave", dest="upstream_wave", action="store_true", default=True,
                     help="also page a gauge when an official gauge upstream of it is in "
                          "moderate flooding and rising >= 6 ft in 3 h, even if its own "
                          "forecast has not tripped (docs §5q: +2 CRITICAL and +2 "
                          "fast-rising floods warned an hour ahead for 11 extra false "
-                         "pages statewide over 2.6 years). Off by default: a policy call")
+                         "pages statewide over 2.6 years). On by default")
+    ap.add_argument("--no-upstream-wave", dest="upstream_wave", action="store_false",
+                    help="page on the forecast alone (the pre-2026-10-10 behaviour)")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="a NEW long-horizon HIGH must hold this long before it "
                          "pages (0 = page on first sight). Never delays CRITICAL "

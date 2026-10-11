@@ -83,8 +83,9 @@ for an hour to confirm. Pages quote the probability and flag stale or dark
 gauges. The threshold is the main dial — `--dispatch-args "--min-probability
 0.30"` trades a little warning for fewer false alarms; measured trade-offs
 and the episode logic are in `docs/alerting.md`.
-`--dispatch-args "--upstream-wave"` also pages a gauge when an official gauge
-upstream of it is flooding and rising fast (off by default; measured cost in
+The dispatcher also pages a gauge when an official gauge upstream of it is
+flooding and rising fast (on by default since 2026-10-10;
+`--dispatch-args "--no-upstream-wave"` turns it off; measured cost in
 `docs/alerting.md`).
 
 ## After a retrain

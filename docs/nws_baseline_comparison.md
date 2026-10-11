@@ -22,8 +22,8 @@ The useful finding is narrower and more specific, and it's in §3.
 > **Superseded as the headline by §5l–§5p.** This section compares three
 > in-sample floods (v5 classifier, lead measured to the crest). The
 > unseen-time comparison over 304 floods at 336 gauges is §5p: the
-> dispatcher pages 92% of floods ≥ 1 h before onset (median 4 h, 46.9% false
-> alarms) against NWS river warnings' 67% before onset (median 11.8 h, 26.7%
+> dispatcher pages 92% of floods ≥ 1 h before onset (median 4 h, 47.9% false
+> alarms, with the §5q upstream-wave watch live since 2026-10-10) against NWS river warnings' 67% before onset (median 11.8 h, 26.7%
 > false). On v8 the same three events read 2.0 / 4.0 / 13.0 h to the crest
 > for the classifier, and 0 / 0 / 16 h before onset through the real
 > dispatcher (§5e) — NWS's FF.W was still earlier on Wimberley and Onion
@@ -168,7 +168,7 @@ Read this section before using any number above in a pitch.
    constantly would post infinite lead time and be worthless. False alarm
    rates are now compared on the same basis and with lead time attached
    (§5l, §5p): NWS river warnings 26.7% false (median lead 11.8 h), this
-   system's default pages 46.9% false (median lead 4 h). It over-warns
+   system's default pages 47.9% false (median lead 4 h). It over-warns
    relative to NWS; that is the price of paging more floods ahead of onset.
 4. **The products differ in kind.** FF.W means "flash flooding is imminent
    somewhere in this polygon." This model outputs a specific gauge's predicted
@@ -1638,12 +1638,16 @@ a sensitivity check) removes nearly all of that cost, and the gain survives:
 two more CRITICAL and two more fast-rising floods warned an hour ahead, for
 11 extra false pages statewide over 2.6 years.
 
-**Not shipped, deliberately.** The gain is two floods, and Kerrville and
-Comfort — the event that motivated the rule — are inside this same test set,
-so it is not independent confirmation. It is a candidate with a measured
-cost, recorded so the decision can be made with the numbers. Making it live
-needs each gauge's 3-hour rise in the statewide snapshot (a schema bump) and
-the rule in `scripts/33`. The model-side fix — upstream inputs expressed
+**Shipped 2026-10-10 (the 6 ft wave version).** It was held back at first
+because the gain is two floods, and Kerrville and Comfort — the event that
+motivated the rule — are inside this same test set, so it is not independent
+confirmation. It went live because it is the only measured remedy for the
+one unseen catastrophic flood, it costs 11 false pages statewide over 2.6
+years, and in Dallas County it changes nothing (7 of 9 floods paged ≥ 1 h
+ahead and 17 false pages either way; `data/combined_stream_dallas_tau_20261010.json`).
+The 6 ft threshold was a sensitivity check beside the pre-registered 3 ft
+one. The two warn the same floods, and 6 ft costs 17 fewer false pages:
+that choice was made on test data, and is disclosed as such. The model-side fix — upstream inputs expressed
 relative to the upstream gauge's own flood stages, so a record flood
 upstream reads as one — needs a dataset rebuild and retrain.
 
@@ -1692,9 +1696,9 @@ extrapolation limit, not a missing input. v9 is kept on the drive as
 
 What does reach Kerrville and Comfort ahead of onset is the dispatcher-level
 upstream-wave rule above (2 and 3 h) — routing, not forecasting — which is
-the remaining lever, with its measured cost. It is built and off by default:
-every forecast reports `upstream_wave`, and `scripts/33 --upstream-wave` pages
-on it (`docs/alerting.md`).
+the remaining lever, with its measured cost. It has been live since
+2026-10-10: every forecast reports `upstream_wave`, and `scripts/33` pages on
+it unless run with `--no-upstream-wave` (`docs/alerting.md`).
 
 ---
 
@@ -1706,9 +1710,10 @@ and an emergency manager would find that out immediately.
 The defensible framing is **specificity, not speed** — and as of §5p it
 has numbers behind it. On the same official gauges and the same 304 observed
 moderate floods over unseen time, the alert stream the dispatcher actually
-sends warns 92% of floods at least an hour before onset (NWS: 67% before
-onset), at a false alarm rate of 46.9% — or, at a stricter 50% probability
-threshold, 85% at 20.4% with a 2 h median lead (NWS: 26.7%). NWS warns far earlier when it does
+sends (forecast probability plus the §5q upstream-wave watch) warns 92% of
+floods at least an hour before onset (NWS: 67% before onset), at a false
+alarm rate of 47.9% — or, at a stricter 50% probability threshold, 86% at
+22.6% with a 2 h median lead (NWS: 26.7%). NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
 how likely the flood is: "34% chance of reaching moderate flood stage in
 3 hours at this gauge" is something no NWS product offers.
