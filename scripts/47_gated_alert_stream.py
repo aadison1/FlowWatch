@@ -232,35 +232,44 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years, sid=
             floor_ft = up_rate_floor(rule)
             if floor_ft is not None and up_flood is not None:
                 fire |= up_flood[floor_ft]
-            alerts = ep.episodes(fire, hours)
-            a = acc[(vname, floor)]
-            a["alerts"] += len(alerts)
-            a["events"] += len(events)
-            a["years"] += years
-            for a0, a1 in alerts:
-                if not any(a0 <= e1 and a1 >= e0 - LOOKAHEAD_H for e0, e1 in events):
-                    a["false"] += 1
-                    # What the false page was wrong by: the highest class the
-                    # river actually reached while the page could still have
-                    # come true, and how far below the moderate stage it
-                    # crested. A near-miss (river one class below) is a
-                    # different conversation with an EM than a page on a
-                    # quiet river.
-                    win = (hours >= a0) & (hours <= a1 + LOOKAHEAD_H)
-                    if win.any():
-                        a.setdefault("false_detail", []).append(
-                            (int(obs[win].max()), float(st[2] - np.nanmax(current[win])), sid))
-            for e0, e1 in events:
-                starts = [a0 for a0, a1 in alerts if a0 <= e1 and a1 >= e0 - LOOKAHEAD_H]
-                in_ev = (hours >= e0) & (hours <= e1)
-                peak = int(obs[in_ev].max()) if in_ev.any() else HIGH
-                # rise: hours from the last reading below action stage to onset
-                before = np.flatnonzero((hours < e0) & (obs < 1))
-                rise = float(e0 - hours[before[-1]]) if len(before) else np.nan
-                lead = float(e0 - min(starts)) if starts else np.nan
-                a.setdefault("events_detail", []).append((peak, rise, lead))
-                if starts:
-                    a["leads"].append(lead)
+            tally_stream(acc[(vname, floor)], fire, obs, events, st, current, hours, years, sid)
+
+
+def tally_stream(a, fire, obs, events, st, current, hours, years, sid=""):
+    """
+    Score one gauge's paging stream (`fire`, one bool per hourly run) into
+    accumulator `a`. Split out of score_combined so a paging rule that is not
+    a per-horizon severity rule (scripts/63's exceedance model) is scored by
+    exactly this code and not a copy of it.
+    """
+    alerts = ep.episodes(fire, hours)
+    a["alerts"] += len(alerts)
+    a["events"] += len(events)
+    a["years"] += years
+    for a0, a1 in alerts:
+        if not any(a0 <= e1 and a1 >= e0 - LOOKAHEAD_H for e0, e1 in events):
+            a["false"] += 1
+            # What the false page was wrong by: the highest class the
+            # river actually reached while the page could still have
+            # come true, and how far below the moderate stage it
+            # crested. A near-miss (river one class below) is a
+            # different conversation with an EM than a page on a
+            # quiet river.
+            win = (hours >= a0) & (hours <= a1 + LOOKAHEAD_H)
+            if win.any():
+                a.setdefault("false_detail", []).append(
+                    (int(obs[win].max()), float(st[2] - np.nanmax(current[win])), sid))
+    for e0, e1 in events:
+        starts = [a0 for a0, a1 in alerts if a0 <= e1 and a1 >= e0 - LOOKAHEAD_H]
+        in_ev = (hours >= e0) & (hours <= e1)
+        peak = int(obs[in_ev].max()) if in_ev.any() else HIGH
+        # rise: hours from the last reading below action stage to onset
+        before = np.flatnonzero((hours < e0) & (obs < 1))
+        rise = float(e0 - hours[before[-1]]) if len(before) else np.nan
+        lead = float(e0 - min(starts)) if starts else np.nan
+        a.setdefault("events_detail", []).append((peak, rise, lead))
+        if starts:
+            a["leads"].append(lead)
 
 
 def lead_summary(leads: list) -> dict:

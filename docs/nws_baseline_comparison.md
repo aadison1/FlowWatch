@@ -846,6 +846,11 @@ number attached: gridded basin rainfall is the prerequisite.** MRMS QPE
 QPF for the forecast side. The 12-hour lead at 79% detection visible even
 through a 17 km spatial error is the reason to expect that investment to pay.
 
+**Tested 2026-10-12 (§5r), and it does not pay.** Basin-average rainfall at
+1 km, observed and as a perfect six-hour forecast, warns no more floods at a
+matched false alarm rate; the "12 h at 79%" here was bought at a 94% watch
+false alarm rate, and a perfect basin total does not change that arithmetic.
+
 Until then the honest position is unchanged from §5e: on flash-prone gauges
 this system reports a flood at the moment it arrives, and says so.
 
@@ -1702,6 +1707,129 @@ it unless run with `--no-upstream-wave` (`docs/alerting.md`).
 
 ---
 
+## 5r. Is the paging rule at its ceiling? Three attempts to beat it, and what rainfall is worth
+
+*2026-10-12.* The shipped stream warns 92.4% of floods an hour ahead at a
+47.9% false alarm rate. Three independent attempts were made to beat that
+frontier — not to move along it by changing τ, but to warn more floods at
+the same false alarm rate. All three were scored by `scripts/47`'s own
+`tally_stream()` (split out for this so nothing is a copy), on the same 336
+NWS gauges, and the harness first reproduced the published stream exactly
+(583 pages, 279 false, 92.4%, 4 h) before anything new was trusted.
+
+**1. A model trained on the pager's actual question** (`scripts/63`).
+The shipped probability is read off the v8 height forecast, horizon by
+horizon. This trains a binary model directly on "will this gauge reach its
+moderate stage in the next six hours?", on official gauges, with the
+gauge's own stages as inputs (distance to each stage in feet and in
+stage-band units, hours to moderate at the current rise rate, each upstream
+gauge against *its* stages). Time split three ways — train to 2022-11, a
+tune year for early stopping and to choose the threshold by a criterion
+fixed in the code before test was looked at, then the unseen test period.
+**It is worse at every point of the curve**: at the threshold chosen on
+the tune year, 83.6% warned ≥ 1 h at 52.3% FAR, against 92.4% at 47.9%.
+7,753 flood-onset rows are too few to learn river dynamics that the height
+model learns from millions of ordinary hours.
+
+**2. That model as a veto on the shipped pages.** Page only when the
+shipped rule fires *and* the exceedance model gives at least v%. This does
+move the frontier slightly — at v = 0.5%, 92.8% warned at 46.8% FAR (vs
+92.4% / 47.9%); at v = 2% with τ = 20%, 91.1% at 40.0% (τ = 25% alone:
+91.4% at 43.0%). But both settings were picked by looking at the test
+set, the gain is 10–20 pages out of ~550, and on the tune year the veto
+cost detection (95.2% → 92.9%). **Not shipped**; it is a hint at most.
+
+**3. Rainfall, including a perfect forecast of it.** §5f concluded that
+rainfall at the gauge, or over its basin, was the prerequisite for warning
+time on fast creeks, and §7 4d made forecast rainfall (HRRR/QPF) the
+highest-value open item. Before building an HRRR archive (feasible:
+~41,000 runs/hour by byte-range, ~0.5 MB a run), its *ceiling* was
+measured: give the model the rain that actually fell in the next 1, 3 and
+6 hours. No real forecast can do better than that.
+
+Rain came from AORC (1 km, hourly), two ways: at the gauge and its
+upstream gauges' cells, and averaged over the gauge's NLDI basin (and the
+basin within 50 km of the gauge) — `scripts/64`, 347 official basins,
+2007–2025. The basin average is the physically right quantity and is not
+the same signal: over the Memorial Day 2015 storm it reads 6.52 in on the
+Blanco above Wimberley, against 3.26 in at the gauge cell.
+
+*In the exceedance model* (`scripts/63 --rain …`, 291 floods — the test
+period clipped to the end of AORC, 2025-12-31), share of floods warned
+≥ 1 h ahead, interpolated at a matched false alarm rate:
+
+| FAR | no rain | gauge rain, observed | gauge rain, **perfect forecast** | basin rain, observed | basin rain, **perfect forecast** | shipped rule |
+|---|---|---|---|---|---|---|
+| 50% | 83.1% | 82.2% | 84.9% | 81.7% | 77.7% | **93.2%** |
+| 55% | 86.5% | 87.8% | 88.5% | 85.6% | 83.2% | **93.6%** |
+| 60% | 91.2% | 91.7% | 91.4% | 89.1% | 87.3% | **93.8%** |
+
+No arm closes the gap to the shipped rule, and perfect basin rainfall is no
+better than observed basin rainfall. One flood is 0.34 points here; the
+differences between rain arms are a few floods either way, in no
+consistent direction.
+
+*In the height model that actually pages* (`scripts/66`, scripts/61's
+harness: v8's three height models refit on identical rows from 140
+official gauges, post-cutoff rows to 2025; two model seeds, 42 / 7):
+
+| | T+3h onset | T+3h flash onset (n=14) | T+6h onset | T+6h flash onset (n=73) | T+6h quiet false pages /10k | T+6h MAE (flood hours) |
+|---|---|---|---|---|---|---|
+| no rain | 0.781 / 0.771 | 0 / 0 | 0.639 / 0.631 | 9 / 9 | 1.8 / 1.7 | 0.108 (0.30 / 0.31) |
+| basin rain, observed | 0.801 / 0.817 | 2 / 1 | 0.709 / 0.684 | 16 / 15 | 3.4 / 3.3 | 0.104 (0.28 / 0.28) |
+| basin rain, perfect forecast | 0.843 / 0.830 | 6 / 5 | 0.763 / 0.760 | 23 / 22 | 4.2 / 5.2 | 0.096 (0.25 / 0.26) |
+| *perfect forecast, at no-rain's false page rate* | *0.784 / 0.807* | *3 / 4* | *0.644 / 0.615* | *14 / 11* | *1.8 / 1.7* | |
+
+("Flash" = the river below action stage now and at or above moderate at
+T+h — the floods rainfall exists to rescue.) A perfect rainfall forecast
+makes the height forecast genuinely better: 11% less error at T+6h, about
+15% less during floods, at both seeds. At the 20% threshold it pages far
+more onsets — and **2.3–3× as many false pages on quiet rivers**, because
+heavy rain that does not become a flood is much more common than heavy
+rain that does. Held to the same false page rate, **overall onset
+detection moves by −1.6 to +3.6 points across seeds and horizons** — noise
+around zero. What survives at both seeds is a small gain on flash onsets:
+3–4 more of 14 at T+3h, 2–5 more of 73 at T+6h.
+
+Why the ceiling is so low, in one number (pre-cutoff rows, official
+gauges): when a quiet river floods within six hours, ≥ 1 in fell in that
+window 61% of the time — but ≥ 1 in also falls in 0.5% of all no-flood
+hours, which are so much more numerous that a perfectly known inch of rain
+still means roughly a 0.1% chance of a flood at that gauge that hour.
+**Rain is necessary for a flash flood and nowhere near sufficient.** What
+decides it — soil moisture, where in the basin the cell sits, how fast it
+moves — is not in a rain total.
+
+### What this changes
+
+- **The shipped rule is close to the frontier this data supports.** Three
+  different models and rules landed on or inside it. The remaining false
+  pages are near-misses (86% with the river in minor flooding, a median
+  0.84 ft short), which is where a stage forecast's irreducible error sits.
+- **Forecast rainfall is not the unlock §5d/§5f/§7 said it was.** Even a
+  perfect one buys no overall detection at a fixed false alarm rate, only
+  a handful of flash floods; a real HRRR forecast, whose skill for
+  convective rain over a single basin is far below perfect, would buy a
+  fraction of that. It is no
+  longer the highest-value open item. It remains the only measured route
+  to *any* gain on flash onsets, and the place to spend effort if that one
+  category is the priority.
+- **What warns a headwater creek is a forecaster with radar.** At Hunt —
+  the Kerr County gauge with nothing upstream to route — NWS's Flash Flood
+  Warning came 1.8 h before onset and this system paged at onset
+  (`historical_event_validation.md`). Downstream, routing is what works
+  (§5q: Kerrville 2 h, Comfort 3 h). Saying that plainly in the pitch is
+  stronger than promising a rainfall feature that measurement says will
+  not deliver.
+
+Reproduce: `scripts/63_exceedance_model.py extract|train|stream [--rain
+none|past|oracle|basinpast|basin] [--end 2025-12-31 17:00]`,
+`scripts/64_basin_rainfall.py basins|aorc`, `scripts/66_rain_oracle_height_ablation.py
+[--seed 7]`. Results: `data/exceedance_stream*.json`,
+`data/rain_oracle_height_ablation*.json`.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -1815,10 +1943,14 @@ chance, unseen time, `data/combined_stream_dallas_v8.json`):
    median 2 h vs 10 h statewide, and statewide the fast gauges lose 0.468 of
    their detection from T+1h to T+6h while slow ones lose 0.053. What this
    opens instead: **ingest forecast rainfall (HRRR/QPF)**, the only route to
-   real 6-hour lead at flashy gauges, and **make horizon a per-gauge property
+   real 6-hour lead at flashy gauges (since measured: even a perfect one
+   adds little, §5r), and **make horizon a per-gauge property
    in the UI** rather than a global slider.
-4d. **Ingest gridded basin rainfall** (opened by §5f, and the highest-value
-   item on this list). MRMS QPE for observed rainfall and HRRR QPF for the
+4d. ~~**Ingest gridded basin rainfall**~~ **Measured 2026-10-12 (§5r) and
+   demoted.** Even a perfect basin-rainfall forecast warns no more floods at
+   a matched false alarm rate — only 3–4 of 14 more flash onsets at T+3h —
+   so HRRR/QPF is no longer the highest-value item. Original text: (opened
+   by §5f, and the highest-value item on this list). MRMS QPE for observed rainfall and HRRR QPF for the
    forecast side. §5f showed that even ASOS point rainfall a median of 17 km
    from the basin carries 12 hours of median lead at 79% detection on
    official-stage gauges — the signal is there and the spatial error is what

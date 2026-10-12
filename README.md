@@ -100,8 +100,10 @@ interval per station — rather than on beating NWS to the alert.
 covers only 2016 onward and about a third of gauges, and a controlled test with
 gridded 1 km rainfall (NOAA AORC) found no improvement — upstream gauge levels
 already carry the signal (§5g–§5h). Treat this as a system that forecasts floods
-from river dynamics; forecast rainfall is the route to more warning on
-flash-prone creeks, and is not in it.
+from river dynamics. Forecast rainfall would not change that much: tested
+with a *perfect* forecast (the rain that actually fell, averaged over each
+basin), it warns no more floods at the same false alarm rate and only a few
+more flash floods (§5r).
 
 Only 366 of the 800 gauges have flood stages designated by the NWS. The rest
 use stages estimated from the gauge's own history, which are far less

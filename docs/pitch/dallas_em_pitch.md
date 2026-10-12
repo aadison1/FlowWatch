@@ -88,8 +88,11 @@ has to work out which gauge, how high, and how sure.
 > Rise time predicts warning time. Buffalo Bayou in Harvey rose over about
 > five hours, and FlowWatch paged it 16 hours before moderate flooding (also
 > in-sample). A creek that rises in 90 minutes gives nothing to read six
-> hours out. The fix is forecast rainfall, not a better gauge model, and
-> this system doesn't use forecast rainfall yet.
+> hours out. I tested whether a rainfall forecast would fix that, using a
+> perfect one (the rain that actually fell over each basin): it warns no
+> more floods at the same false-alarm rate, because heavy rain that never
+> floods is far more common than rain that does. Creeks like this are what
+> NWS Flash Flood Warnings are for; FlowWatch sits beside them.
 
 ---
 
@@ -180,8 +183,10 @@ next 6 hours:
 ## Slide 10: Limits, said up front
 
 - **Not faster than NWS**, and no use where rain outruns the river (Wimberley, Hunt).
-- **No forecast rainfall yet.** That is the next step, and the only route to
-  more warning on flashy creeks.
+- **No forecast rainfall, by measurement.** Even a perfect rainfall forecast
+  warned no more floods at the same false-alarm rate (it adds a few flash
+  floods, and many more false pages). Flashy creeks stay NWS Flash Flood
+  Warning territory.
 - **13 of Dallas's 18 gauges use estimated flood stages.** They're marked
   "estimated" everywhere and never page by default.
 - **Not yet hosted.** It runs today on my laptop, and a pilot needs a hosted server.
@@ -214,5 +219,6 @@ next 6 hours:
 | Dallas: 7/9, 1 h, 65.4%, 17 false, 0 quiet, 82%, 1.1 ft, 10 of 17 White Rock; at 50%: 9 false, 5/9, 50% FAR | `scripts/47 --combined` → `data/combined_stream_dallas_v8.json` (verified 2026-10-09); `docs/nws_baseline_comparison.md` §6 |
 | Statewide (with upstream wave): 92.4% / 4 h / 47.9%; dial at 30% and 50%; 279 false, 4% quiet, 86% minor, 0.84 ft | `data/combined_stream_live.json` (ships in the runtime bundle; served at `/health`) |
 | NWS: 67% before onset, 11.8 h, 26.7% FAR | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json`; §5l |
+| Even a perfect rainfall forecast: no more floods warned at the same false-alarm rate; a few more flash floods; more false pages | `scripts/66` → `data/rain_oracle_height_ablation.json` / `_seed7.json` (`logs/66_rain_oracle*.log`); `scripts/63 --rain basin` → `data/exceedance_stream_basin_to20251231.json`; `docs/nws_baseline_comparison.md` §5r |
 | Probability calibration | `docs/figures/probability_calibration.csv` (`scripts/58`, `scripts/60`) |
 | Reliable horizon, White Rock Ck +4 h | live `/live/08057200` `max_reliable_horizon_h` (`scripts/32`) |

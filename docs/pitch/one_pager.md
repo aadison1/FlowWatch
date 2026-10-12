@@ -50,7 +50,7 @@ FlowWatch warned **92%** at least an hour before onset, median **4 h**, with
 **48%** false alarms. NWS river Flood Warnings: **67%** before onset, median
 **11.8 h**, **27%** false. NWS warns earlier when it warns.
 
-**Not yet:** no forecast rainfall, no SMS, never paged a real EM through a
+**Not yet:** no SMS, never paged a real EM through a
 flood, and not hosted (it runs on a laptop today).
 
 ## What I'm asking for

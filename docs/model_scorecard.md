@@ -98,7 +98,10 @@ four hours, and 65% of floods get three or more (`scripts/47 --combined`,
 prob20). NWS's river warnings, when they come, come at a median 11.8 h.
 That is what a gauge's own record can support: fast-rising creeks get a
 median one hour (60% warned at least an hour ahead), and Wimberley none
-(§5e). Forecast rainfall is the only route to more.
+(§5e). Forecast rainfall is not the way out either: measured 2026-10-12
+(§5r), even a *perfect* rainfall forecast warns no more floods at the same
+false alarm rate — it pages more on heavy rain that never floods — and adds
+only a few flash floods (3–4 of 14 at T+3h).
 
 **Confidence had been inflated by the class weighting, and is corrected.** v7
 stated 0.82 on HIGH+ calls that were right 0.73 of the time (T+1h). A
