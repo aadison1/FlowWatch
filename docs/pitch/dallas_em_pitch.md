@@ -24,6 +24,10 @@ Rules for whoever presents this:
 **FlowWatch: six-hour, gauge-level flood forecasts for Dallas County.**
 Aadi Soni · Dallas, TX
 
+Texas recorded more flood deaths than any other state from 1959 to 2019
+(Han & Sharif, 2021). NWS warnings cover areas; an emergency manager still
+has to work out which gauge, how high, and how sure.
+
 > I built a system that forecasts every river gauge in Texas six hours
 > ahead and pages when a flood becomes likely. I'm going to start with
 > where it failed.
@@ -201,6 +205,7 @@ next 6 hours:
 
 | Claim | Source in the repository |
 |---|---|
+| Texas: more flood deaths than any other state, 1959–2019 | Han, Z. & Sharif, H. O. (2021), "Analysis of Flood Fatalities in the United States, 1959–2019", *Water* 13(13):1871, [doi:10.3390/w13131871](https://doi.org/10.3390/w13131871). The 1,069-death figure is AP's reporting of the study (July 2025); check it in the paper before quoting |
 | Kerr County 2025 replay, NWS warning times | `scripts/34 --events unseen --nws` → `data/alert_replay_kerr2025_v8.json`; `docs/historical_event_validation.md`; re-run 2026-10-09: `logs/test_4_2_replay.log` |
 | Model forecast at Kerrville (5.4 ft at +3h, Hunt 25.9 ft rising 17.9 ft) | `scripts/62_kerr_forecast_trace.py` → `logs/62_kerr_forecast_trace.log` |
 | Upstream-wave rule (+11 false, +2/+2 warned) | `logs/47_upstream_wave.log`; `docs/nws_baseline_comparison.md` §5q |
