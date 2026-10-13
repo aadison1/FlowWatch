@@ -145,10 +145,20 @@ level: the worst case went from reading HIGH+ for 27.4% of its record to 1.4%,
 and spurious HIGH+ labelling across all estimated gauges fell 0.687% → 0.498%.
 
 Still much weaker than official stages, and still flagged `estimated`
-everywhere they surface. On unseen time v7 reaches HIGH F1 0.73 there at
-T+1h (official: 0.87), but CRITICAL recall is still only 0.48 (official:
-0.83) at precision 0.91 — near-record events at estimated gauges are missed
-about half the time, retrain or not.
+everywhere they surface. Two different questions, with very different
+answers (unseen time, 355 estimated gauges, `scripts/57`):
+
+- *Does the forecast see the river cross its estimated stage?* Yes, now.
+  The shipped rule (flood class of the v8 height forecast) reaches CRITICAL
+  recall 0.97 / 0.92 / 0.83 at T+1/3/6h (F1 0.977 / 0.934 / 0.879; HIGH F1
+  0.948 / 0.870 / 0.770). Its margin over persistence is thin here — 0.019
+  CRITICAL F1 at T+6h — so most of that is the river staying where it is.
+  The often-quoted "CRITICAL recall 0.48" was v7's classifier, which has
+  not set severity since 2026-10-07.
+- *Is the estimated stage where flooding actually starts?* Often not:
+  HIGH+ F1 0.461 against real NWS stages (above). That is the weakness, it
+  cannot be fixed from a stage record, and it is why estimated gauges never
+  page by default.
 
 **Almost half of pages are false alarms — but nearly all are near-misses.**
 47.9% of the dispatcher's pages at its default settings are not followed by

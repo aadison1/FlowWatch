@@ -212,7 +212,9 @@ Weak categories in v5, all disclosed rather than averaged away:
 - `nws_spatial` (15 gauges, `scripts/23`): HIGH F1 0.59 at T+1h falling to
   0.21 at T+6h, on 184 HIGH hours — small-sample and noisy.
 - CRITICAL recall at estimated-threshold gauges is ~0.47 at T+1h, i.e. about
-  half of near-record events are missed there.
+  half of near-record events are missed there. *(v5/v7 classifier. Since
+  v8 severity comes from the height forecast: 0.97 at T+1h, 0.83 at T+6h
+  against the estimated stages themselves — `scripts/57`, scorecard.)*
 
 Two memory fixes in `scripts/13` were needed before this run would complete
 at all — the first two attempts were SIGKILLed during CV after ~30 minutes:
