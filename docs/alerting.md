@@ -33,20 +33,25 @@ clearing.
 
 ## Expected volume — measured, not guessed
 
-From `scripts/47 --combined` (§5p) — the stream this dispatcher sends with
-its defaults (page at a 20% chance of moderate flooding; CRITICAL at 20% of
-major; official gauges only; one-hour confirmation from 4 h out), at NWS's
-336 official-stage gauges over unseen time:
+From `scripts/47 --combined` (§5p, §5q) — the stream this dispatcher sends
+with its defaults (page at a 20% chance of moderate flooding; CRITICAL at 20%
+of major; the upstream-wave watch on; official gauges only; one-hour
+confirmation from 4 h out), at NWS's 336 official-stage gauges over unseen
+time (`data/combined_stream_live.json`, key `live_prob20upf6_floor25`):
 
-- **0.68 alert episodes per gauge per year**, of which **0.32 are false**
-  (false alarm rate 46.9%)
+- **0.69 alert episodes per gauge per year**, of which **0.33 are false**
+  (false alarm rate 47.9%)
 - **92% of moderate-or-worse floods paged at least an hour before onset**,
-  65% at least three hours; median lead 4 h
-- `--min-probability 0.30`: 37.0% false, 89% an hour ahead, median lead 3 h;
-  `0.50`: 20.4% false, 85% an hour ahead, median lead 2 h
-- of the false pages, 1% come on a quiet river and 88% with the river in
-  minor flooding, a median 0.78 ft short of the moderate stage — near-misses,
-  not fabrications
+  65% at least three hours; median lead 4 h (88% of major floods, 98% of
+  slow-rising and 64% of fast-rising ones at least an hour ahead)
+- `--min-probability 0.30`: 38.4% false, 90% an hour ahead, median lead 3 h;
+  `0.50`: 22.6% false, 86% an hour ahead, median lead 2 h
+- of the 279 false pages, 4% come on a quiet river (almost all upstream-wave
+  pages, which fire before the local river moves; 1% from the forecast alone)
+  and 86% with the river in minor flooding, a median 0.84 ft short of the
+  moderate stage — near-misses, not fabrications
+- `--no-upstream-wave` (forecast only): 46.9% false, 91.8% an hour ahead,
+  0.68 episodes per gauge-year
 - for comparison, NWS's moderate+ river warnings at the same gauges: 0.32
   per gauge-year, 26.7% false, 67% of floods warned before onset, median
   lead 11.8 h

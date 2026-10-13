@@ -259,7 +259,7 @@ maintenance has caught.
 | Statewide snapshot unversioned | an older cache served silently missing fields |
 | Horizon profile gated on the gauge's own onset count | rejected exactly the rare gauges the feature exists for |
 | Estimated stages placed below the gauge's own everyday level | one gauge read HIGH+ for 27.4% of its record; real flooding is ~0.5% |
-| `GaugeReading` capped height at 600 ft | 41 gauges reporting water-surface *elevation* returned 500; widening the bound instead produced a confident wrong answer (762.94 ft in → 199.10 ft out, NONE, 93% confidence) |
+| `GaugeReading` capped height at 600 ft | 41 gauges reporting water-surface *elevation* returned 500; widening the bound instead produced a confident wrong answer (762.94 ft in → 199.10 ft out, NONE, 93% confidence). Since 2026-10-12 those gauges are re-referenced and forecast (`scripts/65`) |
 | Class weights documented, never applied | CRITICAL recall 0.55 at T+6h; fixed in v7 |
 | `scripts/20` treated as "unseen" | every published F1 ~0.1 high; holdout now quoted |
 | Confidence read off class-weighted probabilities | v7 overstated HIGH+ confidence by ~0.09 |

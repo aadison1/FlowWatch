@@ -100,6 +100,12 @@ severe language, and somewhat before NWS's own river-gauge product.**
 That is a real but much narrower claim than "6 hours of warning before NWS,"
 and it is the only version supported by this data.
 
+> **v5, in-sample, superseded.** Through today's v8 pager, measured to
+> moderate-flood *onset*, Wimberley 2015 and Onion Creek 2013 are paged at
+> onset — 0 h (§5e; `data/alert_replay_v8_prob20_20261009.json`) — so this
+> section's "beat FL.W" no longer describes the shipped system. The
+> population-level comparison against NWS is §5l–§5p.
+
 ---
 
 ## 4. Per-event detail
