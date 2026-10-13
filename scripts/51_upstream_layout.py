@@ -38,6 +38,8 @@ DATASET_DIR = Path("data/processed/forecast_dataset")
 IV_DIR = Path("data/raw/usgs_iv")
 UPSTREAM_FILE = Path("data/raw/nhd/upstream_pairs.json")
 OUT_FILE = Path("data/raw/upstream_training_layout.csv")
+DATUM_DIR = Path("data/processed/forecast_dataset_datum")
+DATUM_FILE = Path("data/raw/datum_offsets.csv")
 MAX_UPSTREAM = 3
 
 
@@ -50,9 +52,15 @@ def series_exists(up_id: str) -> bool:
 def main() -> int:
     pairs_all = json.loads(UPSTREAM_FILE.read_text())
     rows = []
-    for f in sorted(DATASET_DIR.glob("*.parquet")):
-        if f.name.startswith("."):
-            continue
+    files = {f.stem.lstrip("0"): f for f in sorted(DATASET_DIR.glob("*.parquet")) if not f.name.startswith(".")}
+    # Elevation-datum gauges served re-referenced (scripts/65): their slots
+    # are read off the rows they are served like, replacing any main-dataset file
+    if DATUM_FILE.exists():
+        offs = pd.read_csv(DATUM_FILE, dtype={"station_id": str})
+        for r in offs[offs["serve_shifted"].astype(bool)].itertuples():
+            sid_ = r.station_id.zfill(8) if len(r.station_id) <= 8 else r.station_id.zfill(10)
+            files[r.station_id] = DATUM_DIR / f"{sid_}.parquet"
+    for f in sorted(files.values()):
         sid = f.stem
         stripped = sid.lstrip("0") or sid
         pairs = pairs_all.get(stripped, pairs_all.get(sid, []))[:MAX_UPSTREAM]

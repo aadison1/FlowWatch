@@ -108,8 +108,11 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   official-stage gauges page."
 - **Brownsville** (Resaca del Rancho Viejo, North Main Drain) has recently
   read CRITICAL/LOW off estimated stages with sub-foot bands. Same answer.
-- **Elevation-datum gauges** (41, mostly small East and Central Texas
-  creeks; none are the Hill Country main stems) show as unsupported. "They report elevation, not stage; we refuse rather than guess."
+- **Elevation-datum gauges** (44, incl. 7 official Brazos Valley creeks)
+  read in feet of elevation (e.g. Carters Ck ~240 ft). "They report
+  elevation, not stage; the model reads them re-referenced, measured to beat
+  persistence at 42 of 45 — but none of the official ones has flooded to
+  moderate since the training cutoff, so their paging is untested."
 - If asked "do you warn before NWS?": **No.** NWS warns earlier when it
   warns (median 11.8 h vs our 4 h). We warn more floods, at a stated
   probability, per gauge.

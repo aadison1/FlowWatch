@@ -292,6 +292,85 @@ def load_static_features() -> Dict[str, dict]:
 STATIC_FEATURES = load_static_features()
 
 
+def load_datum_offsets() -> Dict[str, float]:
+    """
+    {station: D ft} for the gauges that report water-surface ELEVATION
+    (scripts/65). The model has never seen a reading above 200 ft, so for
+    these the whole input vector is re-referenced — every height-valued
+    input less D, which makes the gauge read like ordinary stage — while the
+    reading, the stages and every output stay in the gauge's own datum.
+    v8 forecasts the change in height, so nothing downstream of the model
+    needs to know. Measured before serving: on unseen time the re-referenced
+    gauges forecast to 0.019 ft at T+1h (persistence 0.030) and beat
+    persistence at 42 of 45. Missing file -> those gauges are refused, as
+    before.
+    """
+    import pandas as pd
+    path = DATA_DIR / "raw" / "datum_offsets.csv"
+    try:
+        df = pd.read_csv(path, dtype={"station_id": str})
+    except (OSError, ValueError):
+        print(f"[datum] {path} missing — elevation-datum gauges will be refused (run scripts/65)")
+        return {}
+    df = df[df["serve_shifted"].astype(bool)]
+    return {_norm_sid(r.station_id): float(r.offset_ft) for r in df.itertuples()}
+
+
+DATUM_OFFSETS = load_datum_offsets()
+
+# Every model input measured in feet of water level at THIS gauge. Anything
+# else — rates, ranges, depth above a stage, percentile ranks, other gauges'
+# levels — is a difference or a ratio, unchanged by a constant shift.
+_DATUM_HEIGHT_INPUTS = (
+    ["current_height", "max_12h", "max_24h", "max_48h", "min_12h", "min_24h",
+     "hist_p10", "hist_p25", "hist_p50", "hist_p75", "hist_p90", "hist_mean",
+     "action_stage", "minor_stage", "moderate_stage", "major_stage"]
+    + [f"height_lag_{lag}h" for lag in (1, 2, 3, 6, 12, 24, 36, 48)]
+)
+
+
+def datum_offset(station_id: str) -> float:
+    return DATUM_OFFSETS.get(_norm_sid(station_id), 0.0)
+
+
+def to_model_datum(feats: dict, station_id: str) -> dict:
+    """
+    The input vector as the model was trained to read this gauge: unchanged
+    for ordinary gauges; for an elevation-datum gauge, every height-valued
+    input less its offset, exactly as scripts/65 built its rows. An upstream
+    slot holding the gauge's OWN height (scripts/12's fallback, which is what
+    the training rows hold there) is shifted too; a real upstream gauge's
+    reading is that gauge's own quantity and is not. A stage NWS never set
+    is 0.0 as a feature (training's fillna) and stays 0.0.
+    """
+    D = datum_offset(station_id)
+    if not D:
+        return feats
+    out = dict(feats)
+    cur = feats.get("current_height")
+    for k in _DATUM_HEIGHT_INPUTS:
+        v = out.get(k)
+        if v is None or (k.endswith("_stage") and v == 0.0):
+            continue
+        out[k] = float(v) - D
+    out["log_height"] = math.log1p(max(0.0, out["current_height"]))
+    for k in (1, 2, 3):
+        hk = f"up{k}_height"
+        if cur is not None and out.get(hk) == cur:            # own-height fallback slot
+            for c in (hk, f"up{k}_max_6h", f"up{k}_max_24h"):
+                if out.get(c) is not None:
+                    out[c] = float(out[c]) - D
+    return out
+
+
+def in_model_domain(station_id: str, height_ft) -> bool:
+    """is_within_model_domain() for this gauge, after any datum re-referencing."""
+    try:
+        return is_within_model_domain(float(height_ft) - datum_offset(station_id))
+    except (TypeError, ValueError):
+        return False
+
+
 def load_upstream_layout() -> Optional[Dict[str, list]]:
     """scripts/51's record of the upstream slots training used; None (and a
     loud warning) when absent, in which case slots follow pair order."""
@@ -1010,12 +1089,19 @@ def _train_module():
     return _TRAIN_MODULE
 
 
-def _bundle_height(model, X_sc, current: float) -> float:
+def _bundle_height(model, X_sc, current: float, datum_offset_ft: float = 0.0) -> float:
     """A height model's output as an absolute height in feet — the API's
-    copy of scripts/13 predict_height(), which every offline script uses."""
+    copy of scripts/13 predict_height(), which every offline script uses.
+
+    `current` is the reading in the gauge's own datum. A delta bundle adds
+    the forecast change to it, so a re-referenced gauge (to_model_datum)
+    needs nothing more; an absolute bundle forecasts in the re-referenced
+    frame, so the offset goes back on."""
     pred = float(model.predict(X_sc)[0])
     if (BUNDLE or {}).get("height_target", "absolute") == "delta":
         pred += float(current)
+    else:
+        pred += float(datum_offset_ft)
     return pred
 
 
@@ -1254,7 +1340,7 @@ def run_forecast(
     reporting normally.
     """
     now = _utcnow()
-    if not is_within_model_domain(reading.current_height_ft):
+    if not in_model_domain(reading.station_id, reading.current_height_ft):
         # 41 Texas gauges report elevation (Guadalupe Rv abv Kerrville reads
         # ~1621 ft). They are excluded from the training set by scripts/12, so
         # the model has no basis for them at all.
@@ -1317,9 +1403,10 @@ def run_forecast(
     if BUNDLE is not None:
         feat_cols = BUNDLE["feature_cols"]
         scaler    = BUNDLE["scaler"]
-        X = np.array([[feats.get(c, 0.0) or 0.0 for c in feat_cols]], dtype=np.float32)
+        model_feats = to_model_datum(feats, reading.station_id)
+        X = np.array([[model_feats.get(c, 0.0) or 0.0 for c in feat_cols]], dtype=np.float32)
         X_sc = scaler.transform(X)
-        X_h = _height_inputs(X_sc, feats, reading.station_id)
+        X_h = _height_inputs(X_sc, model_feats, reading.station_id)
 
         for h in BUNDLE["forecast_horizons"]:
             valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1329,16 +1416,16 @@ def run_forecast(
             # older bundles predict absolute height. _bundle_height() is the
             # one place that knows which.
             reg_model = BUNDLE["horizon_models_reg"].get(h)
-            pred_h    = (_bundle_height(reg_model, X_h, reading.current_height_ft)
+            pred_h    = (_bundle_height(reg_model, X_h, reading.current_height_ft, datum_offset(reading.station_id))
                          if reg_model else reading.current_height_ft)
 
             # Quantile: confidence interval. Ordering/containment is enforced
             # below, once pred_h is final (the LSTM blend can still change it).
             q10_model = BUNDLE["horizon_models_q10"].get(h)
             q90_model = BUNDLE["horizon_models_q90"].get(h)
-            ci_low    = (_bundle_height(q10_model, X_h, reading.current_height_ft)
+            ci_low    = (_bundle_height(q10_model, X_h, reading.current_height_ft, datum_offset(reading.station_id))
                          if q10_model else pred_h * 0.9)
-            ci_high   = (_bundle_height(q90_model, X_h, reading.current_height_ft)
+            ci_high   = (_bundle_height(q90_model, X_h, reading.current_height_ft, datum_offset(reading.station_id))
                          if q90_model else pred_h * 1.1)
 
             # Classification: severity. Kept separate from the reconciliation
@@ -2858,9 +2945,9 @@ def list_stations(
             # and scripts/12 excludes it from training. The API refuses a
             # forecast for it (422) rather than extrapolating, so say so here
             # instead of listing it as though it were serviceable.
-            "live":         is_within_model_domain(meta.get("action_stage", 0.0)),
+            "live":         in_model_domain(sid, meta.get("action_stage", 0.0)),
             "unsupported_reason": (
-                None if is_within_model_domain(meta.get("action_stage", 0.0))
+                None if in_model_domain(sid, meta.get("action_stage", 0.0))
                 else "reports water-surface elevation; outside the model's "
                      "trained range, so no forecast is produced"
             ),

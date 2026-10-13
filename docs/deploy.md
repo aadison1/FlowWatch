@@ -15,9 +15,10 @@ building. The first statewide sweep takes 1–5 min (measured 2026-10-08;
 it was ~20 min in September). Until it lands the dispatcher logs "statewide
 sweep not fresh yet", and if the disk cache is from before a long shutdown,
 `scripts/49` shows statewide freshness as a WARN ("first sweep since start
-running"), not a FAIL. Both are expected. Each sweep logs "35 refused by
-design (elevation datum)": those gauges report water-surface elevation and
-get no forecast on purpose.
+running"), not a FAIL. Both are expected. Since 2026-10-12 the
+elevation-datum gauges are forecast (re-referenced, `scripts/65`), so a sweep
+should log close to 0 refused; a jump back to ~40 means
+`data/raw/datum_offsets.csv` is missing from the bundle.
 
 ## Where it can run
 

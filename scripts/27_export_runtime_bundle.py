@@ -45,6 +45,10 @@ FILES = [
     # Required for the same reason: which upstream gauge fills each slot as
     # training filled it (scripts/51).
     (DATA_DIR / "raw/upstream_training_layout.csv",            "data/raw/upstream_training_layout.csv",            True),
+    # Required: the per-gauge datum offsets that let the 44 elevation-datum
+    # gauges be forecast at all (scripts/65); station_static_features.csv
+    # holds their constants in their own datum and assumes this file.
+    (DATA_DIR / "raw/datum_offsets.csv",                       "data/raw/datum_offsets.csv",                       True),
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
     (DATA_DIR / "holdout_validation.json",                     "data/holdout_validation.json",                     False),
     (DATA_DIR / "combined_stream_live.json",                   "data/combined_stream_live.json",                   False),

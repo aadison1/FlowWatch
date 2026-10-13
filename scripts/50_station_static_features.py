@@ -29,7 +29,11 @@ import numpy as np
 import pandas as pd
 
 DATASET_DIR = Path("data/processed/forecast_dataset")
+DATUM_DIR   = Path("data/processed/forecast_dataset_datum")
+DATUM_FILE  = Path("data/raw/datum_offsets.csv")
 OUT_FILE    = Path("data/raw/station_static_features.csv")
+# height-valued constants: re-referenced gauges store these in their own datum
+HEIGHT_STATIC = ["hist_p10", "hist_p25", "hist_p50", "hist_p75", "hist_p90", "hist_mean"]
 
 # Constant per station in training, and not derivable live from the reading
 # or from flood_stages.csv. (Stages, coordinates, region flags and the
@@ -51,6 +55,22 @@ def main() -> int:
             if n > 1:
                 varying.setdefault(c, []).append(f.stem)
         rows.append({"station_id": f.stem, **{c: d[c].iloc[0] for c in STATIC}})
+    # Elevation-datum gauges (scripts/65): their constants come from the
+    # re-referenced rows, put back in the gauge's own datum so the API holds
+    # every height in one datum and shifts the whole input vector at once.
+    # They replace any main-dataset row, which saw only the readings < 200 ft.
+    if DATUM_FILE.exists():
+        offs = pd.read_csv(DATUM_FILE, dtype={"station_id": str})
+        offs = offs[offs["serve_shifted"].astype(bool)]
+        for r in offs.itertuples():
+            sid = r.station_id.zfill(8) if len(r.station_id) <= 8 else r.station_id.zfill(10)
+            d = pd.read_parquet(DATUM_DIR / f"{sid}.parquet", columns=STATIC)
+            row = {c: d[c].iloc[0] for c in STATIC}
+            for c in HEIGHT_STATIC:
+                row[c] = float(row[c]) + float(r.offset_ft)
+            rows = [x for x in rows if x["station_id"].lstrip("0") != r.station_id]
+            rows.append({"station_id": sid, **row})
+        print(f"  {len(offs)} elevation-datum gauges from {DATUM_DIR} (scripts/65)")
     out = pd.DataFrame(rows)
     OUT_FILE.write_text(out.to_csv(index=False))
     print(f"✓ {len(out)} stations -> {OUT_FILE}")

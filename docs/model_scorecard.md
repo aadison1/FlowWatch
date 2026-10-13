@@ -188,24 +188,9 @@ regional recalibration; the alert count has not been re-measured on the new stag
   the live system's accuracy before that date was never what this page
   reports, and was never measured.
 
-- **Whether the 41 elevation-datum gauges could be modelled at all.**
-  `scripts/12` discards any reading above 200 ft, on the grounds that a gauge
-  reporting water-surface elevation is a different quantity from stage above a
-  local datum — 1.4M readings, 39 gauges losing their entire record. That is a deliberate modelling choice, not an
-  oversight, and changing the training feature space deserves its own ablation
-  rather than an assumption. Today those gauges are refused with a 422 and
-  marked unsupported rather than answered badly. Which ones they are
-  matters: 6 have official NWS stages, all Brazos Valley creeks (Carters,
-  Mathis, Grassy, New Year, Caney, Hurricane Bayou); the rest are estimated
-  East and Central Texas creeks plus one short-record Guadalupe gauge above
-  Kerrville. The Hill Country main stems — Guadalupe at Hunt, Kerrville and
-  Comfort, the Blanco through Wimberley — all report stage and are served.
 - **Out-of-sample performance on the three named events.** They predate the
   cutoff, so those lead times are optimistic. The genuinely unseen numbers
   are `scripts/45`/`57` (severity) and `scripts/47 --combined` (pages).
-- **Whether basin-average rainfall would help.** Point rainfall demonstrably
-  does not (below), but rain at the outlet is the wrong quantity and the right
-  one is untested.
 
 ---
 
@@ -214,6 +199,27 @@ regional recalibration; the alert count has not been re-measured on the new stag
 Worth recording, because most of this document is caveats and it would give a
 skewed impression to omit the audits that found nothing wrong.
 
+- **Elevation-datum gauges can be forecast, and now are** (2026-10-12,
+  `scripts/65`). 44 gauges report water-surface elevation (above 200 ft), which
+  training discards, and the API used to refuse them — 7 with official NWS
+  stages, all Brazos Valley creeks (Carters, Mathis, Grassy, New Year, Caney,
+  Hurricane Bayou; plus Little Bernard Ck, which reads below 200 ft and was
+  always served). Their stages share the readings' datum, so each gauge is
+  re-referenced by one constant (just below its usual low reading) for the
+  model's inputs only; v8 forecasts the change in height, and readings,
+  stages and every output stay in the gauge's own datum. Measured before
+  serving, on unseen time, rows built by `scripts/12`'s own builder: height
+  error 0.019 ft at T+1h (persistence 0.030) and 0.120 at T+6h (0.152),
+  beating persistence at 42 of 45 gauges (Grassy Ck, official, is one of the
+  three, by 0.003 ft). **None of the 7 official ones reached moderate stage
+  after the cutoff, so their paging is unvalidated**; their moderate stages
+  sit well above anything in their records, so they will rarely page.
+- **Basin-average rainfall — even a perfect forecast of it — does not buy
+  warnings** (2026-10-12, §5r). Rain averaged over each gauge's basin, as
+  observed and as the rain that actually fell in the next six hours, warns
+  no more floods at a matched false alarm rate. It improves height error at
+  T+6h by 11% and adds a few flash floods (3–4 of 14 at T+3h), while paging
+  far more on heavy rain that never floods.
 - **Gridded rainfall does not improve the model.** A seeded ablation (same
   stations, rows, split; only the precipitation source differing) puts every
   delta inside the arms' own noise at both T+1h and T+6h. The likely reason is
