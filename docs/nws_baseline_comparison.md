@@ -1830,6 +1830,39 @@ none|past|oracle|basinpast|basin] [--end 2025-12-31 17:00]`,
 
 ---
 
+## 5s. Would more training rows help the height forecast? (2026-10-12)
+
+v8's height models were fit on scripts/13's 8% row sample, short-record
+`calibrated_recent` gauges included. `scripts/67` refits them (v8's
+parameters, change-in-height target) on identical stations and test rows —
+131 gauges: 80 random plus every `calibrated_recent` one — three ways: A 8%
+(what v8 had), B 24% (A's rows are a subset of B's), C 8% plus every row of
+the short-record gauges. One seed. Post-cutoff test rows:
+
+| | T+1h MAE (flood hours) | T+6h MAE (flood hours) | official T+6h MAE | short-record T+6h MAE | onset recall at A's quiet false page rate, T+1h / T+6h |
+|---|---|---|---|---|---|
+| A 8% (v8) | 0.0213 (0.088) | 0.1192 (0.931) | 0.0952 | 0.1211 | 0.699 / 0.491 |
+| B 24% | 0.0203 (0.094) | 0.1200 (0.879) | 0.0925 | 0.1269 | 0.783 / 0.545 |
+| C 8% + short records in full | 0.0204 (0.094) | 0.1192 (0.889) | 0.0952 | 0.1210 | 0.771 / 0.478 |
+
+**Mixed, leaning positive, not decisive.** Three times the data leaves
+overall error flat, improves flood-hour error at T+6h by 6% and official
+gauges by 3%, and raises onset recall at a matched false page rate by 5
+points at T+6h (21 of 387 onsets) — about 2.5× the seed-to-seed spread
+seen in §5q, on one seed. It also makes short-record gauges *worse* at T+6h
+and flood hours worse at T+1h. Giving only the short-record gauges their
+full record (C) helps them at T+1h and nothing else.
+
+**Not retrained before the 2026-10-18 deadline.** A 24% fit is ~3× v8's
+7.6M rows, which does not fit this 8 GB machine without external-memory
+training, and every published number (stream, calibration, figures, pitch)
+would have to be re-derived on it. It is the first post-deadline candidate:
+re-run `scripts/67` at a second seed, then, if the onset gain holds, a
+24% external-memory retrain of the height models only (scripts/56) and the
+scripts/43 post-retrain chain.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
