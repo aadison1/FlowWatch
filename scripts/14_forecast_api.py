@@ -363,6 +363,26 @@ def to_model_datum(feats: dict, station_id: str) -> dict:
     return out
 
 
+def _stages_in_domain(station_id: str, meta: dict) -> bool:
+    """
+    Whether /stations should list a gauge as servable, judged from its stages
+    (no reading is at hand there). The lowest stage NWS actually set is
+    used; a gauge with none set says nothing about its datum and is listed
+    as servable. A missing action stage used to read as "reports
+    water-surface elevation" — Neches Rv at Beaumont and Williamson Ck in
+    Austin were labelled unsupported while being forecast every sweep.
+    """
+    vals = []
+    for k in ("action_stage", "minor_stage", "moderate_stage", "major_stage"):
+        v = meta.get(k)
+        try:
+            if v is not None and not math.isnan(float(v)):
+                vals.append(float(v))
+        except (TypeError, ValueError):
+            continue
+    return in_model_domain(station_id, min(vals)) if vals else True
+
+
 def in_model_domain(station_id: str, height_ft) -> bool:
     """is_within_model_domain() for this gauge, after any datum re-referencing."""
     try:
@@ -2957,9 +2977,9 @@ def list_stations(
             # and scripts/12 excludes it from training. The API refuses a
             # forecast for it (422) rather than extrapolating, so say so here
             # instead of listing it as though it were serviceable.
-            "live":         in_model_domain(sid, meta.get("action_stage", 0.0)),
+            "live":         _stages_in_domain(sid, meta),
             "unsupported_reason": (
-                None if in_model_domain(sid, meta.get("action_stage", 0.0))
+                None if _stages_in_domain(sid, meta)
                 else "reports water-surface elevation; outside the model's "
                      "trained range, so no forecast is produced"
             ),

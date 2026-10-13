@@ -91,3 +91,11 @@ def test_forecast_is_served_in_the_gauges_own_datum(datum_gauge, monkeypatch, ta
         assert 230.0 < hf.predicted_height_ft < 300.0, (target, hf.predicted_height_ft)
         lo, hi = hf.confidence_interval_ft["low"], hf.confidence_interval_ft["high"]
         assert lo <= hf.predicted_height_ft <= hi
+
+
+def test_stations_listing_judges_datum_by_the_stages_nws_set(datum_gauge):
+    api = datum_gauge
+    assert api._stages_in_domain(DATUM_SID, STAGES_ELEV)                       # re-referenced
+    assert not api._stages_in_domain("00000001", STAGES_ELEV)                  # true elevation gauge, no offset
+    assert api._stages_in_domain("00000001", {"action_stage": None, "moderate_stage": 15.0})
+    assert api._stages_in_domain("00000001", {"action_stage": float("nan")})   # nothing set: servable
