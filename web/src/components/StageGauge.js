@@ -203,7 +203,7 @@ export default function StageGauge({ forecast, hour }) {
             className="num"
             style={{ fontSize: 11, color: ci.adjusted ? 'var(--warn)' : 'var(--silt-dim)' }}
             title={ci.adjusted
-              ? 'The quantile models crossed for this prediction, so the interval was widened to contain it. Treat the range as unreliable.'
+              ? 'The quantile models crossed, or missed this forecast by more than a tenth of their own width, so the interval was widened to contain it. Treat the range as unreliable.'
               : '80% confidence interval for the forecast height'}
           >
             {ci.adjusted ? 'range unreliable ' : '80% CI '}

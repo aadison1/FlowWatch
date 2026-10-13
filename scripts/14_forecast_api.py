@@ -1521,11 +1521,20 @@ def run_forecast(
             # Widening rather than narrowing keeps this fail-safe: a broken
             # quantile pair yields a wide interval, and the ci_penalty just
             # below then correctly collapses the confidence score.
-            ci_crossed  = ci_low > ci_high
+            crossing    = max(0.0, ci_low - ci_high)
             ci_low, ci_high = min(ci_low, ci_high), max(ci_low, ci_high)
             spread_lo, spread_hi = ci_low, ci_high          # before widening
-            ci_excluded = not (ci_low <= pred_h <= ci_high)
+            outside     = max(0.0, ci_low - pred_h, pred_h - ci_high)
             ci_low, ci_high = min(ci_low, pred_h), max(ci_high, pred_h)
+            # The repair always happens; it is only REPORTED when it is
+            # material. On a quiet river the band is ~0.02 ft wide and the
+            # point forecast lands a few thousandths outside it at ~1 hour in
+            # 5 (measured live 2026-10-12) — below the 0.01 ft the dashboard
+            # prints, so flagging it "range unreliable" was noise. A real
+            # crossing (Trinity at Dallas, 32.27 vs 15.55 ft) still flags.
+            ci_tol      = max(0.01, 0.1 * (spread_hi - spread_lo))
+            ci_crossed  = crossing > ci_tol
+            ci_excluded = outside > ci_tol
 
             if height_rule and not severity_escalated:
                 # The forecast's own probability of the class it reports —
@@ -1536,7 +1545,10 @@ def run_forecast(
             else:
                 ci_width  = ci_high - ci_low
                 # Shrink confidence if CI is wide relative to current height
-                ci_penalty = min(30.0, ci_width / max(0.1, reading.current_height_ft) * 30.0)
+                # scaled by the stage, not by an elevation-datum reading
+                # (256 ft of elevation would make any width look negligible)
+                stage_now  = reading.current_height_ft - datum_offset(reading.station_id)
+                ci_penalty = min(30.0, ci_width / max(0.1, stage_now) * 30.0)
                 conf = max(10.0, min(99.0, conf - ci_penalty))
             # Stale/dead gauge ceiling, applied last so it can't be undone by
             # anything above. The floor stays 10.0 rather than 0 — the forecast

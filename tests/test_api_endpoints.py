@@ -691,3 +691,31 @@ def test_risk_pct_is_the_flood_probability_not_a_per_class_constant(client):
         else:
             assert h["risk_basis"] == "flood_probability"
             assert h["risk_pct"] == round(100 * p, 1)
+
+
+def test_immaterial_interval_repair_is_not_reported(client, api_module, monkeypatch):
+    """
+    A quiet river's 80% band is ~0.02 ft wide; the point forecast landing a
+    few thousandths outside it is repaired (the band still contains it) but
+    is below display precision and must not read "range unreliable".
+    """
+    if not api_module.BUNDLE:
+        pytest.skip("no model bundle loaded")
+
+    class _Const:
+        def __init__(self, v): self.v = v
+        def predict(self, X): return [self.v]
+
+    monkeypatch.setitem(api_module.BUNDLE["horizon_models_reg"], 1, _Const(12.004))
+    monkeypatch.setitem(api_module.BUNDLE["horizon_models_q10"], 1, _Const(11.98))
+    monkeypatch.setitem(api_module.BUNDLE["horizon_models_q90"], 1, _Const(12.0))
+    monkeypatch.delitem(api_module.BUNDLE, "height_target", raising=False)   # absolute outputs
+    r = client.post("/forecast", json={
+        "station_id": "00000001", "current_height_ft": 12.0,
+        "rate_1h": 0.0, "rate_6h": 0.0, "rate_24h": 0.0, "max_height_24h": 12.0,
+        "latitude": 30.0, "longitude": -97.0,
+    })
+    t1 = next(h for h in r.json()["hourly_forecast"] if h["horizon_hours"] == 1)
+    ci = t1["confidence_interval_ft"]
+    assert ci["low"] <= t1["predicted_height_ft"] <= ci["high"]     # still repaired
+    assert ci["adjusted"] is False
