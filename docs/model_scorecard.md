@@ -218,6 +218,15 @@ earlier. Adding the IBWC feed would bring back four official gauges.
 Worth recording, because most of this document is caveats and it would give a
 skewed impression to omit the audits that found nothing wrong.
 
+- **The map no longer rates floods it cannot judge** (2026-10-14). 21
+  estimated-stage gauges — canals, resacas, spring-fed lakes — had stage
+  ladders narrower than the narrowest NWS ladder in Texas (1.5 ft action to
+  major); Resaca del Rancho Viejo's spans 0.26 ft over a level that wanders
+  0.2 ft a day, and read MODERATE, with a red "FLOOD WARNING" banner and a
+  WARNING in its EM payload, on a 0.07 ft wiggle. They are now
+  `threshold_confidence: "unrated"`: still forecast, drawn grey, alert level
+  `NOT_RATED` in the API and the EM payload, excluded from county severity.
+  None of them ever paged (official gauges only).
 - **The official flood stages are NWS's current ones** (2026-10-14,
   `scripts/71`, every Texas NWPS gauge re-fetched): 350 of 352 official
   gauges NWS still publishes match today's stages to 0.05 ft. Two differ:

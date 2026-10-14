@@ -183,7 +183,8 @@ function CountyDetail({ county, onStationSelect }) {
             </span>
             <span className="num" style={{ fontSize: 10, color: 'var(--silt-dim)' }}>
               {s.current_height_ft != null ? `${s.current_height_ft.toFixed(2)} ft` : '—'}
-              {s.threshold_confidence !== 'official' && ' · estimated stages'}
+              {s.threshold_confidence === 'unrated' ? ' · stages not rated'
+                : s.threshold_confidence !== 'official' && ' · estimated stages'}
               {/* Only meaningful when the gauge has enough flood history to
                   profile; 0 would be a real finding, so check for null. */}
               {s.max_reliable_horizon_h != null && s.max_reliable_horizon_h < 6 &&

@@ -99,3 +99,27 @@ def test_stations_listing_judges_datum_by_the_stages_nws_set(datum_gauge):
     assert not api._stages_in_domain("00000001", STAGES_ELEV)                  # true elevation gauge, no offset
     assert api._stages_in_domain("00000001", {"action_stage": None, "moderate_stage": 15.0})
     assert api._stages_in_domain("00000001", {"action_stage": float("nan")})   # nothing set: servable
+
+
+def test_estimated_ladders_narrower_than_any_nws_one_are_unrated(api_module):
+    f = api_module.threshold_confidence_for
+    assert f("x", {"source": "nws", "action_stage": 10.0, "major_stage": 10.5}) == "official"
+    assert f("x", {"source": "calibrated", "action_stage": 17.05, "major_stage": 17.31}) == "unrated"
+    assert f("x", {"source": "calibrated", "action_stage": 5.0, "major_stage": 12.0}) == "estimated"
+    assert f("x", {"source": "calibrated", "action_stage": None, "major_stage": 12.0}) == "estimated"
+
+
+def test_an_unrated_gauge_is_never_called_a_flood(api_module, monkeypatch):
+    """Resaca del Rancho Viejo read WARNING (and sent it in the EM payload) on a 0.07 ft wiggle."""
+    sid = "00000007"
+    monkeypatch.setitem(api_module.STAGES, sid, {
+        "station_name": "Test Resaca", "latitude": 26.0, "longitude": -97.4, "source": "calibrated",
+        "county_code": "48061", "county_name": "Cameron County",
+        "action_stage": 17.05, "minor_stage": 17.17, "moderate_stage": 17.22, "major_stage": 17.31})
+    r = api_module.GaugeReading(station_id=sid, current_height_ft=17.2, rate_1h=0.0, rate_3h=0.0,
+                                rate_6h=0.0, rate_24h=0.0, max_height_24h=17.2,
+                                latitude=26.0, longitude=-97.4)
+    fc = api_module.run_forecast(r, include_shap=False)
+    assert fc.threshold_confidence == "unrated"
+    assert fc.alert_level == "NOT_RATED"
+    assert fc.emergency_services_payload["alert"]["level"] == "NOT_RATED"

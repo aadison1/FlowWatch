@@ -1,6 +1,6 @@
 import React from 'react';
 import StageGauge from './StageGauge';
-import { SEVERITY_COLORS, ALERT_STYLES } from '../constants/severity';
+import { SEVERITY_COLORS, ALERT_STYLES, UNRATED_COLOR } from '../constants/severity';
 
 /**
  * Detail for one gauge.
@@ -44,7 +44,7 @@ export default function ForecastPanel({ forecast, loading, error, selected, hour
             <div style={{ fontSize: 12, color: 'var(--silt)', marginTop: 2 }}>
               Peaks at <span className="num">{forecast.peak_height_ft}</span> ft
               {' '}in <span className="num">{forecast.peak_hour}</span> h
-              {' · '}{forecast.peak_severity}
+              {forecast.alert_level === 'NOT_RATED' ? ' · no flood rating at this gauge' : <>{' · '}{forecast.peak_severity}</>}
             </div>
           </div>
         </div>
@@ -92,7 +92,8 @@ function Section({ label, children }) {
 }
 
 function StationHeader({ forecast }) {
-  const color = SEVERITY_COLORS[forecast.current_severity] || 'var(--silt)';
+  const unrated = forecast.threshold_confidence === 'unrated';
+  const color = unrated ? UNRATED_COLOR : (SEVERITY_COLORS[forecast.current_severity] || 'var(--silt)');
   return (
     <header style={{
       padding: 'var(--s4)',
@@ -110,21 +111,23 @@ function StationHeader({ forecast }) {
           fontFamily: 'var(--font-label)', fontSize: 12, fontWeight: 600,
           letterSpacing: '0.08em', color,
         }}>
-          {forecast.current_severity}
+          {unrated ? 'NOT RATED' : forecast.current_severity}
         </span>
         {/* Said at the top, not only in the footnote under the SHAP list:
             an estimated stage is approximate, and the severity beside it is
             the first thing anyone reads. */}
         {forecast.threshold_confidence && forecast.threshold_confidence !== 'official' && (
           <span
-            title="No NWS flood stage exists here; thresholds are estimated from this gauge's own history. Treat severity as approximate. Alerts page only on official-stage gauges by default."
+            title={forecast.threshold_confidence === 'unrated'
+              ? "No NWS flood stage exists here, and the stages estimated from this gauge's history span less than any NWS ladder in Texas, so no flood rating is given. The height forecast still stands."
+              : "No NWS flood stage exists here; thresholds are estimated from this gauge's own history. Treat severity as approximate. Alerts page only on official-stage gauges by default."}
             style={{
               fontFamily: 'var(--font-label)', fontSize: 10, letterSpacing: '0.06em',
               color: 'var(--silt-dim)', border: '1px solid var(--rule)',
               borderRadius: 'var(--r1)', padding: '0 5px', marginLeft: 'auto',
             }}
           >
-            ESTIMATED STAGES
+            {forecast.threshold_confidence === 'unrated' ? 'STAGES NOT RATED' : 'ESTIMATED STAGES'}
           </span>
         )}
       </div>
@@ -396,12 +399,15 @@ function ThresholdProvenance({ forecast }) {
         paddingTop: 'var(--s3)', borderTop: '1px solid var(--rule)',
       }}>
         <span style={{ color: official ? 'var(--good)' : 'var(--warn)' }}>
-          {official ? 'Official NWS flood stages' : 'Estimated flood stages'}
+          {official ? 'Official NWS flood stages'
+            : forecast.threshold_confidence === 'unrated' ? 'Flood stages not rated' : 'Estimated flood stages'}
         </span>
         {' · '}
         {official
           ? 'Thresholds are NWS-designated for this gauge.'
-          : 'No NWS stage exists here. Thresholds are estimated from this gauge’s own history, calibrated against NWS gauges, and can sit too high or too low — treat severity here as approximate.'}
+          : forecast.threshold_confidence === 'unrated'
+            ? 'No NWS stage exists here, and the stages estimated from this gauge’s history span less than any NWS flood ladder in Texas (1.5 ft) — too narrow to mean flooding. The height forecast stands; the severity does not.'
+            : 'No NWS stage exists here. Thresholds are estimated from this gauge’s own history, calibrated against NWS gauges, and can sit too high or too low — treat severity here as approximate.'}
       </div>
     </Section>
   );

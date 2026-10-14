@@ -16,6 +16,12 @@ export const SEVERITY_ORDER = ['NONE', 'LOW', 'MODERATE', 'HIGH', 'CRITICAL'];
 // (especially never NONE's green, which would read as "confirmed safe").
 export const NO_DATA_COLOR = '#3a3f4a';
 
+// A reporting gauge whose estimated flood ladder is narrower than any NWS
+// ladder in Texas (the API's threshold_confidence "unrated"): forecast, but
+// given no flood colour. Distinct from NO_DATA (no reading at all) and never
+// a severity hue.
+export const UNRATED_COLOR = '#8A94A3';
+
 // Alert-level chrome. UI-only — unlike SEVERITY_COLORS above, nothing in the
 // API or interpolateSeverity.js depends on these, so they're free to follow
 // the app's palette. Kept as low-saturation washes over the marine ground so
@@ -25,6 +31,8 @@ export const ALERT_STYLES = {
   WATCH:     { bg: 'rgba(245,158,11,0.10)', border: '#7A4E0B', text: '#FBBF24', icon: '⚠' },
   WARNING:   { bg: 'rgba(239,68,68,0.11)',  border: '#8C2020', text: '#F87171', icon: '⚠' },
   EMERGENCY: { bg: 'rgba(124,58,237,0.14)', border: '#6D28D9', text: '#C4A6FF', icon: '⬤' },
+  // estimated stages too narrow to rate (API threshold_confidence "unrated")
+  NOT_RATED: { bg: 'rgba(138,148,163,0.08)', border: '#4B5563', text: '#AEB6C2', icon: '–' },
 };
 
 export function severityColor(severity) {

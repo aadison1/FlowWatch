@@ -63,8 +63,13 @@ export function rollupCounties(stations, roster) {
       const c = byFips[fips];
       c.stations.push(st);
       if (st.data_status === 'OK') c.reporting += 1;
-      c.worstNow = worse(c.worstNow, st.current_severity);
-      c.worstPeak = worse(c.worstPeak, st.peak_severity);
+      // an unrated gauge (estimated ladder narrower than any NWS one) is
+      // forecast but carries no flood rating, so it cannot colour its county
+      const rated = st.threshold_confidence !== 'unrated';
+      if (rated) {
+        c.worstNow = worse(c.worstNow, st.current_severity);
+        c.worstPeak = worse(c.worstPeak, st.peak_severity);
+      }
       if (st.threshold_confidence === 'official') {
         c.worstPeakOfficial = worse(c.worstPeakOfficial, st.peak_severity);
         const chance = maxFloodChance(st);
@@ -73,7 +78,7 @@ export function rollupCounties(stations, roster) {
           c.maxChanceStation = st.station_name || st.station_id;
         }
       }
-      c.counts[st.peak_severity] = (c.counts[st.peak_severity] || 0) + 1;
+      if (rated) c.counts[st.peak_severity] = (c.counts[st.peak_severity] || 0) + 1;
     }
     // Fall back to what the snapshot holds if no roster was sent (an older
     // snapshot, pre-schema-3), rather than claiming the county has 0 gauges.

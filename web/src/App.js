@@ -12,7 +12,7 @@ import { useStatewideForecast } from './hooks/useStatewideForecast';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useCounties } from './hooks/useCounties';
 import { useHealth } from './hooks/useHealth';
-import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR } from './constants/severity';
+import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR, UNRATED_COLOR } from './constants/severity';
 
 // `??`, not `||`: a build served by the API itself (scripts/48) sets this to
 // the empty string, meaning "same origin", which `||` would discard.
@@ -493,6 +493,7 @@ function MapLegend({ isMobile }) {
     label: key.charAt(0) + key.slice(1).toLowerCase(),
     color: SEVERITY_COLORS[key],
   }));
+  items.push({ label: 'Stages not rated', color: UNRATED_COLOR });
   items.push({ label: 'No gauge nearby', color: NO_DATA_COLOR });
   // The ring is what pages: >= 20% chance of moderate flooding within 6h.
   items.push({ label: '≥20% flood chance', color: 'transparent', ring: '#F59E0B' });

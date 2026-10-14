@@ -4,7 +4,7 @@ import { isOnWatch, maxFloodChance } from '../utils/floodWatch';
 const WATCH_RING = '#F59E0B';   // amber, the dashboard's --warn
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { NO_DATA_COLOR } from '../constants/severity';
+import { NO_DATA_COLOR, UNRATED_COLOR } from '../constants/severity';
 import { getInterpolatedStationState } from '../utils/interpolateSeverity';
 
 // Esri's dark canvas, which is keyless. CARTO's dark_all was the basemap
@@ -147,7 +147,15 @@ export default function TexasMap({
   function resolve(stationId) {
     if (!stationId) return null;
     const { activeHour: hour, severityData: sevData, statewideData: sw } = latestRef.current;
-    return getInterpolatedStationState(stationId, hour, sevData, sw, stagesByIdRef.current);
+    const entry = getInterpolatedStationState(stationId, hour, sevData, sw, stagesByIdRef.current);
+    // An estimated stage ladder narrower than any NWS ladder in Texas cannot
+    // carry a flood rating (API threshold_confidence "unrated"): a resaca
+    // whose whole ladder spans 0.26 ft used to paint itself orange on a
+    // 0.07 ft wiggle. Its height still shows; its colour does not claim a flood.
+    if (entry && sw?.stations?.[stationId]?.threshold_confidence === 'unrated') {
+      return { ...entry, color: UNRATED_COLOR, intensity: 0.15, severity: 'not rated' };
+    }
+    return entry;
   }
 
   // Zone fill: color hue comes from the (interpolated) discrete severity

@@ -155,3 +155,19 @@ describe('county flood chance', () => {
     expect(counties[0].maxChanceStation).toBe('Official A');
   });
 });
+
+test('an unrated gauge is listed but cannot colour its county', () => {
+  // Resaca del Rancho Viejo: an estimated ladder spanning 0.26 ft read
+  // MODERATE on a 0.07 ft wiggle. It is forecast, not rated.
+  const { byFips } = rollupCounties(
+    asMap([
+      st('48061', 'Cameron County', 'MODERATE', 'MODERATE', { threshold_confidence: 'unrated' }),
+      st('48061', 'Cameron County', 'NONE', 'LOW', { threshold_confidence: 'estimated' }),
+    ]),
+    { '48061': 2 }
+  );
+  const c = byFips['48061'];
+  expect(c.stations).toHaveLength(2);
+  expect(c.worstNow).toBe('NONE');
+  expect(c.worstPeak).toBe('LOW');
+});

@@ -105,8 +105,10 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   it produced 83 of the 110 statewide alerts raised on rivers that never left
   their banks. It never pages, but it can colour the map. If clicked:
   "estimated stages — exactly why only official-stage gauges page."
-- **Brownsville** (Resaca del Rancho Viejo, North Main Drain) has read
-  CRITICAL/LOW off estimated stages with sub-foot bands. Same answer.
+- **Grey dots** (21 gauges, e.g. the Brownsville resacas) are "stages not
+  rated": their estimated flood ladder is narrower than any NWS ladder in
+  Texas (1.5 ft), so they get a height forecast and no flood colour. Resaca
+  del Rancho Viejo used to show orange on a 0.07 ft wiggle.
 - **Elevation-datum gauges** (44, including 7 official Brazos Valley creeks)
   read in feet of elevation — Carters Ck sits around 240 ft. "They report
   elevation, not stage; the model reads them re-referenced and beats

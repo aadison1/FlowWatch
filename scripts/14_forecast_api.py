@@ -383,6 +383,28 @@ def _stages_in_domain(station_id: str, meta: dict) -> bool:
     return in_model_domain(station_id, min(vals)) if vals else True
 
 
+# The narrowest action-to-major ladder NWS defines at any Texas gauge is
+# 1.5 ft (data/raw/flood_stages.csv, official rows). An ESTIMATED ladder
+# tighter than that is not a flood ladder at all: 21 gauges, mostly canals,
+# resacas and spring-fed lakes (Resaca del Rancho Viejo spans 0.26 ft over a
+# level that wanders 0.2 ft a day), where a few hundredths of a foot repainted
+# the map orange or red. They keep their forecasts; they get no flood rating.
+MIN_CREDIBLE_LADDER_FT = 1.5
+
+
+def threshold_confidence_for(station_id: str, stages: dict) -> str:
+    """"official", "estimated", or "unrated" for an estimated ladder too narrow to mean anything."""
+    if stages.get("source", "default") in ("nws", "nws_spatial"):
+        return "official"
+    try:
+        span = float(stages.get("major_stage")) - float(stages.get("action_stage"))
+    except (TypeError, ValueError):
+        return "estimated"
+    if math.isnan(span) or span < MIN_CREDIBLE_LADDER_FT:
+        return "unrated"
+    return "estimated"
+
+
 def in_model_domain(station_id: str, height_ft) -> bool:
     """is_within_model_domain() for this gauge, after any datum re-referencing."""
     try:
@@ -793,7 +815,8 @@ class ForecastResponse(BaseModel):
     forecast_issued_utc: str
     current_height_ft:   float
     current_severity:    str
-    alert_level:         str         # NORMAL / WATCH / WARNING / EMERGENCY
+    alert_level:         str         # NORMAL / WATCH / WARNING / EMERGENCY, or NOT_RATED
+                                     # (threshold_confidence "unrated")
     action_stage_ft:     Optional[float]
     minor_stage_ft:      Optional[float]
     moderate_stage_ft:   Optional[float]
@@ -806,7 +829,9 @@ class ForecastResponse(BaseModel):
     shap_top_features:   Optional[List[Dict[str, Any]]]
     threshold_source:    str   # nws / nws_spatial / calibrated / calibrated_recent / default /
                                 # default_degenerate_quantile — see scripts/11
-    threshold_confidence: str  # "official" (real NWS AHPS stage) or "estimated" (no official
+    threshold_confidence: str  # "official" (real NWS AHPS stage), "unrated" (an estimated
+                                # ladder narrower than any NWS ladder in Texas — see
+                                # threshold_confidence_for) or "estimated" (no official
                                 # threshold exists for this gauge; estimated from its own reading
                                 # history, calibrated against NWS gauges). Tested against real
                                 # stages at NWS gauges (scripts/26), estimates catch ~6 in 10
@@ -1690,12 +1715,15 @@ def run_forecast(
         else None
     )
 
+    threshold_source = stages.get("source", "default")
+    threshold_confidence = threshold_confidence_for(sid, stages)
+    # An unrated gauge (estimated ladder narrower than any NWS one) is
+    # forecast but never called a flood — not here, not in the EM payload.
+    level = "NOT_RATED" if threshold_confidence == "unrated" else alert_level(peak_sev)
+
     # Dallas County EM compatible payload (NIEM-2.0 inspired)
     em_payload = _build_em_payload(reading, hourly, peak_sev, peak_hour_val, now,
-                                   data_quality)
-
-    threshold_source = stages.get("source", "default")
-    threshold_confidence = "official" if threshold_source in ("nws", "nws_spatial") else "estimated"
+                                   data_quality, level=level)
 
     return ForecastResponse(
         station_id=sid,
@@ -1705,7 +1733,7 @@ def run_forecast(
         forecast_issued_utc=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         current_height_ft=reading.current_height_ft,
         current_severity=cur_sev,
-        alert_level=alert_level(peak_sev),
+        alert_level=level,
         action_stage_ft=action,
         minor_stage_ft=minor,
         moderate_stage_ft=moderate,
@@ -1863,6 +1891,7 @@ def _build_em_payload(
     peak_hour: int,
     issued_at: datetime,
     data_quality: Optional[Dict[str, Any]] = None,
+    level: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Build Dallas County Emergency Management compatible payload.
@@ -1895,10 +1924,12 @@ def _build_em_payload(
             "rate_ft_per_hr": reading.rate_1h or 0.0,
         },
         "alert": {
-            "level":        alert_level(peak_sev),
+            "level":        level or alert_level(peak_sev),
             "peak_severity": peak_sev,
             "peak_hour_ahead": peak_hour,
-            "action_recommended": _action_recommendation(peak_sev),
+            "action_recommended": ("No flood rating: this gauge's estimated flood stages are too "
+                                   "narrow to be meaningful. Use the height forecast only."
+                                   if level == "NOT_RATED" else _action_recommendation(peak_sev)),
             # Additive (schema stays 1.0): the chance of reaching each flood
             # stage, hour by hour — what a page from this system is based on.
             "flood_probability_by_hour": [
@@ -3628,7 +3659,8 @@ def county_forecast(
 
     forecasts = _run_forecast_for_stations(station_ids, model_choice=model)
     county_name = STAGES.get(station_ids[0], {}).get("county_name", "")
-    peak_sev_code = max((SEVERITY_NAMES_REVERSE[fc.peak_severity] for fc in forecasts), default=0)
+    peak_sev_code = max((SEVERITY_NAMES_REVERSE[fc.peak_severity] for fc in forecasts
+                         if fc.threshold_confidence != "unrated"), default=0)
 
     return {
         "fips": fips,
