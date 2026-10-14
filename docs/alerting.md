@@ -34,24 +34,26 @@ clearing.
 ## Expected volume — measured, not guessed
 
 From `scripts/47 --combined` (§5p, §5q) — the stream this dispatcher sends
-with its defaults (page at a 20% chance of moderate flooding; CRITICAL at 20%
-of major; the upstream-wave watch on; official gauges only; one-hour
+with its defaults (page at a 20% chance of moderate flooding at an hour within
+the gauge's reliable horizon; CRITICAL at 20% of major; the upstream-wave
+watch on; official gauges only; one-hour
 confirmation from 4 h out), at NWS's 336 official-stage gauges over unseen
-time (`data/combined_stream_live.json`, key `live_prob20upf6_floor25`):
+time (`data/combined_stream_live.json`, key `live_prob20rhupf6_floor25`):
 
-- **0.69 alert episodes per gauge per year**, of which **0.33 are false**
-  (false alarm rate 47.9%)
+- **0.68 alert episodes per gauge per year**, of which **0.32 are false**
+  (false alarm rate 47.3%)
 - **92% of moderate-or-worse floods paged at least an hour before onset**,
   65% at least three hours; median lead 4 h (88% of major floods, 98% of
   slow-rising and 64% of fast-rising ones at least an hour ahead)
-- `--min-probability 0.30`: 38.4% false, 90% an hour ahead, median lead 3 h;
-  `0.50`: 22.6% false, 86% an hour ahead, median lead 2 h
-- of the 279 false pages, 4% come on a quiet river (almost all upstream-wave
+- `--min-probability 0.30`: 37.9% false, 90% an hour ahead, median lead 3 h;
+  `0.50`: 22.4% false, 86% an hour ahead, median lead 2 h
+- of the 273 false pages, 4% come on a quiet river (almost all upstream-wave
   pages, which fire before the local river moves; 1% from the forecast alone)
-  and 86% with the river in minor flooding, a median 0.84 ft short of the
+  and 86% with the river in minor flooding, a median 0.81 ft short of the
   moderate stage — near-misses, not fabrications
-- `--no-upstream-wave` (forecast only): 46.9% false, 91.8% an hour ahead,
-  0.68 episodes per gauge-year
+- `--no-reliable-horizon-gate` (§5t: every hour may page): 47.9% false,
+  279 false pages, otherwise the same; adding `--no-upstream-wave` too
+  (forecast only, the 10-07 defaults): 46.9% false, 91.8% an hour ahead
 - for comparison, NWS's moderate+ river warnings at the same gauges: 0.32
   per gauge-year, 26.7% false, 67% of floods warned before onset, median
   lead 11.8 h
@@ -69,6 +71,7 @@ wrong. `--stats` shows open episodes and the audit-log histogram.
 | `--confirm-minutes 60` | a NEW call 4 h or more out must hold for an hour before it pages; long-horizon calls flicker. Never delays CRITICAL or a call under 4 h away |
 | `--min-confidence 25` | severity mode only (`--alert-on severity`, the pre-2026-10-07 behaviour): interacts with the horizon-reliability caps (§5d) |
 | `--upstream-wave` **on** (since 2026-10-10; `--no-upstream-wave` to disable) | §5q (Kerr County 2025): also page a gauge when an official gauge upstream of it is in moderate flooding and rising ≥ 6 ft in 3 h, even if its own forecast has not tripped. Measured on unseen time: +2 CRITICAL and +2 fast-rising floods warned an hour ahead for 11 extra false pages statewide over 2.6 years; reaches Kerrville 2 h and Comfort 3 h before onset where the forecast gave none. On since 2026-10-10: it is the only measured remedy for the one unseen catastrophic flood, and it changes nothing in Dallas County (7 of 9 floods paged ≥ 1 h ahead, 17 false pages, either way). Kerr County motivated the rule and sits in the same test period, so that result is not independent confirmation. The page says what was seen upstream, not a probability: *"FLOOD WAVE UPSTREAM of … : Guadalupe Rv at Hunt is in moderate flooding (25.9 ft …) and rose 17.9 ft in 3 h"*. Every forecast carries `upstream_wave` either way. |
+| `--reliable-horizon-gate` **on** (since 2026-10-14; `--no-reliable-horizon-gate` to disable) | §5t: in probability mode, never page from an hour beyond the gauge's own reliable horizon (`max_reliable_horizon_h`, scripts/32). On the 304 unseen floods: 6 fewer false pages statewide, 3 fewer in Dallas County, no flood warned less than an hour ahead |
 | `--max-horizon 6` | alert on the earliest qualifying horizon, because lead time is the product |
 
 ### Two asymmetries, deliberately

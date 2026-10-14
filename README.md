@@ -24,9 +24,9 @@ National Weather Service's own river warnings were scored on:
 |---|---|---|
 | floods warned ahead of onset | **92% at least 1 h ahead** | 67% before onset |
 | median lead | 4 h | **11.8 h** |
-| false alarm rate | 47.9% | **26.7%** |
+| false alarm rate | 47.3% | **26.7%** |
 
-The 20% threshold is a dial: at 50% the false alarm rate is 22.6% and 86%
+The 20% threshold is a dial: at 50% the false alarm rate is 22.4% and 86%
 of floods are still warned an hour ahead, at a median lead of 2 h. NWS warns much earlier when it
 warns; this system's case is a per-gauge forecast with a stated probability,
 not speed. Height forecasts beat "the river stays put" at every horizon
@@ -54,10 +54,11 @@ support the horizon. Details in
   severity class, and 10th/90th-percentile height). Trained on 735 gauges,
   2007–2023; everything after 17 November 2023 is held out. There is **no
   LSTM**: the code for one exists, but none has been trained into the bundle.
-- **Paging:** at a 20% chance of moderate flooding, or on an upstream flood
-  wave, at official-stage gauges only, one page per flood. The numbers above
+- **Paging:** at a 20% chance of moderate flooding at an hour the gauge can
+  be trusted that far ahead, or on an upstream flood wave, at official-stage
+  gauges only, one page per flood. The numbers above
   are this exact stream.
-- **Tested end to end:** 265 Python + 28 dashboard tests in CI, a 26-hour soak,
+- **Tested end to end:** 279 Python + 28 dashboard tests in CI, a 26-hour soak,
   outage and failure injection (`docs/test_plan.md`).
 - **Not hosted yet.** It runs on a laptop today, and a sleeping laptop warns
   nobody. A Docker image is ready (`docs/deploy.md`).
@@ -188,8 +189,8 @@ python3 scripts/33_alert_dispatcher.py --counties 48113 --dry-run --stdout
 Alerts on *episodes*, not readings: a gauge going HIGH, staying a while and coming
 back down is one alert whether it lasted two hours or fourteen. Polled every fifteen
 minutes through a 14-hour flood that is one page and two reminders, not 56. It pages
-when a gauge's forecast gives a 20% chance of moderate flooding within six hours
-(official-stage gauges only), quotes that chance in the message, and a stale sweep
+when a gauge's forecast gives a 20% chance of moderate flooding within six hours —
+and within the gauge's own reliable horizon (official-stage gauges only), quotes that chance in the message, and a stale sweep
 or an unpollable county exits non-zero rather than going quietly silent. See [`docs/alerting.md`](docs/alerting.md).
 
 ## Structure

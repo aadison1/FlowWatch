@@ -76,7 +76,7 @@ Two different failures, and they need different answers. At Hunt, the river went
 - **Retraining did not fix it.** A model that reads upstream gauges against their own flood stages ("v9") still paged Kerrville and Comfort at onset. A 30-foot rise with almost no precedent is beyond what this kind of model extrapolates.
 - **Routing does.** Page a gauge when an official gauge upstream of it is in moderate flooding and rising ≥ 6 ft in 3 h — what a river forecaster does by hand.
 - **The cost, statewide, over 2.6 years:** 11 more false pages; 2 more major floods and 2 more fast-rising floods warned at least an hour ahead.
-- **In Dallas County it changes nothing:** the same 7 of 9 floods, the same 17 false pages.
+- **In Dallas County it changes nothing:** the same 7 of 9 floods, no extra false pages.
 
 > *Footer:* The rule was designed after this flood, in the same test period — so Kerr County is not independent proof that it works.
 
@@ -121,9 +121,9 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 > Dallas County · Nov 2023 – Jul 2026 · 9 moderate floods at the county's 5 official gauges
 
-| **7 of 9** | **1 h** | **65%** |
+| **7 of 9** | **1 h** | **61%** |
 |---|---|---|
-| floods paged at least an hour before onset | median warning; 2 h on the three slow-rising floods | of pages were false alarms: 17 of 26 |
+| floods paged at least an hour before onset | median warning; 2 h on the three slow-rising floods | of pages were false alarms: 14 of 23 |
 
 > Six of the nine floods were fast-rising. White Rock Creek at Greenville Ave goes from quiet to flood in about two hours, so the honest promise is about an hour on the urban creeks, more where the river gives more.
 >
@@ -131,7 +131,7 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 **Speaker notes**
 
-These are Dallas's own numbers, not the state's. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. FlowWatch paged seven of the nine at least an hour before the river reached moderate stage; the median warning was one hour; all three slow-rising floods were paged ahead, median two hours. Of the 26 pages it sent, 17 did not end in moderate flooding — 65%. That is about ten pages a year across the five gauges, six or seven of them false.
+These are Dallas's own numbers, not the state's. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. FlowWatch paged seven of the nine at least an hour before the river reached moderate stage; the median warning was one hour; all three slow-rising floods were paged ahead, median two hours. Of the 23 pages it sent, 14 did not end in moderate flooding — 61%. That is about nine pages a year across the five gauges, five of them false. It never pages from further ahead than a gauge can be trusted: that rule alone removed three false pages at Trinity River at Dallas, calling floods six hours out that never came, without losing a single flood.
 
 Dallas is harder than the state average because six of its nine floods were fast-rising: White Rock Creek at Greenville Avenue goes from quiet to flood in about two hours. Nine floods is a small number; treat these as indicative, not firm. The next slide is what "false" actually meant.
 
@@ -141,21 +141,21 @@ Dallas is harder than the state average because six of its nine floods were fast
 
 **On the slide**
 
-> Dallas County's 17 false pages
+> Dallas County's 14 false pages
 
-| **0** | **82%** | **1.1 ft** | **10** |
+| **0** | **79%** | **0.8 ft** | **10** |
 |---|---|---|---|
 | on a quiet river | with the river already in minor flooding | median crest short of moderate stage | from one gauge: White Rock Ck at Greenville Ave |
 
-> "We said moderate flooding was possible; the river went into minor flooding and stopped about a foot short."
+> "We said moderate flooding was possible; the river went into minor flooding and stopped under a foot short."
 >
-> *Footer:* Statewide: 279 false pages, 4% on a quiet river, 86% in minor flooding, median 0.84 ft short.
+> *Footer:* Statewide: 273 false pages, 4% on a quiet river, 86% in minor flooding, median 0.81 ft short.
 
 **Speaker notes**
 
-"65% false" on its own sounds indefensible, so here is what it means. Not one of Dallas's 17 false pages came on a quiet river. Fourteen of them — 82% — came with the river already out of its banks in minor flooding, one class short of the moderate stage the page was about, and the median crest stopped 1.1 feet short. Ten of the 17 came from one gauge, White Rock Creek, the flashiest in the county.
+"61% false" on its own sounds indefensible, so here is what it means. Not one of Dallas's 14 false pages came on a quiet river. Eleven of them — 79% — came with the river already out of its banks in minor flooding, one class short of the moderate stage the page was about, and the median crest stopped 0.8 feet short. Ten of the 14 came from one gauge, White Rock Creek, the flashiest in the county.
 
-Statewide it's the same shape: 279 false pages, 86% with the river in minor flooding, a median 0.84 feet short. The 4% on a quiet river are almost all the upstream-wave pages, which by design fire before the local river moves; from the forecast alone it is 1%.
+Statewide it's the same shape: 273 false pages, 86% with the river in minor flooding, a median 0.81 feet short. The 4% on a quiet river are almost all the upstream-wave pages, which by design fire before the local river moves; from the forecast alone it is 1%.
 
 For comparison, NWS's own false river warnings are near-misses too — a median 1.5 feet short of moderate stage.
 
@@ -213,19 +213,19 @@ On a quiet day the map is all green, and that is the point: one page per flood, 
 | Floods warned before onset | **92.4%**, at least 1 h | 67% |
 | Major floods warned ≥ 1 h | 88% | — |
 | Median warning | 4 h | **11.8 h** |
-| False alarm rate | 47.9% | **26.7%** |
+| False alarm rate | 47.3% | **26.7%** |
 
 > Chart: share of floods warned ahead against false alarm rate, FlowWatch at 20%, 30% and 50% thresholds beside NWS.
 >
-> *Footer:* NWS = river Flood Warnings forecasting moderate flooding. FlowWatch default = page at a 20% chance of moderate flooding, plus the upstream-wave rule.
+> *Footer:* NWS = river Flood Warnings forecasting moderate flooding. FlowWatch default = page at a 20% chance of moderate flooding within the gauge's reliable horizon, plus the upstream-wave rule.
 
 **Speaker notes**
 
-Never give the false alarm rate without the warning time next to it — persistence ("it's flooding now") has a perfect false alarm rate and zero warning. On the same 336 gauges and the same 304 observed moderate floods, NWS's river warnings went out before onset for 67% of floods, at a median 11.8 hours, and 26.7% were false. FlowWatch paged 92% of floods at least an hour before onset, at a median four hours, and 48% of pages were false.
+Never give the false alarm rate without the warning time next to it — persistence ("it's flooding now") has a perfect false alarm rate and zero warning. On the same 336 gauges and the same 304 observed moderate floods, NWS's river warnings went out before onset for 67% of floods, at a median 11.8 hours, and 26.7% were false. FlowWatch paged 92% of floods at least an hour before onset, at a median four hours, and 47% of pages were false.
 
 So NWS warns much earlier when it warns, with fewer false alarms; FlowWatch warns more floods, later, with a probability attached to each gauge.
 
-The threshold is a dial you set, not a model result: at 30%, 90% of floods warned at 38% false, median 3 hours; at 50%, 86% at 23% false, median 2 hours. In Dallas, 50% means 9 false pages instead of 17 — but 5 of 9 floods warned an hour ahead instead of 7, and still 50% false, because Dallas's floods are flashier than the state's.
+The threshold is a dial you set, not a model result: at 30%, 90% of floods warned at 38% false, median 3 hours; at 50%, 86% at 22% false, median 2 hours. In Dallas, 50% means 8 false pages instead of 14 — but 5 of 9 floods warned an hour ahead instead of 7, and still 47% false, because Dallas's floods are flashier than the state's.
 
 ---
 
@@ -286,11 +286,11 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Wimberley 0 h; Harvey 16 h, 8 messages in 668 polls (in-sample) | `scripts/34 --rule prob20` → `data/alert_replay_v8_prob20_20261009.json`, `logs/test_4_2_replay.log` |
 | Reliable horizon: Wimberley 2 h, White Rock Ck 4 h | live `/live/08171000` and `/live/08057200` `max_reliable_horizon_h` (`scripts/32`), checked 2026-10-13 |
 | Perfect rainfall forecast: no more floods warned at a matched false alarm rate | `scripts/66` → `data/rain_oracle_height_ablation.json`, `_seed7.json`; `scripts/63 --rain basin`; §5r |
-| Dallas: 9 floods at 5 official gauges; 7 of 9 ≥ 1 h; median 1 h (2 h slow-rising, 3 of 3); 65.4% = 17 of 26; 1.3 false per gauge-year; 6 of 9 fast-rising | `scripts/47 --combined` (shipped rule, upstream wave on) → `data/combined_stream_dallas_tau_20261010.json`, key `v8_prob20upf6_floor25` |
-| Dallas false pages: 0 quiet, 14 of 17 (82%) minor, median 1.10 ft short, 10 of 17 White Rock Ck | same file, `combined_false_detail` |
-| Dallas at 50%: 9 false, 5 of 9 ≥ 1 h, 50% FAR | same file, `v8_prob50_floor25` (the upstream wave changes nothing in Dallas at 20% or 30%; 50% was measured without it) |
+| Dallas: 9 floods at 5 official gauges; 7 of 9 ≥ 1 h; median 1 h (2 h slow-rising, 3 of 3); 60.9% = 14 of 23; 1.1 false per gauge-year; 6 of 9 fast-rising | `scripts/47 --combined` (shipped rule: reliable-horizon gate + upstream wave) → `data/combined_stream_dallas_rh_20261014.json`, key `v8_prob20rhupf6_floor25` |
+| Dallas false pages: 0 quiet, 11 of 14 (79%) minor, median 0.78 ft short, 10 of 14 White Rock Ck; the gate removed 3 (Trinity at Dallas) | same file, `combined_false_detail`; before the gate: `data/combined_stream_dallas_tau_20261010.json` (17 of 26); `docs/nws_baseline_comparison.md` §5t |
+| Dallas at 50%: 8 false, 5 of 9 ≥ 1 h, 47.1% FAR | same file, `v8_prob50rhupf6_floor25` |
 | Dallas: 18 gauges, 5 official, 13 estimated | `data/raw/flood_stages.csv` (`county_name`, `source`) |
-| Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.9% FAR; 279 false, 4% quiet (1% forecast alone), 86% minor, 0.84 ft; dial at 30% / 50% | `data/combined_stream_live.json` (ships in the runtime bundle; served at `/health`) |
+| Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.3% FAR; 273 false, 4% quiet, 86% minor, 0.81 ft; dial at 30% (89.8%, 37.9%) / 50% (85.9%, 22.4%) | `data/combined_stream_live.json`, key `live_prob20rhupf6_floor25` (ships in the runtime bundle; served at `/health`); §5t |
 | NWS: 67% before onset, median 11.8 h, 26.7% FAR; false warnings a median 1.52 ft short | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json` (`false_warning_near_miss`); §5l |
 | Height error 0.017 ft (T+1h), 0.096 ft (T+6h); beats persistence at every horizon | `docs/model_scorecard.md` (`scripts/56`, `scripts/54`) |
 | Probability calibration: stated 25% → observed 26–28% | `docs/figures/probability_calibration.csv` (`scripts/58`, `scripts/60`) |

@@ -36,17 +36,17 @@ They saw **9 moderate floods**. "Onset" is the hour the river reached moderate s
 |---|---|
 | floods paged ≥ 1 h before onset | **7 of 9** (6 of the 9 were fast-rising) |
 | median warning | **1 h** (2 h on the 3 slow-rising floods) |
-| false alarms | **65%**: 17 of 26 pages, about 1.3 false per gauge per year |
+| false alarms | **61%**: 14 of 23 pages, about 1.1 false per gauge per year |
 | …of those, on a quiet river | **0** |
-| …with the river already in minor flooding | **82%**, a median **1.1 ft** short of moderate |
+| …with the river already in minor flooding | **79%**, a median **0.8 ft** short of moderate |
 
-Ten of the 17 were White Rock Creek at Greenville Ave. A stricter setting
-(50%) cuts false pages to 9 but warns only 5 of 9 floods an hour ahead, and
-half the pages are still false. **Where to set that dial is your call.**
+Ten of the 14 were White Rock Creek at Greenville Ave. A stricter setting
+(50%) cuts false pages to 8 but warns only 5 of 9 floods an hour ahead.
+**Where to set that dial is your call.**
 
 **Statewide** (336 official gauges, the same 304 floods NWS was scored on):
 FlowWatch warned **92%** at least an hour before onset, median **4 h**, with
-**48%** false alarms. NWS river Flood Warnings: **67%** before onset, median
+**47%** false alarms. NWS river Flood Warnings: **67%** before onset, median
 **11.8 h**, **27%** false. NWS warns earlier when it warns.
 
 **Not yet:** never paged a real EM through a flood, no SMS, not hosted (it

@@ -65,7 +65,8 @@ def fig_warning_vs_false_alarms():
     nws_before = nws["detection"]["moderate"]["warning_at_level"]["pod_before_onset"]
     # the shipped stream: forecast probability plus the upstream flood-wave
     # watch (on since 2026-10-10, §5q); older records lack the suffix
-    sfx = "upf6" if "live_prob20upf6_floor25" in stream else ""
+    # since 2026-10-14 also the reliable-horizon gate (§5t)
+    sfx = next((s for s in ("rhupf6", "upf6") if f"live_prob20{s}_floor25" in stream), "")
     dial = [(k, stream[f"live_prob{k}{sfx}_floor25"]) for k in (20, 30, 50)]
     old = stream["live_floor25"]
 
@@ -73,7 +74,7 @@ def fig_warning_vs_false_alarms():
     xs = [100 * r["far"] for _, r in dial]
     ys = [100 * r["warned_1h_before"] for _, r in dial]
     ax.plot(xs, ys, color=S1, linewidth=2, marker="o", markersize=8, zorder=3,
-            markeredgecolor=SURFACE, markeredgewidth=2, label="This system, by paging threshold" + (" (+ upstream-wave watch)" if sfx else ""))
+            markeredgecolor=SURFACE, markeredgewidth=2, label="This system, by paging threshold" + (" (+ upstream-wave watch)" if sfx else ""))  # rh: gate included
     for (k, r), x, y in zip(dial, xs, ys):
         ax.annotate(f"page at {k}% chance\n(median lead {r['median_lead_h']:.0f} h)",
                     (x, y), textcoords="offset points", xytext=(4, -30), fontsize=8, color=INK)
@@ -104,7 +105,7 @@ def fig_warning_vs_false_alarms():
     write_csv("warning_vs_false_alarms",
               ["system", "false_alarm_rate", "floods_warned_ahead", "warned_definition",
                "median_lead_h"],
-              [[f"page at {k}% chance" + (" + upstream wave" if sfx else ""), round(r["far"], 4), round(r["warned_1h_before"], 4),
+              [[f"page at {k}% chance" + ({"rhupf6": " + upstream wave, reliable-horizon gate", "upf6": " + upstream wave"}.get(sfx, "")), round(r["far"], 4), round(r["warned_1h_before"], 4),
                 ">= 1 h before onset", r["median_lead_h"]] for k, r in dial]
               + [["old rule (severity)", round(old["far"], 4), round(old["warned_1h_before"], 4),
                   ">= 1 h before onset", old["median_lead_h"]],

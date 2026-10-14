@@ -185,6 +185,23 @@ def triggering_horizon(station: dict, min_code: int, max_horizon: int):
     return best, peak
 
 
+def paging_horizon(station: dict, args) -> int:
+    """
+    The furthest hour that may page this gauge. In probability mode, with the
+    reliable-horizon gate on (the default since 2026-10-14), a page never comes
+    from an hour beyond the gauge's own reliable horizon (scripts/32: profiled
+    on pre-cutoff data, validated out of sample). Measured on the 304 unseen
+    floods (scripts/70, docs §5t): 6 fewer false pages statewide, 3 fewer in
+    Dallas County (White Rock Ck is reliable to +4 h), no flood warned later
+    than an hour. A gauge with no profile keeps the full window.
+    """
+    cap = station.get("max_reliable_horizon_h")
+    if (getattr(args, "reliable_horizon_gate", False) and args.alert_on == "probability"
+            and isinstance(cap, int) and cap >= 1):
+        return min(args.max_horizon, cap)
+    return args.max_horizon
+
+
 def upstream_trigger(st: dict, args, h, peak):
     """
     With --upstream-wave, a gauge whose own forecast does not trip is still
@@ -207,7 +224,7 @@ def candidates(sweep: dict, args, min_code: int) -> list:
             continue
         if args.counties and (st.get("county_code") or "") not in args.counties:
             continue
-        h, peak = triggering_horizon(st, min_code, args.max_horizon)
+        h, peak = triggering_horizon(st, min_code, paging_horizon(st, args))
         h, peak, wave = upstream_trigger(st, args, h, peak)
         if h is None:
             continue
@@ -611,6 +628,13 @@ def main():
                          "pages statewide over 2.6 years). On by default")
     ap.add_argument("--no-upstream-wave", dest="upstream_wave", action="store_false",
                     help="page on the forecast alone (the pre-2026-10-10 behaviour)")
+    ap.add_argument("--reliable-horizon-gate", dest="reliable_horizon_gate", action="store_true",
+                    default=True,
+                    help="probability mode: never page from an hour beyond the gauge's "
+                         "reliable horizon (docs §5t: -6 false pages statewide, -3 in "
+                         "Dallas, no flood lost). On by default")
+    ap.add_argument("--no-reliable-horizon-gate", dest="reliable_horizon_gate", action="store_false",
+                    help="let every hour up to --max-horizon page (pre-2026-10-14)")
     ap.add_argument("--confirm-minutes", type=float, default=60.0,
                     help="a NEW long-horizon HIGH must hold this long before it "
                          "pages (0 = page on first sight). Never delays CRITICAL "
@@ -731,7 +755,7 @@ def main():
                 # The fresh forecast is newer than the snapshot (up to ~15 min);
                 # re-decide on it, so a page never quotes numbers below the
                 # threshold that fired it.
-                h2, peak2 = triggering_horizon(detail, min_code, args.max_horizon)
+                h2, peak2 = triggering_horizon(detail, min_code, paging_horizon(detail, args))
                 if h2 is None:
                     print(f"    .. {sid}: tripped on the snapshot, not on the "
                           f"fresh forecast; not paging")
@@ -743,7 +767,7 @@ def main():
         probability = None
         if args.alert_on == "probability" and not c.get("upstream_wave"):
             probability, msg_horizon = alert_probability(detail, horizon, severity,
-                                                         args.max_horizon)
+                                                         paging_horizon(detail, args))
             if horizon == 0:
                 msg_horizon = 0
         conf, reliability = alert_confidence(detail, msg_horizon)

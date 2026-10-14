@@ -1881,6 +1881,48 @@ would have to be re-derived on it. The second seed was then run (table above): i
 
 ---
 
+## 5t. Never page from a horizon the gauge cannot support (shipped 2026-10-14)
+
+Every gauge carries a reliable horizon (`scripts/32`, §5d): how far ahead its
+floods can be seen, profiled on pre-cutoff data only and validated out of
+sample. In severity mode it capped confidence; once paging moved to flood
+probability (§5p) it stopped doing anything — a 20% chance at T+6h paged even
+at a gauge whose floods arrive in four hours. The rule tested: a page may
+come only from hours up to the gauge's reliable horizon (gauges without a
+profile keep all six). The gate is fixed by pre-cutoff data and was the rule
+stated before the run (`scripts/70`; a softer variant, 50% beyond the
+horizon, did no better), so the unseen floods are a fair test.
+
+Through `scripts/47`'s own scorer (rule suffix `rh`), NWS's 336 gauges, the
+same 304 floods:
+
+| | FAR | pages (false) | warned ≥ 1 h | ≥ 3 h | median lead | CRITICAL ≥ 1 h | fast-rising ≥ 1 h | false: quiet / minor / ft short |
+|---|---|---|---|---|---|---|---|---|
+| 20% + upstream wave (was shipped) | 47.9% | 583 (279) | 92.4% | 65.5% | 4 h | 88% | 64% | 4% / 86% / 0.84 |
+| **+ reliable-horizon gate (shipped)** | **47.3%** | **577 (273)** | **92.4%** | **65.1%** | **4 h** | **88%** | **64%** | **4% / 86% / 0.81** |
+| 30% + wave, gated | 37.9% | — (184) | 89.8% | 58.9% | 3 h | 85% | 55% | |
+| 50% + wave, gated | 22.4% | — (90) | 85.9% | 48.7% | 2 h | 85% | 45% | |
+
+Dallas County's 5 official gauges, 9 floods (`data/combined_stream_dallas_rh_20261014.json`):
+
+| | FAR | pages (false) | warned ≥ 1 h | median lead | false: quiet / minor / ft short | White Rock Ck |
+|---|---|---|---|---|---|---|
+| was shipped | 65.4% | 26 (17) | 7 of 9 | 1 h | 0 / 14 / 1.10 | 10 of 17 |
+| **gated (shipped)** | **60.9%** | **23 (14)** | **7 of 9** | **1 h** | **0 / 11 / 0.78** | **10 of 14** |
+| gated, 50% | 47.1% | 17 (8) | 5 of 9 | 1 h | 0 / 8 / 0.77 | 7 of 8 |
+
+**A small, clean gain: six fewer false pages statewide and three in Dallas,
+no flood lost.** The three Dallas pages it removes were all Trinity River at
+Dallas — reliable to +4 h — calling floods five and six hours out that never
+came. One flood statewide goes from ≥ 3 h of warning to under 3 h. It is
+now the dispatcher default (`scripts/33 --reliable-horizon-gate`, on;
+`--no-reliable-horizon-gate` restores the old behaviour), and
+`data/combined_stream_live.json` — the badge, the figures and the pitch —
+is the gated stream (`live_prob20rhupf6_floor25`). The upstream-wave rule's
+cost (+11 false pages, §5q) was measured before the gate.
+
+---
+
 ## 6. What this means for the pitch
 
 The "we warn earlier than NWS" framing is dead. This data does not support it,
@@ -1889,10 +1931,11 @@ and an emergency manager would find that out immediately.
 The defensible framing is **specificity, not speed** — and as of §5p it
 has numbers behind it. On the same official gauges and the same 304 observed
 moderate floods over unseen time, the alert stream the dispatcher actually
-sends (forecast probability plus the §5q upstream-wave watch) warns 92% of
-floods at least an hour before onset (NWS: 67% before onset), at a false
-alarm rate of 47.9% — or, at a stricter 50% probability threshold, 86% at
-22.6% with a 2 h median lead (NWS: 26.7%). NWS warns far earlier when it does
+sends (forecast probability within each gauge's reliable horizon, §5t, plus
+the §5q upstream-wave watch) warns 92% of floods at least an hour before
+onset (NWS: 67% before onset), at a false alarm rate of 47.3% — or, at a
+stricter 50% probability threshold, 86% at 22.4% with a 2 h median lead
+(NWS: 26.7%). NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
 how likely the flood is: "34% chance of reaching moderate flood stage in
 3 hours at this gauge" is something no NWS product offers.
@@ -1915,27 +1958,28 @@ how likely the flood is: "34% chance of reaching moderate flood stage in
 Leading with that, and disclosing §5 unprompted, is far stronger than a lead
 time claim that collapses under one question.
 
-**Four things to say to Dallas County specifically** (v8, page at a 20%
-chance, unseen time, `data/combined_stream_dallas_v8.json`):
+**Four things to say to Dallas County specifically** (v8, the shipped rule —
+20% chance within the reliable horizon, upstream wave on — unseen time,
+`data/combined_stream_dallas_rh_20261014.json`):
 
 1. **Give the Dallas number, not the statewide one.** Dallas's 5
    official-stage gauges had 9 moderate floods after the cutoff; the
    dispatcher paged **7 of 9 at least an hour before onset, median lead 1
-   hour**, at a **65.4% false alarm rate** (about 2 pages per gauge per year,
-   1.3 of them false). Statewide it is 92% at a 4 h median — Dallas is
+   hour**, at a **60.9% false alarm rate** (about 1.8 pages per gauge per
+   year, 1.1 of them false). Statewide it is 92% at a 4 h median — Dallas is
    harder because 6 of its 9 floods were fast-rising (§5d: White Rock Creek
    goes from below action stage to HIGH in about 2 hours). Its 3 slow-rising
    floods were all paged ahead, median 2 h. Say "a few hours where the river
    gives a few hours, about one on your urban creeks, and here is which gauge
    is which" — the per-gauge `max_reliable_horizon_h` shows it.
-2. **Bring the near-miss decomposition, not just the FAR.** "65% of our
+2. **Bring the near-miss decomposition, not just the FAR.** "61% of our
    Dallas pages were false alarms" is indefensible alone. Next to it: of
-   those 17 false pages, **none came on a quiet river; 82% came with the
-   river in minor flooding — one class short — and the median crest was
-   1.1 ft below the moderate stage** (`scripts/47 --combined`,
-   `combined_false_detail`). Ten of the 17 were White Rock Creek at
+   those 14 false pages, **none came on a quiet river; 11 (79%) came with
+   the river in minor flooding — one class short — and the median crest was
+   0.78 ft below the moderate stage** (`scripts/47 --combined`,
+   `combined_false_detail`). Ten of the 14 were White Rock Creek at
    Greenville Ave, Dallas's flashiest gauge. At a 50% threshold Dallas gets
-   9 false pages instead of 17, every one with the river in minor flooding,
+   8 false pages instead of 14, every one with the river in minor flooding,
    but only 5 of 9 floods paged an hour ahead.
 3. **Say the Kerr County 2025 result out loud, first** — it is the only
    unseen catastrophic flood, and an EM in Texas will ask about it. The

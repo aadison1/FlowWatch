@@ -1,6 +1,6 @@
 system,false_alarm_rate,floods_warned_ahead,warned_definition,median_lead_h
-page at 20% chance + upstream wave,0.4786,0.9243,>= 1 h before onset,4.0
-page at 30% chance + upstream wave,0.3837,0.898,>= 1 h before onset,3.0
-page at 50% chance + upstream wave,0.2258,0.8586,>= 1 h before onset,2.0
+"page at 20% chance + upstream wave, reliable-horizon gate",0.4731,0.9243,>= 1 h before onset,4.0
+"page at 30% chance + upstream wave, reliable-horizon gate",0.3786,0.898,>= 1 h before onset,3.0
+"page at 50% chance + upstream wave, reliable-horizon gate",0.2239,0.8586,>= 1 h before onset,2.0
 old rule (severity),0.4683,0.7961,>= 1 h before onset,2.0
 NWS FL.W moderate+,0.2671,0.6678,"before onset, any lead",11.8

@@ -31,7 +31,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - "Every dot is a USGS river gauge, about 800 in Texas, refreshed every 15
   minutes. The colour is the forecast severity."
 - Point at the header badge: "That's the system's measured record — 92% of
-  floods paged at least an hour ahead, 48% of pages false — on floods the model
+  floods paged at least an hour ahead, 47% of pages false — on floods the model
   never saw. It's read from the server, not typed in."
 - Point at "Map updated N min ago": "It always tells you how old the data is."
 
@@ -68,7 +68,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 **Find a gauge** → "White Rk Ck Greenville".
 
 - "Dallas's flashiest gauge: quiet to flood in about two hours, **reliable to
-  +4 h**. Ten of Dallas's 17 false pages came from this one gauge, all near
+  +4 h**. Ten of Dallas's 14 false pages came from this one gauge, all near
   misses. If you remember one gauge, remember this one."
 
 ## 6. A page and the payload — 50 s
@@ -115,7 +115,8 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - **"Do you warn before NWS?"** No. NWS warns earlier when it warns (median
   11.8 h against our 4 h). We warn more floods, with a stated probability,
   per gauge.
-- **False alarms:** give Dallas's 65% and the decomposition in the same
-  breath — 0 on a quiet river, 82% with the river in minor flooding, a median
-  1.1 ft short.
+- **False alarms:** give Dallas's 61% and the decomposition in the same
+  breath — 0 on a quiet river, 79% with the river in minor flooding, a median
+  0.8 ft short. And: it never pages from further ahead than a gauge can be
+  trusted (Trinity at Dallas: no page from +5 or +6 h).
 - **Kerr County:** don't wait to be asked; it's slide 2.

@@ -79,7 +79,7 @@ STEPS = [
      ["scripts/58_height_confidence_calibration.py"], 20),
     ("47", "dispatcher's real alert stream vs NWS (the headline numbers)",
      ["scripts/47_gated_alert_stream.py", "--bundle", "live=models/forecast_model_xgb.pkl",
-      "--rules", "prob20upf6,prob30upf6,prob50upf6,prob20,prob30,prob50,shipped", "--combined", "--floors", "25", "--persist", "1",
+      "--rules", "prob20rhupf6,prob30rhupf6,prob50rhupf6,prob20upf6,prob30upf6,prob50upf6,prob20,prob30,prob50,shipped", "--combined", "--floors", "25", "--persist", "1",
       "--stations-from", "data/nws_false_alarm_rate.json",
       "--out", "data/combined_stream_live.json"], 30),
     ("60", "result figures (docs/figures, from 47/58 and the bundle)",

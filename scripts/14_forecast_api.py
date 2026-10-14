@@ -599,6 +599,11 @@ def _load_official_validation() -> dict:
 # so the shipped stream is prob20upf6. An older record without it falls back
 # to the forecast-only stream, and says which one it is quoting.
 ALERT_STREAM_KEYS = (
+    # since 2026-10-14 the dispatcher also never pages from an hour beyond the
+    # gauge's reliable horizon (§5t)
+    ("live_prob20rhupf6_floor25",
+     "page at a 20% chance of moderate flooding within the gauge's reliable "
+     "horizon, or on a flood wave at an official gauge upstream (official-stage gauges)"),
     ("live_prob20upf6_floor25",
      "page at a 20% chance of moderate flooding, or on a flood wave at an official "
      "gauge upstream (official-stage gauges)"),

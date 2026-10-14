@@ -554,3 +554,37 @@ def test_upstream_wave_paging_is_on_by_default(tmp_path, monkeypatch):
         assert len(sent) == expect
         if expect:
             assert sent[0]["trigger"] == "upstream_wave" and "Hunt" in sent[0]["message"]
+
+
+# ── reliable-horizon gate (docs §5t) ───────────────────────────────
+
+def _late_only(cap):
+    """A gauge whose 20% chance of moderate flooding appears only at +5/+6 h."""
+    return {"current_severity": "NONE", "threshold_confidence": "official",
+            "county_code": "48113", "max_reliable_horizon_h": cap,
+            "hourly": [{"h": h, "severity_code": 0, "p_mod": 0.3 if h >= 5 else 0.01, "p_maj": 0.0}
+                       for h in range(1, 7)]}
+
+
+def test_no_page_from_beyond_the_gauges_reliable_horizon(monkeypatch):
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    a = _args(alert_on="probability", reliable_horizon_gate=True)
+    assert d.candidates({"stations": {"x": _late_only(4)}}, a, d.SEV_CODE["HIGH"]) == []
+    # a gauge whose floods can be seen six hours out is untouched
+    assert len(d.candidates({"stations": {"x": _late_only(6)}}, a, d.SEV_CODE["HIGH"])) == 1
+    # no profile -> the full window, as before
+    assert len(d.candidates({"stations": {"x": _late_only(None)}}, a, d.SEV_CODE["HIGH"])) == 1
+
+
+def test_reliable_horizon_gate_can_be_switched_off(monkeypatch):
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    a = _args(alert_on="probability", reliable_horizon_gate=False)
+    assert len(d.candidates({"stations": {"x": _late_only(4)}}, a, d.SEV_CODE["HIGH"])) == 1
+
+
+def test_the_gate_never_holds_back_a_river_already_in_flood(monkeypatch):
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    st = {**_late_only(1), "current_severity": "HIGH"}
+    a = _args(alert_on="probability", reliable_horizon_gate=True)
+    got = d.candidates({"stations": {"x": st}}, a, d.SEV_CODE["HIGH"])
+    assert len(got) == 1 and got[0]["horizon"] == 0

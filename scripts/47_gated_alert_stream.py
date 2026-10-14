@@ -104,6 +104,7 @@ def persisted(flag: np.ndarray, hours: np.ndarray, k: int) -> np.ndarray:
 
 ALL_HORIZONS = (1, 2, 3, 4, 5, 6)
 LAYOUT_FILE = Path("data/raw/upstream_training_layout.csv")
+RELIAB_FILE = Path("data/raw/gauge_horizon_reliability.csv")
 LOOKAHEAD_H = 6        # an alert up to this long before onset is a warning for it
 
 
@@ -207,7 +208,15 @@ def rule_severity_and_confidence(rule, q, pred_h, q10, q90, current, st, corr_h)
     return sev, conf
 
 
-def score_combined(acc, preds, variants, floors, st, current, hours, years, sid="", up_flood=None):
+def split_gate(rule: str):
+    """'prob20rh' -> ('prob20', True): the rh suffix gates out hours beyond the
+    gauge's reliable horizon (scripts/32; docs §5t, dispatcher default since
+    2026-10-14)."""
+    return (rule[:-2], True) if rule.endswith("rh") else (rule, False)
+
+
+def score_combined(acc, preds, variants, floors, st, current, hours, years, sid="", up_flood=None,
+                   max_h=None):
     """
     The stream scripts/33 actually sends, per gauge: in each hour an alert is
     live if the river is already >= HIGH (horizon 0) or ANY of T+1..T+6h
@@ -223,10 +232,13 @@ def score_combined(acc, preds, variants, floors, st, current, hours, years, sid=
     for vname, (bname, corr, rule) in variants.items():
         for floor in floors:
             fire = obs >= HIGH                             # "now" triggers too
+            brule, gated = split_gate(base_rule(rule))
             for h in ALL_HORIZONS:
+                if gated and max_h is not None and h > max_h:
+                    continue
                 q, pred_h, q10, q90 = preds[bname][h]
                 sev, conf = rule_severity_and_confidence(
-                    base_rule(rule), q, pred_h, q10, q90, current, st, corr[h] if corr else None)
+                    brule, q, pred_h, q10, q90, current, st, corr[h] if corr else None)
                 f = (sev >= HIGH) & ((conf >= floor) | (sev == CRITICAL))
                 fire |= persisted(f, hours, 2 if h >= 4 else 1)
             floor_ft = up_rate_floor(rule)
@@ -341,6 +353,9 @@ def main():
     stages_df = stages_df[stages_df["source"].isin(OFFICIAL)]
     stages = {r["station_id"]: [r[c] for c in ep.STAGE_COLS] for _, r in stages_df.iterrows()}
     official_all = {k.lstrip("0"): v for k, v in stages.items()}     # before any --stations-from
+    rel = pd.read_csv(RELIAB_FILE, dtype={"station_id": str})
+    max_reliable = {r.station_id.lstrip("0"): int(r.max_reliable_horizon)
+                    for r in rel.itertuples() if pd.notna(r.max_reliable_horizon)}
     lay = pd.read_csv(LAYOUT_FILE, dtype={"station_id": str, "upstream_id": str})
     layout = {(r.station_id.lstrip("0"), int(r.slot)): r.upstream_id.lstrip("0")
               for r in lay.itertuples()}
@@ -388,7 +403,8 @@ def main():
         if args.combined:
             upf = {fl: upstream_flood(df, sid, layout, official_all, fl)
                    for fl in {up_rate_floor(r) for *_, r in variants.values()} - {None}}
-            score_combined(combined, preds, variants, floors, st, current, hours, years, sid, upf)
+            score_combined(combined, preds, variants, floors, st, current, hours, years, sid, upf,
+                           max_h=max_reliable.get(sid))
 
         for h in HORIZONS:
             y = df[f"target_severity_{h}h"].to_numpy()
@@ -399,7 +415,7 @@ def main():
             for vname, (bname, corr, rule) in variants.items():
                 q, pred_h, q10, q90 = preds[bname][h]
                 shipped, conf = rule_severity_and_confidence(
-                    base_rule(rule), q, pred_h, q10, q90, current, st, corr[h] if corr else None)
+                    split_gate(base_rule(rule))[0], q, pred_h, q10, q90, current, st, corr[h] if corr else None)
                 for floor, k in gates:
                     fire = (shipped >= HIGH) & ((conf >= floor) | (shipped == CRITICAL))
                     fire = persisted(fire[ok], hours[ok], k)
