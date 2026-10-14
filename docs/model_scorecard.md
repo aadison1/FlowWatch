@@ -183,6 +183,14 @@ regional recalibration; the alert count has not been re-measured on the new stag
 
 ---
 
+**About 50 of the 800 gauges have no live forecast at any given time, and
+that is USGS, not the system** (checked 2026-10-13, 51 missing): 49 had no
+usable gage height at USGS — an empty stage series (21), nothing in seven days
+(11), only water-quality parameters (9: all four official Rio Grande and Pecos
+gauges, whose stage is published by the IBWC, not USGS), or the
+equipment-malfunction code (8). The other 2 had stopped reporting days
+earlier. Adding the IBWC feed would bring back four official gauges.
+
 ## What is not known
 
 - **How well the live system forecast before 2026-10-05.** Every number on
