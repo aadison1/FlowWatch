@@ -588,3 +588,9 @@ def test_the_gate_never_holds_back_a_river_already_in_flood(monkeypatch):
     a = _args(alert_on="probability", reliable_horizon_gate=True)
     got = d.candidates({"stations": {"x": st}}, a, d.SEV_CODE["HIGH"])
     assert len(got) == 1 and got[0]["horizon"] == 0
+
+
+def test_a_page_says_when_not_just_in_how_many_hours():
+    detail = {"station_name": "X", "hourly_forecast": [{"horizon_hours": 3, "valid_time": "2026-10-14T23:15:00Z"}]}
+    e = d.build_event("NEW", "x", detail, 3, "HIGH", 50.0, {}, probability=30.0)
+    assert "by 23:15 UTC" in e["message"] and "after the latest reading" in e["message"]

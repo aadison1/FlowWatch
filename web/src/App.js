@@ -435,6 +435,7 @@ function ModelBadge({ health }) {
   // Without the measured record it shows the model family alone.
   const a = health.alert_validation;
   const have = typeof a?.warned_1h_before === 'number';
+  const live = Array.isArray(a?.live_operation?.warned_1h_before) ? a.live_operation : null;
   const pct = (x) => `${Math.round(100 * x)}%`;
 
   return (
@@ -444,7 +445,10 @@ function ModelBadge({ health }) {
         (health.mean_height_mae_ft ? ` · height MAE ${health.mean_height_mae_ft} ft` : '') +
         (have ? `\nAlerts ${a.rule}: ${pct(a.warned_1h_before)} of ${a.floods} floods paged ≥ 1 h ahead, ` +
                 `median lead ${a.median_lead_h} h, ${pct(a.false_alarm_rate)} of pages false alarms` +
-                `\nMeasured by: ${a.method}`
+                `\nMeasured by: ${a.method}` +
+                (live ? `\nLive operation (USGS data ~1 h late): ${pct(live.warned_1h_before[0])} paged ≥ 1 h ahead, ` +
+                        `${pct(live.warned_before_onset[0])}–${pct(live.warned_before_onset[1])} before onset, ` +
+                        `median lead ${live.median_lead_h[0]}–${live.median_lead_h[1]} h` : '')
               : '')
       }
       style={{
@@ -459,7 +463,13 @@ function ModelBadge({ health }) {
       </span>
       {have && (
         <span className="num" style={{ color: 'var(--silt-dim)' }}>
-          {pct(a.warned_1h_before)} of floods paged ≥1 h ahead · {pct(a.false_alarm_rate)} false
+          {/* Live, USGS readings arrive about an hour after they are taken,
+              so what an EM receives is the live figure, not the backtest's
+              (docs §5u). Both are shown; the live one first. */}
+          {live
+            ? <>{pct(live.warned_1h_before[0])} of floods paged ≥1 h ahead live ({pct(a.warned_1h_before)} with instant data)</>
+            : <>{pct(a.warned_1h_before)} of floods paged ≥1 h ahead</>}
+          {' · '}{pct(a.false_alarm_rate)} false
           <span style={{ opacity: 0.7 }}> · unseen time</span>
         </span>
       )}

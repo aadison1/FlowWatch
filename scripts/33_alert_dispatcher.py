@@ -507,6 +507,13 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
                 low_confidence=False, probability=None, upstream=None):
     name = (detail or {}).get("station_name") or sid
     lead = "now" if horizon == 0 else f"in {horizon}h"
+    # T+h counts from the newest reading, which reaches USGS about an hour
+    # after it is taken (scripts/73) — so say WHEN, not just "in 3h", or the
+    # reader adds the delay twice. The forecast's own valid time carries it.
+    vt = next((hr.get("valid_time") for hr in (detail or {}).get("hourly_forecast", []) or []
+               if hr.get("horizon_hours") == horizon), None)
+    if horizon > 0 and vt:
+        lead = f"in {horizon}h after the latest reading (by {vt[11:16]} UTC)"
     conf_txt = f"{conf:.0f}% confidence" if conf is not None else "confidence unknown"
     if probability is not None and horizon > 0:
         stage = "major" if severity == "CRITICAL" else "moderate"

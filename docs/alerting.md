@@ -58,6 +58,13 @@ time (`data/combined_stream_live.json`, key `live_prob20rhupf6_floor25`):
   per gauge-year, 26.7% false, 67% of floods warned before onset, median
   lead 11.8 h
 
+**Those lead times assume instant data.** Live, the newest USGS reading is
+a median 72 min old when the dispatcher decides, so each page arrives 1.25–2 h
+closer to the flood than the backtest says: 65% of floods paged at least an
+hour ahead, 65–80% before onset, median 2–2.75 h (§5u, `scripts/73`). Pages
+therefore name the time a forecast hour refers to ("by 23:15 UTC"), counted
+from the reading, not from when the page is sent.
+
 If the dispatcher is producing dramatically more than this, something is
 wrong. `--stats` shows open episodes and the audit-log histogram.
 

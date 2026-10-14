@@ -52,6 +52,7 @@ FILES = [
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
     (DATA_DIR / "holdout_validation.json",                     "data/holdout_validation.json",                     False),
     (DATA_DIR / "combined_stream_live.json",                   "data/combined_stream_live.json",                   False),
+    (DATA_DIR / "usgs_latency.json",                           "data/usgs_latency.json",                           False),
 ]
 
 OPTIONAL_NOTE = {
@@ -66,6 +67,8 @@ OPTIONAL_NOTE = {
         "not read by the API; kept for reference",
     "data/holdout_validation.json":
         "/health carries no severity F1 without it (scripts/45 --publish)",
+    "data/usgs_latency.json":
+        "/health and the badge carry no live-operation (data-delay) figures without it (scripts/73)",
     "data/combined_stream_live.json":
         "the dashboard badge shows the model family alone, without the "
         "measured alert record (scripts/47 --combined)",

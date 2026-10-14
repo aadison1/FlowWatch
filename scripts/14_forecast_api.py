@@ -634,6 +634,14 @@ ALERT_STREAM_KEYS = (
 )
 
 
+def _load_live_operation() -> dict:
+    try:
+        lo = json.loads((DATA_DIR / "usgs_latency.json").read_text())["live_operation"]
+        return {k: lo[k] for k in ("delay_h", "warned_1h_before", "warned_before_onset", "median_lead_h", "method")}
+    except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
+        return {}
+
+
 def _load_alert_validation() -> dict:
     path = DATA_DIR / "combined_stream_live.json"
     try:
@@ -648,6 +656,11 @@ def _load_alert_validation() -> dict:
             "median_lead_h":     r["median_lead_h"],
             "false_alarm_rate":  round(r["far"], 3),
             "alerts_per_gauge_year": round(r["alerts_per_gauge_year"], 2),
+            # The same stream as an EM would receive it live: USGS readings
+            # arrive ~1 h after they are taken and a training row is an hour's
+            # mean, so real warning is 1.25-2 h shorter than the backtest's
+            # (scripts/73, docs §5u). Absent file -> no live figures, not zeros.
+            **({"live_operation": _load_live_operation()} if _load_live_operation() else {}),
         }
     except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError,
             StopIteration):
@@ -1431,6 +1444,15 @@ def run_forecast(
     })
     cur_sev = SEVERITY_NAMES[cur_sev_code]
 
+    # T+h means h hours after the newest READING, which is what the model was
+    # trained to forecast — not h hours after now. Live, USGS readings arrive
+    # about an hour after they are taken (scripts/73: median age 71 min at a
+    # sweep), so stamping valid times from the clock put every forecast hour
+    # an hour or more later than the time it actually describes.
+    anchor = _parse_usgs_dt(reading.timestamp) if reading.timestamp else None
+    if anchor is None or anchor > now:
+        anchor = now
+
     # Use pre-built features (from live series) if available, else approximate from summary
     feats = prebuilt_feats if prebuilt_feats is not None else build_forecast_features(reading)
 
@@ -1459,7 +1481,7 @@ def run_forecast(
         X_h = _height_inputs(X_sc, model_feats, reading.station_id)
 
         for h in BUNDLE["forecast_horizons"]:
-            valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            valid_time = (anchor + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
             # Regression: predicted height. From v8 the height models predict
             # the CHANGE (scripts/56), so the current reading is added back;
@@ -1673,7 +1695,7 @@ def run_forecast(
                 "moderate_stage": moderate, "major_stage": major,
             })
             sev_name = SEVERITY_NAMES[sev_code]
-            valid_time = (now + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            valid_time = (anchor + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
             hourly.append(HourlyForecast(
                 horizon_hours=h,

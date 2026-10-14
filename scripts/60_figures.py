@@ -74,7 +74,7 @@ def fig_warning_vs_false_alarms():
     xs = [100 * r["far"] for _, r in dial]
     ys = [100 * r["warned_1h_before"] for _, r in dial]
     ax.plot(xs, ys, color=S1, linewidth=2, marker="o", markersize=8, zorder=3,
-            markeredgecolor=SURFACE, markeredgewidth=2, label="This system, by paging threshold" + (" (+ upstream-wave watch)" if sfx else ""))  # rh: gate included
+            markeredgecolor=SURFACE, markeredgewidth=2, label="This system with instant data, by paging threshold")
     for (k, r), x, y in zip(dial, xs, ys):
         ax.annotate(f"page at {k}% chance\n(median lead {r['median_lead_h']:.0f} h)",
                     (x, y), textcoords="offset points", xytext=(4, -30), fontsize=8, color=INK)
@@ -84,14 +84,28 @@ def fig_warning_vs_false_alarms():
     ax.annotate(f"old rule: page on severity\n(median lead {old['median_lead_h']:.0f} h)",
                 (100 * old["far"], 100 * old["warned_1h_before"]), textcoords="offset points",
                 xytext=(8, -26), fontsize=8, color=INK)
+    # The live system, at the default threshold: USGS readings arrive ~1 h late,
+    # which the backtest's instant-data lead ignores (scripts/73, docs §5u)
+    live = None
+    try:
+        live = json.loads(Path("data/usgs_latency.json").read_text())["live_operation"]
+    except (FileNotFoundError, KeyError, json.JSONDecodeError):
+        pass
+    if live:
+        lx, ly = 100 * dial[0][1]["far"], 100 * live["warned_1h_before"][0]
+        ax.plot([lx], [ly], marker="o", markersize=8, color=S1, markerfacecolor=SURFACE,
+                markeredgewidth=2, linestyle="none", zorder=3,
+                label="This system live, default (USGS data ~1 h late)")
+        ax.annotate(f"live, page at 20%\n(median lead {live['median_lead_h'][0]:g}–{live['median_lead_h'][1]:g} h)",
+                    (lx, ly), textcoords="offset points", xytext=(8, -6), fontsize=8, color=INK)
     ax.plot([100 * nws_far], [100 * nws_before], marker="D", markersize=8, color=S3,
             markeredgecolor=SURFACE, markeredgewidth=2, linestyle="none", zorder=3,
             label="NWS river Flood Warnings")
     ax.annotate("NWS river Flood Warnings\n(warned before onset, any lead;\nmedian lead 11.8 h)",
                 (100 * nws_far, 100 * nws_before), textcoords="offset points",
                 xytext=(8, -10), fontsize=8, color=INK)
-    ax.legend(loc="lower right", fontsize=8, frameon=False, labelcolor=INK)
-    style(ax, "More floods warned an hour ahead, at a stated cost in false alarms",
+    ax.legend(loc="upper left", fontsize=8, frameon=False, labelcolor=INK)
+    style(ax, "Floods warned ahead against false alarms — backtest, live, and NWS",
           "False alarm rate (% of alerts not followed by moderate flooding)",
           "Floods warned ahead (%)")
     ax.set_xlim(0, 70)
@@ -107,6 +121,9 @@ def fig_warning_vs_false_alarms():
                "median_lead_h"],
               [[f"page at {k}% chance" + ({"rhupf6": " + upstream wave, reliable-horizon gate", "upf6": " + upstream wave"}.get(sfx, "")), round(r["far"], 4), round(r["warned_1h_before"], 4),
                 ">= 1 h before onset", r["median_lead_h"]] for k, r in dial]
+              + ([["page at 20% chance, live (USGS data ~1 h late)", round(dial[0][1]["far"], 4),
+                   round(live["warned_1h_before"][0], 4), ">= 1 h before onset, live",
+                   live["median_lead_h"][0]]] if live else [])
               + [["old rule (severity)", round(old["far"], 4), round(old["warned_1h_before"], 4),
                   ">= 1 h before onset", old["median_lead_h"]],
                  ["NWS FL.W moderate+", round(nws_far, 4), round(nws_before, 4),

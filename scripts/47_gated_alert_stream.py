@@ -470,6 +470,11 @@ def main():
                 cells.append(f"{np.median(ld):5.1f} {np.mean(ld >= 1):5.0%} n{mask.sum():<3d}"
                              if mask.any() else " " * 16)
             print(f"{v:16s} {fl:5.0f} " + " ".join(f"{c:>16s}" for c in cells))
+            # every flood's (peak class, rise h, lead h): what an operational
+            # correction (scripts/73: USGS data latency) is applied to
+            result.setdefault("events_detail", {})[f"{v}_floor{fl:g}"] = [
+                [int(p), None if np.isnan(r) else float(r), None if np.isnan(l) else float(l)]
+                for p, r, l in d]
             result.setdefault("combined_by_kind", {})[f"{v}_floor{fl:g}"] = {
                 k: {"median_lead_h": float(np.median(np.where(np.isnan(d[m, 2]), -99, d[m, 2]))) if m.any() else None,
                     "warned_1h_before": float(np.mean(np.where(np.isnan(d[m, 2]), -99, d[m, 2]) >= 1)) if m.any() else None,

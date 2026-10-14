@@ -201,3 +201,20 @@ def test_healthy_gauge_reports_trustworthy(api_module, now):
 
     assert fc.data_quality["status"] == "OK"
     assert fc.emergency_services_payload["data_quality"]["forecast_trustworthy"] is True
+
+
+def test_forecast_hours_count_from_the_reading_not_from_now(api_module):
+    """
+    T+h is h hours after the newest reading — what the model forecasts. Live,
+    USGS readings arrive ~70 min after they are taken (scripts/73), so valid
+    times stamped from the clock described the wrong hour.
+    """
+    from datetime import timedelta
+    taken = (api_module._utcnow() - timedelta(minutes=80)).replace(second=0, microsecond=0)
+    r = api_module.GaugeReading(station_id="00000001", current_height_ft=4.0, rate_1h=0.0,
+                                rate_3h=0.0, rate_6h=0.0, rate_24h=0.0, max_height_24h=4.0,
+                                latitude=32.5, longitude=-96.5,
+                                timestamp=taken.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    fc = api_module.run_forecast(r, include_shap=False)
+    t1 = next(h for h in fc.hourly_forecast if h.horizon_hours == 1)
+    assert t1.valid_time == (taken + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
