@@ -218,6 +218,16 @@ earlier. Adding the IBWC feed would bring back four official gauges.
 Worth recording, because most of this document is caveats and it would give a
 skewed impression to omit the audits that found nothing wrong.
 
+- **The official flood stages are NWS's current ones** (2026-10-14,
+  `scripts/71`, every Texas NWPS gauge re-fetched): 350 of 352 official
+  gauges NWS still publishes match today's stages to 0.05 ft. Two differ:
+  Barton Ck at Loop 360 (action 8 → 6 ft; minor/moderate/major unchanged,
+  so paging is unaffected) and Tierra Blanca Ck above Buffalo Lake (NWS now
+  publishes only an action stage, 13 ft; ours still holds the earlier
+  9/10/14.3/17 ladder). Neither is changed here: stages are also model
+  inputs, so a one-gauge edit would be its own train/serve mismatch; both go
+  in with the next dataset rebuild. No estimated gauge has gained official
+  moderate/major stages (3 gained an action stage only).
 - **Elevation-datum gauges can be forecast, and now are** (2026-10-12,
   `scripts/65`). 44 gauges report water-surface elevation (above 200 ft), which
   training discards, and the API used to refuse them — 7 with official NWS
