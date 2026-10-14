@@ -17,7 +17,7 @@ Hunt, Kerrville and Comfort only as each reached moderate flood stage:
 Kerrville was a defect: the model saw Hunt at 25.9 ft, up 17.9 ft in 3 h, and
 forecast Kerrville at 5.4 ft.
 A routing rule, **now on**, pages when an official gauge upstream floods and
-rises fast: Kerrville about ½ h and Comfort 1½ h ahead live (2 h and 3 h with
+rises fast: Kerrville about ¾ h and Comfort 1¾ h ahead live (2 h and 3 h with
 instant data), for 11 extra false pages statewide over 2.6 years (designed
 after this flood, so not independent proof).
 
@@ -40,12 +40,12 @@ They saw **9 moderate floods**. "Onset" is the hour the river reached moderate s
 Ten of the 14 were White Rock Creek. A 50% setting cuts false pages to 8, for
 fewer floods warned. **Where to set that dial is your call.**
 
-*Live* = after USGS's data delay (readings arrive ~1 h after they are taken);
+*Live* = counting the data's age (~1.2 h off each lead; 5 floods land at onset);
 6 of the 9 rose in about two hours. Here it is situational awareness, not warning.
 
 **Statewide** (336 official gauges, the same 304 floods NWS was scored on),
-live: **65–80%** of floods paged before onset (92% with instant data), median
-**2–2¾ h**, **47%** false. NWS river Flood Warnings: **67%** before onset,
+live: **80%** of floods paged before onset (92% with instant data), median
+**2.8 h**, **47%** false. NWS river Flood Warnings: **67%** before onset,
 median **11.8 h**, **27%** false.
 
 **Not yet:** never paged a real EM through a flood, no SMS, not hosted (it

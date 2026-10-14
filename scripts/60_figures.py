@@ -92,11 +92,11 @@ def fig_warning_vs_false_alarms():
     except (FileNotFoundError, KeyError, json.JSONDecodeError):
         pass
     if live:
-        lx, ly = 100 * dial[0][1]["far"], 100 * live["warned_1h_before"][0]
+        lx, ly = 100 * dial[0][1]["far"], 100 * live["central"]["warned_1h_before"]
         ax.plot([lx], [ly], marker="o", markersize=8, color=S1, markerfacecolor=SURFACE,
                 markeredgewidth=2, linestyle="none", zorder=3,
-                label="This system live, default (USGS data ~1 h late)")
-        ax.annotate(f"live, page at 20%\n(median lead {live['median_lead_h'][0]:g}–{live['median_lead_h'][1]:g} h)",
+                label="This system live, default (after USGS data delay)")
+        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:.1f} h)",
                     (lx, ly), textcoords="offset points", xytext=(8, -6), fontsize=8, color=INK)
     ax.plot([100 * nws_far], [100 * nws_before], marker="D", markersize=8, color=S3,
             markeredgecolor=SURFACE, markeredgewidth=2, linestyle="none", zorder=3,
@@ -121,9 +121,9 @@ def fig_warning_vs_false_alarms():
                "median_lead_h"],
               [[f"page at {k}% chance" + ({"rhupf6": " + upstream wave, reliable-horizon gate", "upf6": " + upstream wave"}.get(sfx, "")), round(r["far"], 4), round(r["warned_1h_before"], 4),
                 ">= 1 h before onset", r["median_lead_h"]] for k, r in dial]
-              + ([["page at 20% chance, live (USGS data ~1 h late)", round(dial[0][1]["far"], 4),
-                   round(live["warned_1h_before"][0], 4), ">= 1 h before onset, live",
-                   live["median_lead_h"][0]]] if live else [])
+              + ([["page at 20% chance, live (after USGS data delay)", round(dial[0][1]["far"], 4),
+                   round(live["central"]["warned_1h_before"], 4), ">= 1 h before onset, live",
+                   live["central"]["median_lead_h"]]] if live else [])
               + [["old rule (severity)", round(old["far"], 4), round(old["warned_1h_before"], 4),
                   ">= 1 h before onset", old["median_lead_h"]],
                  ["NWS FL.W moderate+", round(nws_far, 4), round(nws_before, 4),

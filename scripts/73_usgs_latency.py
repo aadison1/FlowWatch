@@ -92,29 +92,27 @@ def cmd_report(args):
         out["operational"][f"delay_{delay_h:g}h"] = r
         print(f"  data {delay_h:4.2f} h old: ≥1 h {r['warned_1h_before']:.1%}  before onset "
               f"{r['warned_before_onset']:.1%}  ≥3 h {r['warned_3h_before']:.1%}  median {r['median_lead_h']:.1f} h")
-    # The delay to subtract, as a range rather than a point (docs §5u):
-    #   + USGS latency: a reading reaches the service 55+ min after it is taken
-    #     (this sample's p10), and the reading that tips a forecast can be the
-    #     oldest of an hourly batch (up to ~1.7 h)
-    #   + alignment: a training row is the MEAN of its hour, labelled by the
-    #     hour's start; the same river state is a live reading ~0.5 h later
-    # -> 1.25 h to 2.0 h. Lead times are whole hours, so the results are flat
-    # across most of that range.
-    lo, hi = 1.25, 2.0
+    # The delay to subtract (docs §5u): the age of the newest reading when the
+    # system decides (time-averaged over these samples, which cycle with the
+    # hourly satellite transmissions) plus ALIGNMENT: a training row is the
+    # mean of its hour, labelled by the hour's start, so the same river state
+    # is a live reading ~0.5 h later. Central = median age; range = its IQR.
+    ALIGN_H = 0.5
+    d_lo, d_mid, d_hi = (round(ALIGN_H + pct[p] / 60, 2) for p in (25, 50, 75))
     def at(D):
         real = lead - D
-        return float(np.mean(real >= 1)), float(np.mean(real > 0)), float(np.median(real))
-    a_lo, a_hi = at(lo), at(hi)
+        return {"warned_1h_before": float(np.mean(real >= 1)), "warned_before_onset": float(np.mean(real > 0)),
+                "median_lead_h": float(np.median(real))}
+    c, a_lo, a_hi = at(d_mid), at(d_lo), at(d_hi)
     out["live_operation"] = {
-        "delay_h": [lo, hi],
-        "warned_1h_before": [min(a_lo[0], a_hi[0]), max(a_lo[0], a_hi[0])],
-        "warned_before_onset": [min(a_lo[1], a_hi[1]), max(a_lo[1], a_hi[1])],
-        "median_lead_h": [min(a_lo[2], a_hi[2]), max(a_lo[2], a_hi[2])],
-        "method": "backtest lead (scripts/47, shipped rule) minus 1.25-2.0 h: USGS data latency "
-                  "(scripts/73 samples) plus hourly-mean alignment",
+        "delay_h": {"central": d_mid, "range": [d_lo, d_hi]},
+        "central": c,
+        "range": {k: [min(a_lo[k], a_hi[k]), max(a_lo[k], a_hi[k])] for k in c},
+        "floods_within_half_hour_of_onset": int(np.sum(np.abs(lead - d_mid) <= 0.5)),
+        "method": f"backtest lead (scripts/47, shipped rule) minus {ALIGN_H} h alignment plus the "
+                  f"time-averaged age of the newest USGS reading (scripts/73, {len(rows)} samples)",
     }
-    print(f"\nlive operation (delay {lo}-{hi} h): warned >= 1 h {out['live_operation']['warned_1h_before']}, "
-          f"before onset {out['live_operation']['warned_before_onset']}, median {out['live_operation']['median_lead_h']} h")
+    print(f"\nlive operation: delay {d_mid} h (IQR {d_lo}-{d_hi}) -> central {c}; range {out['live_operation']['range']}")
     OUT.write_text(json.dumps(out, indent=1))
     print(f"✓ {OUT}")
 

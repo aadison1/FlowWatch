@@ -637,7 +637,7 @@ ALERT_STREAM_KEYS = (
 def _load_live_operation() -> dict:
     try:
         lo = json.loads((DATA_DIR / "usgs_latency.json").read_text())["live_operation"]
-        return {k: lo[k] for k in ("delay_h", "warned_1h_before", "warned_before_onset", "median_lead_h", "method")}
+        return {k: lo[k] for k in ("delay_h", "central", "range", "method")}
     except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
         return {}
 
@@ -656,10 +656,11 @@ def _load_alert_validation() -> dict:
             "median_lead_h":     r["median_lead_h"],
             "false_alarm_rate":  round(r["far"], 3),
             "alerts_per_gauge_year": round(r["alerts_per_gauge_year"], 2),
-            # The same stream as an EM would receive it live: USGS readings
-            # arrive ~1 h after they are taken and a training row is an hour's
-            # mean, so real warning is 1.25-2 h shorter than the backtest's
-            # (scripts/73, docs §5u). Absent file -> no live figures, not zeros.
+            # The same stream as an EM would receive it live: the newest USGS
+            # reading is a median ~42 min old when the system decides, and a
+            # training row is an hour's mean, so real warning is ~1.2 h (1-1.5)
+            # shorter than the backtest's (scripts/73, docs §5u). Absent file ->
+            # no live figures, not zeros.
             **({"live_operation": _load_live_operation()} if _load_live_operation() else {}),
         }
     except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError,

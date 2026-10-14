@@ -32,9 +32,9 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   minutes. The colour is the forecast severity."
 - Point at the header badge: "That's the system's measured record on floods
   the model never saw — 65% paged at least an hour ahead in live operation,
-  92% if the data arrived instantly, 47% of pages false. USGS readings reach
-  us about an hour after they're taken; the badge counts that. It's read from
-  the server, not typed in."
+  92% if the data arrived instantly, 47% of pages false. Gauge readings are
+  already about 40 minutes old when they reach us; the badge counts that.
+  It's read from the server, not typed in."
 - Point at "Map updated N min ago": "It always tells you how old the data is."
 
 ## 2. Time slider — 20 s
@@ -78,7 +78,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - Tab 3, the Harvey `PAGER TRAFFIC` block: "This is what you would have
   received in Harvey — one NEW, an escalation, reminders every six hours, then
   quiet. Eight messages across 668 fifteen-minute polls, the first 16 hours
-  before moderate flooding with instant data — about 14–15 live. That flood is in the training data, so it's a
+  before moderate flooding with instant data — about 15 live. That flood is in the training data, so it's a
   demonstration of the paging, not a performance claim."
   **Use Harvey, not Kerr County:** the replay scores the forecast alone, so its
   Kerr blocks show paging at onset; the routing rule that gives Kerrville 2 h
@@ -117,14 +117,16 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   persistence at 42 of 45, but none of the official ones has flooded to
   moderate since the training cutoff, so their paging is untested."
 - **"Do you warn before NWS?"** No. NWS warns earlier when it warns (median
-  11.8 h against our 2–2¾ h live). Live we catch about as many floods before
-  onset (65–80% vs NWS's 67%), with a stated probability, per gauge.
-- **"Why 'live' vs 'instant data'?"** USGS gauge readings reach anyone about
-  an hour after they're taken (satellite relay). Our backtests assumed they
-  arrive instantly; NWS's numbers are timed from real issuance. So we quote
-  ours with the delay taken off.
-- **Dallas warning:** live, 2 of 9 floods were paged before onset (7 of 9 with
-  instant data). Its creeks rise faster than the data arrives — say so.
+  11.8 h against our 2.8 h live). Live we catch more floods before onset
+  (80% vs NWS's 67%), later, with a stated probability, per gauge.
+- **"Why 'live' vs 'instant data'?"** USGS gauge readings are a median ~40
+  minutes old by the time anyone can use them (hourly satellite relay), and
+  our backtests averaged whole hours from the hour's start. Together that is
+  about 1.2 h off every lead. NWS's numbers are timed from real issuance, so
+  we quote ours with the delay taken off.
+- **Dallas warning:** live, 2 of 9 floods were paged clearly before onset
+  and 5 more within minutes of it (7 of 9 an hour ahead with instant data).
+  Its creeks rise about as fast as the data arrives — say so.
 - **False alarms:** give Dallas's 61% and the decomposition in the same
   breath — 0 on a quiet river, 79% with the river in minor flooding, a median
   0.8 ft short. And: it never pages from further ahead than a gauge can be

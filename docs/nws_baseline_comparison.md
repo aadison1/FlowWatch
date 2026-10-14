@@ -1923,70 +1923,66 @@ cost (+11 false pages, §5q) was measured before the gate.
 
 ---
 
-## 5u. Lead time in live operation: USGS data arrives about an hour late (2026-10-14)
+## 5u. Lead time in live operation: the data a page is computed on is already old (2026-10-14)
 
 Every lead time above is measured on rows built after the fact: a forecast
 "issued" at hour *t* already has every reading through *t*. Live, it does
 not. Sampling the newest reading at every official gauge on USGS's service
-(`scripts/73`), the newest reading is a **median 72 minutes old** (p10 57,
-p90 102) — satellite transmission and processing. The API matches USGS
-exactly (checked gauge by gauge), so this is the data, not the system.
+every 15 minutes (`scripts/73`), its age when the system decides is a
+**median 42 minutes** (time-averaged; middle half 27–57 min, mean 46). It
+cycles with the hourly satellite transmissions — a single sample at the top
+of the cycle read 72 min, which is why one sample is not enough. The API
+matches USGS exactly (checked gauge by gauge), so this is the data, not the
+system.
 
-Two things therefore separate a backtest lead from the warning an EM would
-actually receive:
+Two things separate a backtest lead from the warning an EM would receive:
 
-- **data latency** — the reading that tips a forecast reaches the service
-  at least ~55 min after it was taken, up to ~1.7 h if it was the oldest of
-  an hourly satellite batch;
+- **data age** — the reading behind a page is ~42 min old (27–57) when the
+  page is computed;
 - **alignment** — a training row is the *mean* of an hour, labelled by the
   hour's start; the same river state shows up in a live reading about half
   an hour later.
 
-Together: **real warning ≈ backtest lead − 1.25 to 2 hours.** NWS's lead
-times are measured from actual issuance, so they already include their own
-delays — the NWS comparison has been tilted toward this system by exactly
-this amount. Lead times are whole hours, so the results are flat across
-most of the range (`data/usgs_latency.json`, per-flood leads in
+Together: **real warning ≈ backtest lead − 1.2 h (range 1.0–1.5 h).**
+NWS's lead times are measured from actual issuance, so they already include
+their own delays; the NWS comparison had been tilted toward this system by
+that amount. Backtest leads are whole hours, so the effect is lumpy: a flood
+paged one hour ahead in the backtest is paged within about half an hour of
+onset live. Statewide (`data/usgs_latency.json`; per-flood leads in
 `data/combined_stream_events*.json`):
 
-| shipped stream | backtest (instant data) | **live operation** | NWS river warnings |
+| shipped stream | backtest (instant data) | **live, central (range)** | NWS river warnings |
 |---|---|---|---|
-| floods warned ≥ 1 h before onset | 92.4% | **65%** | — |
-| floods warned before onset | 92.4% | **65–80%** | 67% |
-| median lead | 4 h | **2–2.75 h** | 11.8 h |
+| floods warned before onset | 92.4% | **80%** (80–92%) | 67% |
+| floods warned ≥ 1 h before onset | 92.4% | **65%** (65–80%) | — |
+| median lead | 4 h | **2.8 h** (2.5–3.0) | 11.8 h |
 | false alarm rate | 47.3% | 47.3% (unchanged) | 26.7% |
 
-**Dallas County is hit hardest**, because five of its nine floods were
-paged exactly one hour ahead in the backtest — White Rock Creek rises in
-about two hours. Live, those arrive at or after onset:
+**Dallas County is hit hardest**: five of its nine floods were paged exactly
+one hour ahead in the backtest (White Rock Creek rises in about two hours).
+Live they land within minutes of onset — at the central delay just after it:
 
-| Dallas, 9 floods | backtest | **live operation** |
+| Dallas, 9 floods | backtest | **live, central** |
 |---|---|---|
+| warned before onset | 7 of 9 | **2 of 9** (5 more within minutes of onset) |
 | warned ≥ 1 h before onset | 7 of 9 | **1 of 9** |
-| warned before onset | 7 of 9 | **2 of 9** |
 
 ### What this changes
 
-- **"More floods warned than NWS" is no longer supported.** Live, this
-  system warns about as many floods before onset as NWS's river warnings
-  (65–80% vs 67%), with much less lead (2–2.75 h vs 11.8 h) and more false
-  alarms (47% vs 27%). The case for it is what it says per gauge — height,
-  range, a calibrated probability, data quality — not how many floods or
-  how early.
-- **In Dallas County it is situational awareness, not warning.** Its urban
-  creeks flood faster than the data arrives. The Trinity's slower floods
-  are the exception.
+- **Statewide, it still warns more floods before onset than NWS's river
+  warnings (80% vs 67%), but with far less lead (2.8 h vs 11.8 h) and more
+  false alarms (47% vs 27%).** Quote the live figures; the 92%/4 h backtest
+  figures describe the model with instant data.
+- **In Dallas County it is situational awareness, not warning,** on the
+  urban creeks: they flood about as fast as the data arrives. The Trinity's
+  slower floods are where it gives real lead.
 - **The live API was mislabelling time** and is fixed: forecast valid
   times were stamped from the clock rather than from the reading, so "T+1h"
-  described an hour about 70 minutes earlier than it said; pages now say
-  "by HH:MM UTC" from the reading time.
-- **The data latency cannot be engineered away here** — it is the gauge
-  network's telemetry. It is the strongest argument for pairing this with
+  described an hour 40–70 min earlier than it said; pages now say "by HH:MM
+  UTC" counted from the reading.
+- **The data age is the gauge network's telemetry** and cannot be
+  engineered away here. It is the strongest argument for pairing this with
   NWS's radar-driven Flash Flood Warnings rather than presenting it alone.
-
-Backtest figures elsewhere in this document are what the model does with
-instant data; quote the live-operation figures to anyone who would receive
-the pages.
 
 ---
 
@@ -2000,8 +1996,8 @@ has numbers behind it. On the same official gauges and the same 304 observed
 moderate floods over unseen time, the alert stream the dispatcher actually
 sends (forecast probability within each gauge's reliable horizon, §5t, plus
 the §5q upstream-wave watch) warns 92% of floods at least an hour before
-onset with instant data — **65% live, once USGS's ~1 h data delay is
-counted (§5u), and 65–80% before onset against NWS's 67%** — at a false
+onset with instant data — **live, once the data's age is counted (§5u),
+65% at least an hour ahead and 80% before onset against NWS's 67%** — at a false
 alarm rate of 47.3% (NWS: 26.7%). At a stricter 50% probability threshold
 it is 86% at 22.4% in the backtest. NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
@@ -2017,11 +2013,10 @@ how likely the flood is: "34% chance of reaching moderate flood stage in
   product that complements NWS warnings rather than replacing them — and the
   county-level rollup and the 6-hour forecast timeline are things an EM
   currently has to assemble by hand from AHPS.
-- The honest summary: **live, this system pages about as many floods ahead
-  of onset as NWS's river warnings do (§5u), with far less lead and almost
-  twice NWS's false alarm rate — and tells you, per gauge, how high and how
-  likely.** (Before §5u this read "more floods than NWS"; that rested on
-  backtest leads that assumed instant data.) (The earlier "about the moment NWS
+- The honest summary: **live, this system pages more floods before onset
+  than NWS's river warnings do (80% vs 67%, §5u), with far less lead (2.8 h
+  vs 11.8 h) and almost twice NWS's false alarm rate — and tells you, per
+  gauge, how high and how likely.** (The earlier "about the moment NWS
   escalates" line rested on three in-sample v5 events; don't use it.)
 
 Leading with that, and disclosing §5 unprompted, is far stronger than a lead
@@ -2034,8 +2029,9 @@ time claim that collapses under one question.
 1. **Give the Dallas number, not the statewide one — and the live one.**
    Dallas's 5 official-stage gauges had 9 moderate floods after the cutoff;
    with instant data the dispatcher paged **7 of 9 at least an hour before
-   onset, median lead 1 hour; live, with USGS's ~1 h data delay, that is 2
-   of 9 before onset and 1 of 9 an hour ahead (§5u)**, at a **60.9% false alarm rate** (about 1.8 pages per gauge per
+   onset, median lead 1 hour; live, once the data's age is counted, that is
+   2 of 9 before onset and 1 of 9 an hour ahead, with five more landing
+   within minutes of onset (§5u)**, at a **60.9% false alarm rate** (about 1.8 pages per gauge per
    year, 1.1 of them false). Statewide it is 92% at a 4 h median — Dallas is
    harder because 6 of its 9 floods were fast-rising (§5d: White Rock Creek
    goes from below action stage to HIGH in about 2 hours). Its 3 slow-rising

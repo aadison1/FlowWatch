@@ -62,13 +62,13 @@ Across all gauges, quiet-river false alarms at T+1h fell from 115 (v7) to 18
 once phantom height jumps stopped escalating severity. This does
 **not** hold at six hours ahead — see below.
 
-**What the dispatcher sends warns about as many floods in advance as NWS
-live, with less lead, and says how likely each one is.** *(Live-operation
-figures, §5u: USGS readings arrive ~72 min after they are taken, so real
-warning is 1.25–2 h shorter than the backtest below — 65% of floods warned
-≥ 1 h ahead, 65–80% before onset against NWS's 67%, median 2–2.75 h.
-Dallas County: 2 of 9 before onset, 1 of 9 an hour ahead. The backtest
-figures that follow assume instant data.)* It pages when the forecast gives a 20% chance of
+**What the dispatcher sends warns more floods before onset than NWS, much
+later, and says how likely each one is.** *(Live-operation figures, §5u:
+the newest USGS reading is a median 42 min old when the system decides, so
+real warning is about 1.2 h shorter than the backtest below — 80% of floods
+warned before onset against NWS's 67%, 65% at least an hour ahead, median
+2.8 h. Dallas County: 2 of 9 before onset, 1 of 9 an hour ahead. The
+backtest figures that follow assume instant data.)* It pages when the forecast gives a 20% chance of
 reaching moderate flood stage at an hour within the gauge's reliable horizon
 (§5t, since 2026-10-14), or when an official gauge upstream is in moderate
 flooding and rising ≥ 6 ft in 3 h (on since 2026-10-10, §5q). Over
@@ -101,8 +101,8 @@ than gauges it clears, having never seen a post-cutoff flood.
 
 **Warning time is short, and shorter live.** With instant data the median
 page precedes a moderate flood by four hours, and 65% of floods get three or
-more (`scripts/47 --combined`, prob20); live, USGS's ~1 h data delay takes
-1.25–2 h off every lead (§5u): median 2–2.75 h, 65% at least an hour ahead. NWS's river warnings, when they come, come at a median 11.8 h.
+more (`scripts/47 --combined`, prob20); live, the data's age and hourly
+alignment take about 1.2 h off every lead (§5u): median 2.8 h, 65% at least an hour ahead. NWS's river warnings, when they come, come at a median 11.8 h.
 That is what a gauge's own record can support: fast-rising creeks get a
 median one hour (60% warned at least an hour ahead), and Wimberley none
 (§5e). Forecast rainfall is not the way out either: measured 2026-10-12
