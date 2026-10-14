@@ -1851,7 +1851,22 @@ the short-record gauges. One seed. Post-cutoff test rows:
 | B 24% | 0.0203 (0.094) | 0.1200 (0.879) | 0.0925 | 0.1269 | 0.783 / 0.545 |
 | C 8% + short records in full | 0.0204 (0.094) | 0.1192 (0.889) | 0.0952 | 0.1210 | 0.771 / 0.478 |
 
-**Mixed, leaning positive, not decisive.** Three times the data leaves
+**Second seed (2026-10-13, model seed 7, same rows):**
+
+| | T+1h MAE (flood hours) | T+6h MAE (flood hours) | short-record T+6h MAE | onset recall at A's quiet false page rate, T+1h / T+6h |
+|---|---|---|---|---|
+| A 8% (v8) | 0.0212 (0.090) | 0.1209 (0.893) | 0.1252 | 0.735 / 0.504 |
+| B 24% | 0.0204 (0.099) | 0.1228 (0.892) | 0.1348 | 0.747 / 0.501 |
+| C 8% + short records in full | 0.0205 (0.092) | 0.1187 (0.881) | 0.1186 | 0.723 / 0.475 |
+
+**It does not replicate. Three times the rows is a wash** — the T+6h onset
+gain at seed 42 (+5 points) is +0.3 points the other way at seed 7, flood-hour
+error is unchanged, and short-record gauges are worse at T+6h at both seeds.
+The seed-to-seed spread is as large as the effect. **No retrain**; the
+streamed-QuantileDMatrix refit (`scripts/69`, built and smoke-tested so ~18M
+rows fit in ~3 GB) stays on the shelf.
+
+**Seed 42 alone (superseded by the second-seed table above):** mixed, leaning positive, not decisive. Three times the data leaves
 overall error flat, improves flood-hour error at T+6h by 6% and official
 gauges by 3%, and raises onset recall at a matched false page rate by 5
 points at T+6h (21 of 387 onsets) — about 2.5× the seed-to-seed spread
@@ -1862,10 +1877,7 @@ full record (C) helps them at T+1h and nothing else.
 **Not retrained before the 2026-10-18 deadline.** A 24% fit is ~3× v8's
 7.6M rows, which does not fit this 8 GB machine without external-memory
 training, and every published number (stream, calibration, figures, pitch)
-would have to be re-derived on it. It is the first post-deadline candidate:
-re-run `scripts/67` at a second seed, then, if the onset gain holds, a
-24% external-memory retrain of the height models only (scripts/56) and the
-scripts/43 post-retrain chain.
+would have to be re-derived on it. The second seed was then run (table above): it does not hold.
 
 ---
 

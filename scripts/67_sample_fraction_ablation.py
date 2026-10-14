@@ -53,6 +53,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--stations", type=int, default=80)
     ap.add_argument("--horizons", default="1,6")
+    ap.add_argument("--seed", type=int, default=42, help="model seed (the rows stay fixed)")
     ap.add_argument("--out", default=str(OUT_FILE))
     args = ap.parse_args()
     horizons = [int(h) for h in args.horizons.split(",")]
@@ -130,7 +131,7 @@ def main() -> int:
             out = {}
             for name, extra in (("reg", {}), ("q10", {"objective": "reg:quantileerror", "quantile_alpha": 0.1, "n_estimators": 400}),
                                 ("q90", {"objective": "reg:quantileerror", "quantile_alpha": 0.9, "n_estimators": 400})):
-                m = xgb.XGBRegressor(**{**REG, **extra})
+                m = xgb.XGBRegressor(**{**REG, **extra, "random_state": args.seed})
                 m.fit(X[tr], (y[tr] - cur[tr]), verbose=False)
                 out[name] = m.predict(X[test][ok_te]).astype(np.float64) + cur_te
                 del m; gc.collect()
@@ -157,7 +158,7 @@ def main() -> int:
             thr = float(np.quantile(pm[arm][quiet], 1 - target)) if target > 0 else 1.0
             results[str(h)][arm]["matched_onset_recall"] = float((pm[arm][onset] >= thr).mean())
             print(f"T+{h}h {arm:18s} at A's quiet false rate: onset {results[str(h)][arm]['matched_onset_recall']:.3f}")
-    Path(args.out).write_text(json.dumps({"stations": len(pick), "fractions": [BASE, MORE],
+    Path(args.out).write_text(json.dumps({"stations": len(pick), "fractions": [BASE, MORE], "seed": args.seed,
                                           "results": results}, indent=2))
     print(f"✓ Saved {args.out}")
     return 0
