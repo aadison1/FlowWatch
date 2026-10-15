@@ -16,6 +16,10 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 # ~170MB trained model, or network access to run.
 os.environ.setdefault("FLOODWATCH_DATA_DIR", str(FIXTURES_DIR / "fixture_data"))
 os.environ.setdefault("FLOODWATCH_MODELS_DIR", str(FIXTURES_DIR / "fixture_models"))
+# The API caches /live and county forecasts for a minute or more; tests swap
+# the USGS fetch between calls, so the suite runs uncached (one test turns it on).
+os.environ.setdefault("FLOODWATCH_LIVE_CACHE_S", "0")
+os.environ.setdefault("FLOODWATCH_COUNTY_CACHE_S", "0")
 
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 

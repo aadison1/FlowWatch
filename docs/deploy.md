@@ -30,7 +30,16 @@ should log close to 0 refused; a jump back to ~40 means
 | Good for | demos, development, the pitch | anything an EM would actually rely on |
 
 **Memory:** the API holds ~170 MB of model plus a statewide sweep in flight;
-plan on 1 GB. Free tiers with 512 MB will be OOM-killed.
+measured 2026-10-15 at **561 MB peak** through a full 750-gauge sweep (clean
+environment, below). Plan on 1 GB. Free tiers with 512 MB will be OOM-killed.
+
+**Proven deployable without Docker (2026-10-15).** Docker is not installed on
+the build laptop, so the image itself has not been built. What the image
+does was reproduced instead: a fresh Python 3.13 venv from `requirements.txt`
+alone, the image's file layout (`scripts/`, the built dashboard, a copy of
+the runtime bundle with empty state), `scripts/48_serve.py --bundle` on a
+spare port. Model loaded in 14 s, first sweep in 76 s (750/800 gauges), full
+`scripts/49` **20/20**. Building the image is the one untested step left.
 
 ### Laptop
 
@@ -67,6 +76,29 @@ The image reports healthy once `/health` says the model is loaded.
 Any host that runs a Docker image and honours `PORT` works (Fly.io, Railway,
 Render's paid tiers, a small VPS). Choosing one means an account and possibly
 a bill — that is Aadi's call, not something to set up silently.
+
+## Running it unattended
+
+- **Is alerting alive?** `/health` → `dispatcher`: the last dispatch's time,
+  exit code, `ok`, failures in a row and `stale` (nothing for 35 min).
+  `scripts/49` fails on a stale or failing dispatcher.
+- **Dead man's switch.** Set `FLOODWATCH_HEARTBEAT_URL` (e.g. a
+  healthchecks.io check, 15-min period, 15-min grace) and every dispatch
+  pings it — `<url>/fail` when the dispatch failed. If the host, the process
+  or the network dies, the pings stop and *that* service alerts you: the one
+  failure this system cannot report about itself.
+- **Test a page before relying on it.**
+  `python3 scripts/33_alert_dispatcher.py --test-page --webhook <url>` (or
+  `--email`, SMTP settings from `FLOODWATCH_SMTP_*`) sends one labelled TEST
+  message, logs it, and exits 0 delivered / 4 failed / 5 nothing configured.
+- **Logs** rotate at 25 MB (`logs/serve*.log`, two old copies kept) without
+  restarting anything. The alert audit log (`<bundle>/var/alerts.jsonl`) is
+  never rotated.
+- **Public endpoints are cached** so a client in a loop cannot hammer USGS or
+  the CPU: `/live/{id}` for 60 s per gauge, county forecasts and
+  `/alerts/dallas` for 5 min (`FLOODWATCH_LIVE_CACHE_S`,
+  `FLOODWATCH_COUNTY_CACHE_S`; 0 disables). The statewide sweep and
+  `/severity/current` were already cached.
 
 ## Alerting
 

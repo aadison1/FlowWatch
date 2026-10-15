@@ -411,6 +411,32 @@ def dispatch(event: dict, args) -> tuple[bool, bool]:
     return (any(sent) if sent else recorded), recorded
 
 
+def send_test_page(args) -> int:
+    """
+    One labelled TEST message through every configured sink — the first thing
+    anyone setting up a pilot needs: proof the page reaches their phone, inbox
+    or CAD before a flood does. Recorded in the audit log as kind TEST; never
+    touches alert state.
+    """
+    sinks = [n for n, on in (("webhook", args.webhook), ("email", args.email)) if on]
+    event = {
+        "kind": "TEST", "issued_utc": iso(utcnow()), "station_id": "TEST",
+        "station_name": "FlowWatch test page", "severity": "NONE", "horizon_hours": 0,
+        "confidence_pct": None, "flood_probability_pct": None, "trigger": "test",
+        "upstream_wave": None, "horizon_reliability": {}, "low_confidence": False,
+        "message": "TEST — FlowWatch alert delivery check. This is not a flood alert.",
+        "payload": {"schema_version": "TX-FloodForecast-1.0", "test": True},
+    }
+    print(f"test page -> {', '.join(sinks) or 'no sink configured (audit log only)'}")
+    delivered, recorded = dispatch(event, args)
+    if not sinks:
+        print("no --webhook / --email (or FLOODWATCH_WEBHOOK / FLOODWATCH_ALERT_EMAIL) set: "
+              "nothing was sent anywhere")
+        return 5
+    print("delivered" if delivered else "NOT delivered — check the sink settings above")
+    return 0 if delivered else 4
+
+
 # ── the episode state machine ─────────────────────────────────────
 #
 # Extracted from main() so it can be tested without an API, a network or a
@@ -670,10 +696,16 @@ def main():
                     help="refuse to dispatch if the statewide sweep is older "
                          "than this (default 1800 = 2x the API refresh interval)")
     ap.add_argument("--stats", action="store_true", help="show state and exit")
+    ap.add_argument("--test-page", action="store_true",
+                    help="send one clearly-labelled TEST page through the configured "
+                         "sinks and exit: 0 delivered, 4 a sink failed, 5 no sink configured")
     args = ap.parse_args()
     args.counties = {c.strip() for c in args.counties.split(",") if c.strip()}
     global ALERT_TAU
     ALERT_TAU = args.min_probability if args.alert_on == "probability" else None
+
+    if args.test_page:
+        return send_test_page(args)
 
     state = load_state(Path(args.state))
     if args.stats:

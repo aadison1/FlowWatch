@@ -594,3 +594,21 @@ def test_a_page_says_when_not_just_in_how_many_hours():
     detail = {"station_name": "X", "hourly_forecast": [{"horizon_hours": 3, "valid_time": "2026-10-14T23:15:00Z"}]}
     e = d.build_event("NEW", "x", detail, 3, "HIGH", 50.0, {}, probability=30.0)
     assert "by 23:15 UTC" in e["message"] and "after the latest reading" in e["message"]
+
+
+def test_test_page_goes_through_the_configured_sink_and_is_audited(tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(d, "sink_webhook", lambda e, url: sent.append((e["kind"], url)) or True)
+    monkeypatch.setattr("sys.argv", ["33", "--test-page", "--webhook", "https://hook.test/x",
+                                     "--audit-log", str(tmp_path / "a.jsonl"), "--state", str(tmp_path / "s.json")])
+    assert d.main() == 0
+    assert sent == [("TEST", "https://hook.test/x")]
+    assert '"kind": "TEST"' in (tmp_path / "a.jsonl").read_text()
+    assert not (tmp_path / "s.json").exists()          # never touches alert state
+
+
+def test_test_page_with_no_sink_says_nothing_was_sent(tmp_path, monkeypatch):
+    monkeypatch.delenv("FLOODWATCH_WEBHOOK", raising=False)
+    monkeypatch.delenv("FLOODWATCH_ALERT_EMAIL", raising=False)
+    monkeypatch.setattr("sys.argv", ["33", "--test-page", "--audit-log", str(tmp_path / "a.jsonl")])
+    assert d.main() == 5

@@ -2971,6 +2971,23 @@ def build_features_from_live_series(
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
+def _dispatcher_status() -> Optional[dict]:
+    """
+    The alert dispatcher's last run, as scripts/48 records it — so a monitor
+    watching /health sees alerting itself, not just the forecast API. `stale`
+    once nothing has run for 35 min (the dispatcher runs every 15).
+    """
+    state_dir = Path(os.environ.get("FLOODWATCH_STATE_DIR") or (DATA_DIR.parent / "var"))
+    try:
+        st = json.loads((state_dir / "dispatch_status.json").read_text())
+        last = datetime.strptime(st["last_run_utc"], "%Y-%m-%dT%H:%M:%SZ")
+        st["age_minutes"] = round((_utcnow() - last).total_seconds() / 60, 1)
+        st["stale"] = st["age_minutes"] > 35
+        return st
+    except (FileNotFoundError, json.JSONDecodeError, KeyError, ValueError, OSError):
+        return None
+
+
 @app.get("/health")
 def health():
     return {
@@ -2987,6 +3004,8 @@ def health():
         "alert_validation":     ALERT_VALIDATION,
         "disk_free_mb":         _disk_free_mb(),
         "uptime_s":             int(time.time() - API_STARTED_AT),
+        # null when no dispatcher runs beside this API (tests, POST-only use)
+        "dispatcher":           _dispatcher_status(),
         "version": "1.0.0",
     }
 
@@ -3108,6 +3127,36 @@ def forecast_batch(req: BatchForecastRequest):
     )
 
 
+# Short-lived response caches for the two endpoints that do real work per
+# request: /live fetches from USGS every time, and a county forecast recomputes
+# every gauge in it (Harris: over a minute). Exposed publicly, a client looping
+# on either would exhaust the CPU or get this server's IP throttled by USGS.
+# New gauge readings arrive at most every 15 min and the dispatcher polls every
+# 15, so a minute (or five, for a county) changes no answer that matters.
+# Errors are never cached. 0 disables (the test suite does).
+LIVE_CACHE_S   = float(os.environ.get("FLOODWATCH_LIVE_CACHE_S", "60"))
+COUNTY_CACHE_S = float(os.environ.get("FLOODWATCH_COUNTY_CACHE_S", "300"))
+_RESPONSE_CACHE: Dict[tuple, tuple] = {}
+_RESPONSE_CACHE_LOCK = threading.Lock()
+
+
+def _cached(key: tuple, ttl: float, compute):
+    now = time.time()
+    if ttl > 0:
+        with _RESPONSE_CACHE_LOCK:
+            hit = _RESPONSE_CACHE.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    value = compute()
+    if ttl > 0:
+        with _RESPONSE_CACHE_LOCK:
+            if len(_RESPONSE_CACHE) > 2000:      # bounded: drop the oldest half
+                for k, _ in sorted(_RESPONSE_CACHE.items(), key=lambda kv: kv[1][0])[:1000]:
+                    _RESPONSE_CACHE.pop(k, None)
+            _RESPONSE_CACHE[key] = (now, value)
+    return value
+
+
 @app.get("/live/{station_id}")
 def live_forecast(
     station_id: str,
@@ -3119,7 +3168,13 @@ def live_forecast(
     Fetch live USGS gauge data and immediately run a forecast.
     Pulls the last 48 hours of readings from USGS NWIS and builds
     exact same features as the training pipeline (script 12).
+    Cached for LIVE_CACHE_S (60 s) per gauge and model.
     """
+    return _cached(("live", station_id, model), LIVE_CACHE_S,
+                   lambda: _live_forecast_uncached(station_id, model))
+
+
+def _live_forecast_uncached(station_id: str, model: str):
     live = fetch_live_usgs(station_id)
     if live is None:
         raise HTTPException(
@@ -3675,7 +3730,12 @@ def county_forecast(
     """
     Full 6-hour forecast detail for every gauge station in one county,
     identified by 5-digit FIPS code (e.g. Dallas County = 48113).
+    Cached for COUNTY_CACHE_S (5 min) per county and model.
     """
+    return _cached(("county", fips, model), COUNTY_CACHE_S, lambda: _county_forecast_uncached(fips, model))
+
+
+def _county_forecast_uncached(fips: str, model: str):
     station_ids = [sid for sid, meta in STAGES.items() if meta.get("county_code") == fips]
     if not station_ids:
         raise HTTPException(status_code=404, detail=f"No stations found for county FIPS {fips}")
@@ -3716,6 +3776,10 @@ def dallas_alerts(
     often than an official stage (scripts/26), so an "estimated" WARNING
     shouldn't be read as equivalent severity of evidence.
     """
+    return _cached(("dallas_alerts", model), COUNTY_CACHE_S, lambda: _dallas_alerts_uncached(model))
+
+
+def _dallas_alerts_uncached(model: str):
     station_ids = [sid for sid, meta in STAGES.items()
                    if meta.get("county_code") == DALLAS_COUNTY_FIPS]
     forecasts = _run_forecast_for_stations(station_ids, model_choice=model)

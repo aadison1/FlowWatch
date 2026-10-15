@@ -58,3 +58,28 @@ def test_source_edited_after_build_is_rebuilt(tmp_path, monkeypatch):
     future = time.time() + 100
     os.utime(web / "src" / "App.js", (future, future))
     assert not serve.build_is_current(build)
+
+
+def test_logs_rotate_by_copy_and_truncate(tmp_path):
+    import importlib
+    serve = importlib.import_module("48_serve")
+    big = tmp_path / "serve_api.log"
+    big.write_bytes(b"x" * 300)
+    fh = open(big, "a")                       # the API's append-mode handle
+    (tmp_path / "alerts.jsonl").write_bytes(b"y" * 300)
+    assert serve.rotate_logs(tmp_path, max_bytes=100) == ["serve_api.log"]
+    assert big.stat().st_size == 0 and (tmp_path / "serve_api.log.1").stat().st_size == 300
+    fh.write("after"); fh.flush()              # writes keep landing, at the new end
+    assert big.read_text() == "after"
+    assert (tmp_path / "alerts.jsonl").stat().st_size == 300   # the audit log is never rotated
+
+
+def test_dispatch_status_reaches_health(api_module, client, tmp_path, monkeypatch):
+    import importlib, json
+    serve = importlib.import_module("48_serve")
+    monkeypatch.setenv("FLOODWATCH_STATE_DIR", str(tmp_path))
+    assert client.get("/health").json()["dispatcher"] is None
+    serve.write_dispatch_status(tmp_path, {"last_run_utc": "2026-10-15T03:00:00Z", "exit_code": 0,
+                                           "ok": True, "consecutive_failures": 0, "summary": "0 events"})
+    d = client.get("/health").json()["dispatcher"]
+    assert d["ok"] is True and "age_minutes" in d and "stale" in d

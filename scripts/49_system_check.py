@@ -184,6 +184,17 @@ def main() -> int:
         record("PASS" if "holdout" in (v.get("method") or "") else "WARN", "published F1 measurement",
                f"HIGH {v.get('high_f1')} / CRITICAL {v.get('critical_f1')} — {v.get('method')}")
 
+    # The alerting loop itself (scripts/48 writes it after every dispatch).
+    # Absent = no supervisor beside this API (fine for a bare API run).
+    dsp = h.get("dispatcher")
+    if dsp is None:
+        record("WARN", "dispatcher running", "no dispatch status — API running without scripts/48?")
+    else:
+        bad = dsp.get("stale") or not dsp.get("ok")
+        record("FAIL" if bad else "PASS", "dispatcher running",
+               f"last run {dsp.get('age_minutes')} min ago, exit {dsp.get('exit_code')}, "
+               f"{dsp.get('consecutive_failures')} failures in a row")
+
     # ── stations ──────────────────────────────────────────────────
     st, _ = get(base, "/stations")
     stations = st.get("stations", st) if isinstance(st, dict) else st

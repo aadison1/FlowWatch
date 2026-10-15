@@ -36,6 +36,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -47,6 +48,63 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"
 WEB = REPO / "web"
+
+
+LOG_MAX_BYTES = 25 * 1024 * 1024
+LOG_KEEP = 2
+
+
+def rotate_logs(logs_dir: Path, max_bytes: int = LOG_MAX_BYTES, keep: int = LOG_KEEP) -> list:
+    """
+    Copy-and-truncate rotation for the service's own logs. The API writes its
+    log through an append-mode handle that this process cannot reopen, but
+    O_APPEND writes simply continue at the new end after a truncate, so no
+    restart is needed. Never touches the alert audit log (that lives in the
+    state dir, and an audit trail is not something to discard). Returns the
+    files rotated.
+    """
+    rotated = []
+    for f in sorted(logs_dir.glob("serve*.log")):
+        try:
+            if f.stat().st_size <= max_bytes:
+                continue
+            for i in range(keep, 1, -1):
+                older = f.with_name(f"{f.name}.{i - 1}")
+                if older.exists():
+                    older.replace(f.with_name(f"{f.name}.{i}"))
+            shutil.copyfile(f, f.with_name(f"{f.name}.1"))
+            with open(f, "r+") as fh:
+                fh.truncate(0)
+            rotated.append(f.name)
+        except OSError:
+            continue
+    return rotated
+
+
+def heartbeat(url: str, ok: bool) -> None:
+    """
+    Dead man's switch (healthchecks.io-style): ping after every dispatch, or
+    <url>/fail when it failed. If the host, this process or the dispatcher
+    dies, the pings stop and the monitor raises the alarm — the one failure
+    this system cannot report about itself. Opt-in via FLOODWATCH_HEARTBEAT_URL.
+    """
+    if not url:
+        return
+    try:
+        urllib.request.urlopen(url.rstrip("/") + ("" if ok else "/fail"), timeout=10).read()
+    except Exception as e:                       # a monitor outage must not stop alerting
+        log(f"heartbeat: could not reach monitor ({type(e).__name__})")
+
+
+def write_dispatch_status(state_dir: Path, status: dict) -> None:
+    """What /health reports as `dispatcher`: the last run, its result, and how
+    many have failed in a row. Written atomically."""
+    try:
+        tmp = state_dir / "dispatch_status.json.tmp"
+        tmp.write_text(json.dumps(status))
+        tmp.replace(state_dir / "dispatch_status.json")
+    except OSError:
+        pass
 
 
 def log(msg: str) -> None:
@@ -186,7 +244,9 @@ def main() -> int:
 
     env = {**os.environ,
            "FLOODWATCH_DATA_DIR": str(bundle / "data"),
-           "FLOODWATCH_MODELS_DIR": str(bundle / "models")}
+           "FLOODWATCH_MODELS_DIR": str(bundle / "models"),
+           # where dispatch_status.json lands, so /health can report it
+           "FLOODWATCH_STATE_DIR": str(state_dir)}
     web = build_web(args.rebuild_web)
     if web:
         env["FLOODWATCH_WEB_DIR"] = str(web)
@@ -215,8 +275,15 @@ def main() -> int:
     dispatch_env = {**os.environ, "FLOODWATCH_API": f"http://127.0.0.1:{args.port}"}
     next_dispatch = time.time() + 60          # give the first statewide sweep a head start
     restarts, backoff = 0, 5
+    hb_url = os.environ.get("FLOODWATCH_HEARTBEAT_URL", "").strip()
+    fails_in_row = 0
+    next_rotate = time.time()
 
     while not stopping["flag"]:
+        if time.time() >= next_rotate:
+            for name in rotate_logs(logs):
+                log(f"log rotated: {name} (> {LOG_MAX_BYTES // (1024 * 1024)} MB)")
+            next_rotate = time.time() + 600
         if api.poll() is not None:
             restarts += 1
             log(f"API exited with code {api.returncode} — restart #{restarts} in {backoff}s")
@@ -240,6 +307,15 @@ def main() -> int:
                 log("dispatch: statewide sweep not fresh yet — skipped (exit 3)")
             else:
                 log(f"dispatch: FAILED exit {r.returncode}\n{r.stdout[-1500:]}{r.stderr[-1500:]}")
+            # exit 3 is healthy only while the first sweep is landing; after
+            # three in a row (45 min) it counts as a failure like any other
+            fails_in_row = 0 if r.returncode == 0 else fails_in_row + 1
+            ok = r.returncode == 0 or (r.returncode == 3 and fails_in_row < 3)
+            write_dispatch_status(state_dir, {
+                "last_run_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "exit_code": r.returncode, "ok": ok, "consecutive_failures": fails_in_row,
+                "summary": tail[-200:]})
+            heartbeat(hb_url, ok)
             next_dispatch = time.time() + args.dispatch_every * 60
         time.sleep(2)
 

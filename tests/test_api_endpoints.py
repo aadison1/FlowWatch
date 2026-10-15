@@ -719,3 +719,35 @@ def test_immaterial_interval_repair_is_not_reported(client, api_module, monkeypa
     ci = t1["confidence_interval_ft"]
     assert ci["low"] <= t1["predicted_height_ft"] <= ci["high"]     # still repaired
     assert ci["adjusted"] is False
+
+
+def test_live_forecasts_are_cached_briefly_so_a_public_loop_cannot_hammer_usgs(api_module, monkeypatch):
+    calls = []
+    monkeypatch.setattr(api_module, "LIVE_CACHE_S", 60.0)
+    monkeypatch.setattr(api_module, "_live_forecast_uncached",
+                        lambda sid, model: calls.append(sid) or {"station_id": sid})
+    api_module._RESPONSE_CACHE.clear()
+    for _ in range(5):
+        assert api_module.live_forecast("00000001", model="xgboost") == {"station_id": "00000001"}
+    assert calls == ["00000001"]                     # one USGS fetch for five requests
+    api_module.live_forecast("00000002", model="xgboost")
+    assert calls == ["00000001", "00000002"]         # per gauge, not global
+    api_module._RESPONSE_CACHE.clear()
+
+
+def test_errors_are_never_cached(api_module, monkeypatch):
+    from fastapi import HTTPException
+    monkeypatch.setattr(api_module, "LIVE_CACHE_S", 60.0)
+    state = {"n": 0}
+    def flaky(sid, model):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise HTTPException(status_code=404, detail="USGS down")
+        return {"ok": True}
+    monkeypatch.setattr(api_module, "_live_forecast_uncached", flaky)
+    api_module._RESPONSE_CACHE.clear()
+    import pytest as _p
+    with _p.raises(HTTPException):
+        api_module.live_forecast("00000003", model="xgboost")
+    assert api_module.live_forecast("00000003", model="xgboost") == {"ok": True}
+    api_module._RESPONSE_CACHE.clear()
