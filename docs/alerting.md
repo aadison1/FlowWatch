@@ -63,7 +63,7 @@ a median 42 min old when the dispatcher decides, so with hourly-mean
 alignment each page arrives about 1.2 h (1–1.5 h) closer to the flood than
 the backtest says: 80% of floods paged before onset, 65% at least an hour
 ahead, median 2.8 h (§5u, `scripts/73`). Pages
-therefore name the time a forecast hour refers to ("by 23:15 UTC"), counted
+therefore name the time a forecast hour refers to ("by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading)"), counted
 from the reading, not from when the page is sent.
 
 If the dispatcher is producing dramatically more than this, something is

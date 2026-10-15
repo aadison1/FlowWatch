@@ -89,8 +89,8 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   `risk_pct` in each `forecast_summary` hour — the same chance of moderate
   flooding. "A CAD or EOC system can ingest exactly this."
 - Example page wording from the dispatcher: *"34% chance of moderate flooding
-  in 3h at White Rk Ck at Greenville Ave, Dallas, TX."* (The number is
-  illustrative; the format is real.)
+  by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading) at White Rk Ck at
+  Greenville Ave, Dallas, TX."* (The number is illustrative; the format is real.)
 
 **Total: 4 minutes of talking, about 4½ with the clicks.**
 

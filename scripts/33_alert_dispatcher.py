@@ -529,6 +529,21 @@ def decide_clear(episode: dict, clear_polls: int) -> bool:
 
 # ── event construction ────────────────────────────────────────────
 
+def local_time(utc_iso: str) -> str:
+    """
+    '2026-10-14T23:15:00Z' -> '6:15 PM CDT'. Texas EOCs run on
+    Central time; a page in UTC makes the reader do arithmetic at the worst
+    moment. Daylight saving comes from the tz database, not a fixed offset.
+    """
+    try:
+        from zoneinfo import ZoneInfo
+        t = datetime.strptime(utc_iso[:16], "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+        loc = t.astimezone(ZoneInfo(os.environ.get("FLOODWATCH_TZ", "America/Chicago")))
+        return f"{loc.strftime('%I:%M %p').lstrip('0')} {loc.tzname()}"
+    except Exception:                         # no tz database: UTC alone, never a crash
+        return None
+
+
 def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="",
                 low_confidence=False, probability=None, upstream=None):
     name = (detail or {}).get("station_name") or sid
@@ -539,7 +554,9 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
     vt = next((hr.get("valid_time") for hr in (detail or {}).get("hourly_forecast", []) or []
                if hr.get("horizon_hours") == horizon), None)
     if horizon > 0 and vt:
-        lead = f"in {horizon}h after the latest reading (by {vt[11:16]} UTC)"
+        loc = local_time(vt)
+        lead = (f"by {loc} ({vt[11:16]} UTC, {horizon} h after the latest reading)" if loc
+                else f"by {vt[11:16]} UTC ({horizon} h after the latest reading)")
     conf_txt = f"{conf:.0f}% confidence" if conf is not None else "confidence unknown"
     if probability is not None and horizon > 0:
         stage = "major" if severity == "CRITICAL" else "moderate"

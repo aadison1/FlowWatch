@@ -593,7 +593,7 @@ def test_the_gate_never_holds_back_a_river_already_in_flood(monkeypatch):
 def test_a_page_says_when_not_just_in_how_many_hours():
     detail = {"station_name": "X", "hourly_forecast": [{"horizon_hours": 3, "valid_time": "2026-10-14T23:15:00Z"}]}
     e = d.build_event("NEW", "x", detail, 3, "HIGH", 50.0, {}, probability=30.0)
-    assert "by 23:15 UTC" in e["message"] and "after the latest reading" in e["message"]
+    assert "by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading)" in e["message"]
 
 
 def test_test_page_goes_through_the_configured_sink_and_is_audited(tmp_path, monkeypatch):
@@ -612,3 +612,8 @@ def test_test_page_with_no_sink_says_nothing_was_sent(tmp_path, monkeypatch):
     monkeypatch.delenv("FLOODWATCH_ALERT_EMAIL", raising=False)
     monkeypatch.setattr("sys.argv", ["33", "--test-page", "--audit-log", str(tmp_path / "a.jsonl")])
     assert d.main() == 5
+
+
+def test_page_times_follow_daylight_saving():
+    assert d.local_time("2026-12-01T18:00:00Z") == "12:00 PM CST"
+    assert d.local_time("2026-07-01T18:00:00Z") == "1:00 PM CDT"

@@ -6,7 +6,7 @@
 including all 18 in Dallas County, every 15 minutes: predicted height with an
 80% range, the chance of moderate and major flooding (a stated 25% comes true
 26–28% of the time), and how far ahead that gauge can be trusted. It sends **one page per flood**, such as *"34% chance of
-moderate flooding by 23:15 UTC at …"*, with JSON (`TX-FloodForecast-1.0`) a
+moderate flooding by 6:15 PM CDT at …"*, with JSON (`TX-FloodForecast-1.0`) a
 CAD or EOC system can ingest. It complements NWS warnings; it is not faster.
 
 ## Two results to hear first
