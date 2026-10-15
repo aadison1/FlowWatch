@@ -334,8 +334,39 @@ def sink_audit(event: dict, path: Path) -> None:
         f.write(json.dumps(event) + "\n")
 
 
-def sink_webhook(event: dict, url: str) -> bool:
-    body = json.dumps(event).encode()
+def human_text(event: dict) -> str:
+    """
+    The page as a person reads it — for email bodies and chat webhooks.
+    A dashboard link is added when FLOODWATCH_PUBLIC_URL (the hosted base URL)
+    is set; nothing points at localhost.
+    """
+    lines = [f"[{event['kind']}] {event['severity']} — {event['station_name']} ({event['station_id']})",
+             event["message"]]
+    if event.get("flood_probability_pct") is not None:
+        lines.append(f"Chance of flooding at the stage named: {event['flood_probability_pct']:.0f}%")
+    rel = (event.get("horizon_reliability") or {}).get("summary")
+    if rel:
+        lines.append(rel)
+    base = os.environ.get("FLOODWATCH_PUBLIC_URL", "").rstrip("/")
+    if base:
+        lines.append(f"Dashboard: {base}/app/   ·   Forecast JSON: {base}/live/{event['station_id']}")
+    lines.append(f"Issued {event['issued_utc']} by FlowWatch (gauge-based forecast; NWS warnings take precedence).")
+    return "\n".join(lines)
+
+
+def webhook_body(event: dict, fmt: str) -> bytes:
+    """
+    json: the full event, for a CAD/EOC or anything that parses it.
+    text: {"text": ...} — what Slack, Mattermost, Google Chat and Teams
+    incoming webhooks display; the raw event would show as nothing useful.
+    """
+    if fmt == "text":
+        return json.dumps({"text": human_text(event)}).encode()
+    return json.dumps(event).encode()
+
+
+def sink_webhook(event: dict, url: str, fmt: str = "json") -> bool:
+    body = webhook_body(event, fmt)
     req = urllib.request.Request(
         url, data=body, headers={"Content-Type": "application/json"}, method="POST")
     try:
@@ -363,7 +394,8 @@ def sink_email(event: dict, to_addr: str) -> bool:
     m = EmailMessage()
     m["Subject"] = f"[{event['kind']}] {event['severity']} — {event['station_name']}"
     m["From"], m["To"] = sender, to_addr
-    m.set_content(event["message"] + "\n\n" + json.dumps(event["payload"], indent=2))
+    m.set_content(human_text(event) + "\n\n--- machine-readable payload (TX-FloodForecast-1.0) ---\n"
+                  + json.dumps(event["payload"], indent=2))
     try:
         with smtplib.SMTP(host, port, timeout=TIMEOUT_S) as s:
             s.starttls()
@@ -396,7 +428,9 @@ def dispatch(event: dict, args) -> tuple[bool, bool]:
     sent = []
     if not args.dry_run:
         if args.webhook:
-            sent.append(sink_webhook(event, args.webhook))
+            fmt = getattr(args, "webhook_format", "json")
+            sent.append(sink_webhook(event, args.webhook) if fmt == "json"
+                        else sink_webhook(event, args.webhook, fmt))
         if args.email:
             sent.append(sink_email(event, args.email))
     try:
@@ -696,6 +730,10 @@ def main():
     ap.add_argument("--clear-polls", type=int, default=2,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
+    ap.add_argument("--webhook-format", choices=["json", "text"],
+                    default=os.environ.get("FLOODWATCH_WEBHOOK_FORMAT", "json"),
+                    help="json: the full event (CAD/EOC); text: {\"text\": ...} for Slack, "
+                         "Teams, Google Chat or Mattermost incoming webhooks")
     ap.add_argument("--email", default=os.environ.get("FLOODWATCH_ALERT_EMAIL", ""))
     ap.add_argument("--stdout", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="decide and print, send nothing")

@@ -1,0 +1,94 @@
+# FlowWatch shadow pilot — setup for an emergency management office
+
+For whoever at the office will receive FlowWatch pages during a one-season
+shadow pilot. Nothing about how the office responds to floods changes: pages
+go to a test inbox or channel, and NWS warnings remain the authority.
+
+## What you will receive
+
+One message per flood episode at a river gauge in your county that has
+official NWS flood stages — not one per forecast run. An episode can produce:
+
+| kind | when |
+|---|---|
+| `NEW` | a gauge's forecast reaches a 20% chance of moderate flooding (major: CRITICAL), or an official gauge upstream is in moderate flooding and rising fast |
+| `ESCALATION` | the same episode gets worse (HIGH → CRITICAL) |
+| `REMINDER` | still ongoing after 6 hours |
+| `ALL_CLEAR` | below threshold for two consecutive 15-minute checks |
+| `TEST` | only when someone sends a test page (below) |
+
+A real page reads:
+
+> [NEW] HIGH — White Rk Ck at Greenville Ave, Dallas, TX (08057200)
+> 34% chance of moderate flooding by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading) at White Rk Ck at Greenville Ave, Dallas, TX.
+> Chance of flooding at the stage named: 34%
+
+Times count from the gauge's latest reading, which reaches USGS about 40
+minutes after it is taken — so the clock time in the page is the one to act
+on, not "in 3 h".
+
+## How much, and how good
+
+Dallas County's five official-stage gauges, replayed over Nov 2023 – Jul 2026
+(time the model never saw), at the default setting: about **9 pages a year
+across the county, about 5 of them not followed by moderate flooding** —
+almost always with the river already in minor flooding, a median 0.8 ft
+short. Of 9 moderate floods, **2 were paged before onset live** and 5 more
+within minutes of it: the county's urban creeks rise about as fast as gauge
+data arrives. Treat pages as situational awareness — which gauge, how high,
+how likely — not as advance warning on White Rock Creek.
+
+A stricter setting (page at 50% instead of 20%) gives about 6–7 pages a year,
+3 false, and fewer floods caught. Where to set it is the office's call.
+
+## Receiving pages
+
+Pick one or more; nothing is sent until one is configured.
+
+- **A chat channel** (Teams, Slack, Google Chat): create an incoming webhook
+  in the channel, then run FlowWatch with
+  `FLOODWATCH_WEBHOOK=<url> FLOODWATCH_WEBHOOK_FORMAT=text`.
+- **A CAD / EOC system**: the same webhook with the default JSON format; each
+  page carries the `TX-FloodForecast-1.0` payload (forecast by hour, flood
+  chance, data quality, "gauge went dark while rising").
+- **Email**: `FLOODWATCH_ALERT_EMAIL=<address>` plus the office's SMTP relay
+  in `FLOODWATCH_SMTP_HOST` / `_PORT` / `_USER` / `_PASS` / `_FROM`.
+- **County scope**: `--dispatch-args "--counties 48113"` pages Dallas County
+  gauges only.
+
+## Before relying on it: send a test page
+
+```bash
+python3 scripts/33_alert_dispatcher.py --test-page            # uses the settings above
+```
+
+It sends one message labelled TEST, records it, and exits 0 delivered,
+4 a sink failed, 5 nothing configured. Do this once at setup and again
+after any change to the channel or the mail relay.
+
+## Knowing it is still running
+
+- `GET /health` reports the last dispatch (`dispatcher`) and the rolling live
+  accuracy (`live_skill`).
+- Set `FLOODWATCH_HEARTBEAT_URL` to a monitoring check (e.g. healthchecks.io,
+  15-minute period): if FlowWatch, its host or its network stops, the pings
+  stop and that service alerts you. FlowWatch cannot report its own death.
+
+## Turning it off
+
+Stop the service, or remove the webhook / email setting. No personal data is
+collected; the only stored record is the alert audit log on the server.
+
+## What it is not
+
+- Not an NWS product, and not faster than NWS: NWS's river warnings come a
+  median 11.8 h before moderate flooding when they come; FlowWatch's a
+  median 2.8 h.
+- No forecast rainfall: creeks that flood within an hour of the rain get
+  little or no warning from any gauge-based system. NWS Flash Flood Warnings
+  cover those.
+- 13 of Dallas County's 18 gauges have no NWS flood stage; they are shown on
+  the map, marked "estimated", and never page.
+
+Sources for every number: `docs/pitch/dallas_em_pitch.md` (sources table)
+and `docs/nws_baseline_comparison.md` §5t–§5u.

@@ -115,6 +115,9 @@ a bill — that is Aadi's call, not something to set up silently.
   `FLOODWATCH_COUNTY_CACHE_S`; 0 disables). The statewide sweep and
   `/severity/current` were already cached.
 
+For an office setting up a shadow pilot, `docs/pilot_setup.md` is the short version:
+what arrives, how much, how to receive it, how to test it.
+
 ## Alerting
 
 Nothing is sent anywhere until a sink is configured — only the audit log is

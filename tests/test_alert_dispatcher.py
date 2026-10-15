@@ -617,3 +617,13 @@ def test_test_page_with_no_sink_says_nothing_was_sent(tmp_path, monkeypatch):
 def test_page_times_follow_daylight_saving():
     assert d.local_time("2026-12-01T18:00:00Z") == "12:00 PM CST"
     assert d.local_time("2026-07-01T18:00:00Z") == "1:00 PM CDT"
+
+
+def test_chat_webhooks_get_readable_text_and_cad_gets_the_full_event(monkeypatch):
+    import json as _j
+    e = d.build_event("NEW", "08057200", {"station_name": "White Rk Ck"}, 3, "HIGH", None, {}, probability=34.0)
+    monkeypatch.setenv("FLOODWATCH_PUBLIC_URL", "https://flowwatch.example/")
+    text = _j.loads(d.webhook_body(e, "text"))["text"]
+    assert text.startswith("[NEW] HIGH — White Rk Ck (08057200)")
+    assert "34%" in text and "https://flowwatch.example/app/" in text and "localhost" not in text
+    assert _j.loads(d.webhook_body(e, "json"))["kind"] == "NEW"
