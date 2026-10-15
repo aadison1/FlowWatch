@@ -65,10 +65,15 @@ support the horizon. Details in
   be trusted that far ahead, or on an upstream flood wave, at official-stage
   gauges only, one page per flood. The numbers above
   are this exact stream.
-- **Tested end to end:** 279 Python + 28 dashboard tests in CI, a 26-hour soak,
-  outage and failure injection (`docs/test_plan.md`).
+- **Tested end to end:** 292 Python + 31 dashboard tests in CI, and the Docker
+  image built and booted in CI on every push; a 26-hour soak, outage and
+  failure injection (`docs/test_plan.md`).
+- **Checks itself live:** every live forecast is scored against what the river
+  then did (rolling 7 days, `/health` → `live_skill`); over its first 20 hours
+  it beat "the river stays put" at every horizon from 1 to 6 h.
 - **Not hosted yet.** It runs on a laptop today, and a sleeping laptop warns
-  nobody. A Docker image is ready (`docs/deploy.md`).
+  nobody. The image is ready, with a heartbeat hook for an outside monitor
+  (`docs/deploy.md`).
 
 ## Validation
 
