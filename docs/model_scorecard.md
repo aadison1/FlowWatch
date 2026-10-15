@@ -216,6 +216,23 @@ is a single reading, not an hour's mean, and pairs are matched by snapshot
 time. No flood occurred: this measures everyday tracking, not flood skill.
 (An earlier 5.5 h, one-night look read level with persistence; 20 h replaces it.)
 
+**Split by reporting interval, that margin belonged to the 15-minute gauges.**
+At the 194 gauges that report every 5 minutes (77 official, most of the
+Hill Country) the live API was building "hourly" inputs 20 minutes apart,
+and its forecasts there were no better than persistence (moving rivers,
+T+1h: 0.656 vs 0.650 ft). Fixed 2026-10-15 — inputs are now picked by time.
+Replayed on 66 h of real data with the shipped model (`scripts/74`), error on
+moving rivers at those gauges fell 0.612 → 0.475 ft at T+6h (persistence
+0.628) and 0.566 → 0.491 at T+3h; 15-minute gauges are unchanged. The
+continuous live score in `/health` measures the fixed system from
+2026-10-15 22:30 UTC. Detail: `docs/nws_baseline_comparison.md` §5v.
+
+**Data source.** The USGS feed every number here came from is retired in
+Q1 2027. The API now fails over to USGS's replacement API per request, with
+each gauge pinned to the sensor the model was trained on (`scripts/75`):
+722 of 753 gauges get identical inputs, 24 a newer reading, 0 a different
+one; 5 gauges exist only in the old feed. §5v.
+
 ## What is not known
 
 - **How well the live system forecast before 2026-10-05.** Every number on

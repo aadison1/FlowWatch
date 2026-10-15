@@ -1984,6 +1984,70 @@ Live they land within minutes of onset — at the central delay just after it:
   engineered away here. It is the strongest argument for pairing this with
   NWS's radar-driven Flash Flood Warnings rather than presenting it alone.
 
+## 5v. Live inputs at 5-minute gauges, and USGS's retiring feed (2026-10-15)
+
+**A live train/serve defect at a quarter of the network, most of the Hill
+Country.** The model is trained on hourly means (`scripts/12`,
+`resample("1h").mean()`), whatever the gauge's reporting interval. The live
+API built its 48-hour input by taking every 4th reading from the end, which
+is hourly only at a 15-minute gauge. **194 of ~757 reporting Texas gauges
+report every 5 minutes — 77 with official stages, among them Hunt,
+Kerrville, Comfort, Wimberley, Onion Creek and the Colorado at Austin;
+none in Dallas County.** There every "hourly" lag was 20 minutes apart: the
+model saw 16 hours of history labelled 48, its "6-hour rise" was a 2-hour
+rise, and the upstream-wave rule's "6 ft in 3 h" (§5q) was 6 ft in 1 h at
+Hunt. The backtests (§5a–§5u) are unaffected — they run on dataset rows —
+but the live system at these gauges was not the system they measured.
+
+It showed in the live verification once split by interval (20 h, ~85
+snapshots): at 15-minute gauges the 1-hour forecast beat persistence on
+rivers that moved (0.525 vs 0.726 ft); at 5-minute gauges it did not
+(0.656 vs 0.650).
+
+The API now picks readings **by time** (the reading at or just before each
+hour back). At a regular 15-minute gauge the result is identical to before
+(542 of 542 checked against live data); it changes 5-minute gauges and
+15-minute gauges with gaps (27), where the index rule drifted. Measured by
+a controlled replay (`scripts/74`): 66 issue hours of real USGS data
+(12–15 Oct), both rules, the shipped model, every forecast scored against
+the reading observed *h* hours later; rainfall withheld in both arms.
+
+| 5-min gauges (194), rivers that moved ≥ 0.25 ft | index rule (old) | time rule (shipped) | persistence |
+|---|---|---|---|
+| T+1h | 0.661 ft | **0.624** | 0.634 |
+| T+3h | 0.566 | **0.491** | 0.570 |
+| T+6h | 0.612 | **0.475** | 0.628 |
+
+15-minute control (120 gauges): identical in both arms to the fourth
+decimal. Over all rows, including quiet rivers, the 5-minute gauges remain
+a hair behind persistence (T+6h 0.0532 vs 0.0529 ft; the 15-minute gauges
+0.0697 vs 0.0829) — likely because point readings at 5-minute gauges are
+noisier than the hourly means the model learned from; not yet addressed.
+These were quiet days (few moving rivers), so the table is a direction and
+a size, not a flood-time figure. `data/sampling_interval_replay.json`.
+
+**What it means for published numbers:** the live figures in §5u are
+backtest leads minus measured data delay, and assume live inputs match
+training. At 5-minute gauges that assumption did not hold before
+2026-10-15 and does now; the figures describe the system as it now runs.
+Kerr County's live routing estimates (Kerrville ~¾ h, Comfort ~1¾ h) are in
+that category.
+
+**USGS is retiring the feed.** The legacy WaterServices endpoint that every
+training row and live forecast came from is decommissioned in Q1 2027
+(USGS's WaterServices test tool: 22 Feb 2027). The API now also reads the
+replacement Water Data API and fails over to it per request (three
+failures in a row make it preferred for 30 min; `/health` → `usgs_source`).
+The new API returns every water-level sensor at a gauge, and at 17 gauges
+the one it flags "Primary" is not the sensor legacy serves (07332605: 8.28
+vs 22.63 ft). `scripts/75` pins each gauge to the series that reproduces
+legacy's readings (746 matched; required in the bundle). Checked against
+legacy at all gauges with the map: **722 of 753 identical model inputs, 24
+newer in the new API, 0 different**; a full statewide sweep from the new API
+alone forecast 748 gauges (legacy 750) with 0 severity disagreements across
+4,362 hour-rows. Five gauges exist only in legacy (08161400, 08161500,
+08161950, 08189320, 08212820) and go dark when it does.
+
 ---
 
 ## 6. What this means for the pitch
