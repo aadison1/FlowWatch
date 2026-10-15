@@ -2511,6 +2511,21 @@ def load_series_map() -> Dict[str, tuple]:
 
 
 USGS_SERIES_MAP = load_series_map()
+_SERIES_MAP_MTIME = None
+
+
+def _refresh_series_map() -> None:
+    """Pick up a re-run of scripts/75 without a restart."""
+    global USGS_SERIES_MAP, _SERIES_MAP_MTIME
+    try:
+        m = (DATA_DIR / "raw/usgs_series_map.csv").stat().st_mtime
+    except OSError:
+        return
+    if _SERIES_MAP_MTIME is None:
+        _SERIES_MAP_MTIME = m
+    elif m != _SERIES_MAP_MTIME:
+        USGS_SERIES_MAP, _SERIES_MAP_MTIME = load_series_map(), m
+        print(f"[usgs] series map reloaded: {len(USGS_SERIES_MAP)} gauges")
 
 
 def _series_map_age_days() -> Optional[float]:
@@ -2525,6 +2540,7 @@ def _waterdata_primary(sites: List[str]) -> Dict[str, tuple]:
     site -> (the series to read or None, lat, lon). scripts/75's map first;
     for gauges not in it, the series USGS flags Primary (looked up, cached a day).
     """
+    _refresh_series_map()
     mapped = {s: USGS_SERIES_MAP[s] for s in sites if s in USGS_SERIES_MAP}
     sites = [s for s in sites if s not in mapped]
     if not sites:

@@ -208,3 +208,18 @@ def test_hourly_series_unchanged_at_regular_fifteen_minute_gauges(api_module):
     p = api_module._parse_usgs_timeseries(ts)
     assert p["heights_1h"] == [raw[max(0, 191 - i * 4)] for i in range(48)][::-1]
     assert p["rate_1h"] == raw[-1] - raw[-5] and p["max_height_24h"] == max(raw[-96:])
+
+
+def test_series_map_rerun_is_picked_up_without_a_restart(api_module, tmp_path, monkeypatch):
+    import os
+    hdr = "station_id,time_series_id,status,n_common,match_frac,flagged_primary,n_series,latitude,longitude\n"
+    p = tmp_path / "raw" / "usgs_series_map.csv"
+    p.parent.mkdir(parents=True)
+    p.write_text(hdr + "8057000,old,matched,10,1.0,True,1,32.7,-96.8\n")
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(api_module, "USGS_SERIES_MAP", api_module.load_series_map())
+    monkeypatch.setattr(api_module, "_SERIES_MAP_MTIME", None)
+    assert api_module._waterdata_primary(["08057000"])["08057000"][0] == "old"
+    p.write_text(hdr + "8057000,new,matched,10,1.0,True,1,32.7,-96.8\n")
+    os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 5))
+    assert api_module._waterdata_primary(["08057000"])["08057000"][0] == "new"

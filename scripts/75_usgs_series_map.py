@@ -14,8 +14,10 @@ Feeding the model the other sensor would be a silent datum change.
 So, while legacy still answers, record for each gauge the new-API series
 whose readings reproduce legacy's exactly. The API reads this map first and
 trusts the Primary flag only for gauges not in it. Re-run it while legacy
-is up (monthly is plenty); after legacy is gone the map is frozen at its
-last good state, which is the point.
+is up (monthly is plenty); a gauge with no legacy data on the day keeps
+its previous match, and the running API picks the new file up without a
+restart. After legacy is gone the map is frozen at its last good state,
+which is the point.
 
 Usage:
   python3 scripts/75_usgs_series_map.py [--hours 48]
@@ -119,6 +121,18 @@ def main():
         time.sleep(1)
     out = api.DATA_DIR / OUT_NAME
     out.parent.mkdir(parents=True, exist_ok=True)
+    # A gauge legacy has no data for today keeps its earlier match: a quiet
+    # or briefly dark gauge must not lose its pinned sensor on a refresh.
+    kept = 0
+    if out.exists():
+        with open(out, newline="") as f:
+            prior = {r["station_id"]: r for r in csv.DictReader(f)}
+        for r in rows:
+            old = prior.get(r["station_id"])
+            if r["status"] != "matched" and old and old.get("status") == "matched":
+                r.update({k: old[k] for k in COLS})
+                r["status"] = "matched"
+                kept += 1
     tmp = out.with_suffix(".tmp")
     with open(tmp, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLS)
@@ -128,7 +142,7 @@ def main():
     from collections import Counter
     st = Counter(r["status"] for r in rows)
     not_primary = [r["station_id"] for r in rows if r["status"] == "matched" and not r["flagged_primary"]]
-    print(f"{len(rows)} gauges: {dict(st)}")
+    print(f"{len(rows)} gauges: {dict(st)} ({kept} matches kept from the previous map)")
     print(f"matched to a series the new API does NOT flag Primary: {len(not_primary)} "
           f"({', '.join(not_primary[:30])}{' …' if len(not_primary) > 30 else ''})")
     print(f"✓ {out}")
