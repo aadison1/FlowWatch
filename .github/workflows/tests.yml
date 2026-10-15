@@ -66,3 +66,47 @@ jobs:
         env:
           CI: "true"
         run: npx react-scripts test --watchAll=false
+
+  # Builds the real image from the Dockerfile and boots it — the one step
+  # between this repo and a host that had never been run anywhere (Docker is
+  # not on the build laptop). The 170 MB runtime bundle needs the external
+  # drive, so CI substitutes the synthetic fixture model and stages: the
+  # point is the image (dependencies, dashboard build, launcher, healthcheck,
+  # time zones), not the forecasts.
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Assemble a fixture runtime bundle
+        run: python tests/fixtures/make_ci_bundle.py runtime_bundle
+             && python scripts/27_export_runtime_bundle.py runtime_bundle --check
+
+      - name: Build the image
+        run: docker build -t flowwatch:ci .
+
+      - name: Boot it and check it serves
+        run: |
+          docker run -d --name fw -p 8080:8080 flowwatch:ci
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS localhost:8080/health 2>/dev/null \
+               | python -c "import json,sys; sys.exit(0 if json.load(sys.stdin).get('model_loaded') else 1)"; then
+              ok=1; break
+            fi
+            sleep 5
+          done
+          docker logs fw 2>&1 | tail -40
+          [ "$ok" = 1 ] || { echo "model never loaded"; exit 1; }
+          curl -fsS localhost:8080/app/ | grep -q '<div id="root">'
+          curl -fsS localhost:8080/example \
+            | python -c "import json,sys; json.dump(json.load(sys.stdin)['payload'], open('/tmp/ex.json','w'))"
+          curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/ex.json localhost:8080/forecast \
+            | python -c "import json,sys; assert len(json.load(sys.stdin)['hourly_forecast']) == 6"
+          docker exec fw python3 -c "import zoneinfo; zoneinfo.ZoneInfo('America/Chicago')"
+          docker exec fw python3 scripts/33_alert_dispatcher.py --test-page --audit-log /tmp/a.jsonl; [ $? -eq 5 ]
+          docker inspect --format '{{.State.Health.Status}}' fw
