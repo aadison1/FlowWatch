@@ -55,8 +55,15 @@ def usgs(api_module, monkeypatch):
     monkeypatch.setattr(api_module, "_utcnow", lambda: NOW)
     monkeypatch.setattr(api_module.time, "sleep", lambda s: None)
     api_module._RAW_IV.clear()
+    _reset_sources(api_module)
     yield fake
     api_module._RAW_IV.clear()
+    _reset_sources(api_module)
+
+
+def _reset_sources(api_module):
+    for st in api_module._SOURCE_STATE.values():
+        st.update(fails=0, down_until=0.0, ok=0, failed=0)
 
 
 def test_first_fetch_is_full_then_incremental(api_module, usgs):
@@ -126,3 +133,78 @@ def test_ten_digit_upstream_sites_get_their_leading_zero_back(api_module):
     assert api_module._usgs_site("8057000") == "08057000"
     assert api_module._usgs_site("810464660") == "0810464660"      # was "810464660"
     assert api_module._usgs_site("0810464660") == "0810464660"
+
+
+# ── Two sources: legacy WaterServices (retiring Q1 2027) and the new API ────
+
+def _wd_feature(site, tsid, t, value):
+    return {"properties": {"monitoring_location_id": f"USGS-{site}", "time_series_id": tsid,
+                           "time": t.strftime("%Y-%m-%dT%H:%M:%S+00:00"),
+                           "value": None if value is None else str(value)}}
+
+
+def test_a_chunk_legacy_fails_is_answered_by_the_new_api(api_module, usgs, monkeypatch):
+    usgs.fail = True
+    t0 = NOW - timedelta(hours=2)
+
+    def items(collection, params):
+        if collection == "continuous":
+            return [_wd_feature("A", "ts-a", t0 + timedelta(minutes=15 * i), 5.0 + i / 100) for i in range(9)]
+        return []
+    monkeypatch.setattr(api_module, "_waterdata_items", items)
+    monkeypatch.setattr(api_module, "USGS_SERIES_MAP", {"A": ("ts-a", 32.8, -96.8)})
+    out = api_module.fetch_live_usgs_batch(["A"])
+    assert out["A"]["current_height_ft"] == 5.08
+    assert out["A"]["latitude"] == 32.8 and out["A"]["longitude"] == -96.8
+    st = api_module.usgs_source_status()["sources"]
+    assert st["nwis"]["requests_failed"] >= 1 and st["waterdata"]["requests_ok"] >= 1
+
+
+def test_repeated_legacy_failures_make_the_new_api_preferred(api_module, usgs):
+    for _ in range(api_module.USGS_SOURCE_TRIP):
+        api_module._source_result("nwis", False)
+    assert api_module._source_order()[0] == "waterdata"
+    api_module._source_result("nwis", True)
+    assert api_module._source_order()[0] == api_module.USGS_SOURCE
+
+
+def test_new_api_reads_only_the_series_legacy_served(api_module, monkeypatch):
+    """At ~20 Texas gauges legacy serves a sensor the new API calls Secondary;
+    the other sensor read 14 ft different at one. Never mix or swap them."""
+    t0 = NOW - timedelta(hours=1)
+    feats = ([_wd_feature("A", "secondary", t0 + timedelta(minutes=15 * i), 22.6) for i in range(4)]
+             + [_wd_feature("A", "primary", t0 + timedelta(minutes=15 * i), 8.3) for i in range(4)]
+             + [_wd_feature("A", "secondary", t0 + timedelta(minutes=60), None)]           # MAINT: no value
+             + [_wd_feature("B", "b1", t0, 1.0), _wd_feature("B", "b2", t0, 9.0)]          # mapped, no match
+             + [_wd_feature("C", "c1", t0, 3.0), _wd_feature("C", "c2", t0, 4.0)])         # unmapped, ambiguous
+    monkeypatch.setattr(api_module, "_waterdata_items",
+                        lambda c, p: feats if c == "continuous" else [])
+    monkeypatch.setattr(api_module, "USGS_SERIES_MAP",
+                        {"A": ("secondary", 30.1, -97.1), "B": (None, 30.2, -97.2)})
+    out = {ts["sourceInfo"]["siteCode"][0]["value"]: ts
+           for ts in api_module._request_waterdata(["A", "B", "C"], "PT4H")}
+    assert set(out) == {"A"}
+    vals = out["A"]["values"][0]["value"]
+    assert [float(v["value"]) for v in vals] == [22.6] * 4
+    assert vals == sorted(vals, key=lambda v: v["dateTime"])
+
+
+def test_hourly_series_is_by_time_at_five_minute_gauges(api_module):
+    """194 gauges report every 5 min; 'every 4th reading' made each hourly lag 20 min."""
+    start = NOW - timedelta(hours=48) + timedelta(minutes=5)
+    vals = [{"value": str(round(i * 5 / 60, 4)),                       # height = hours since start
+             "dateTime": (start + timedelta(minutes=5 * i)).strftime("%Y-%m-%dT%H:%M:%S.000+00:00")}
+            for i in range(48 * 12)]
+    p = api_module._parse_usgs_timeseries({"values": [{"value": vals}]})
+    h = p["heights_1h"]
+    assert len(h) == 48
+    assert all(abs((h[k + 1] - h[k]) - 1.0) < 1e-6 for k in range(47))   # one hour apart
+    assert abs(p["rate_1h"] - 1.0) < 1e-6 and abs(p["rate_6h"] - 6.0) < 1e-6
+
+
+def test_hourly_series_unchanged_at_regular_fifteen_minute_gauges(api_module):
+    ts = _ts("A", NOW - timedelta(hours=48) + timedelta(minutes=15), 192)
+    raw = [float(v["value"]) for v in ts["values"][0]["value"]]
+    p = api_module._parse_usgs_timeseries(ts)
+    assert p["heights_1h"] == [raw[max(0, 191 - i * 4)] for i in range(48)][::-1]
+    assert p["rate_1h"] == raw[-1] - raw[-5] and p["max_height_24h"] == max(raw[-96:])

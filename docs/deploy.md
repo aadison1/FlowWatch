@@ -115,6 +115,26 @@ a bill — that is Aadi's call, not something to set up silently.
   `FLOODWATCH_COUNTY_CACHE_S`; 0 disables). The statewide sweep and
   `/severity/current` were already cached.
 
+- **USGS is retiring the feed this system was built on.** The legacy
+  WaterServices endpoint (`waterservices.usgs.gov/nwis/iv`) goes in Q1 2027
+  — USGS's WaterServices test tool says 22 Feb 2027 — inside a first pilot
+  season. The API also reads its replacement, the Water Data API
+  (`api.waterdata.usgs.gov`, OGC `continuous`): any request legacy fails is
+  asked of the new API at once, and three failures in a row make the new
+  API the first choice for 30 min, so the day legacy disappears the system
+  keeps forecasting with nothing changed. `/health` → `usgs_source` shows
+  which one is answering. `FLOODWATCH_USGS_SOURCE=waterdata` makes it the
+  primary; `FLOODWATCH_USGS_API_KEY` (free, api.waterdata.usgs.gov/signup)
+  raises its rate limit and is worth setting for a pilot.
+  The new API returns every water-level sensor at a gauge, and at ~20 Texas
+  gauges the one it flags "Primary" is not the one the model was trained
+  on (14 ft apart at one). `data/raw/usgs_series_map.csv` (scripts/75,
+  required in the bundle) pins each gauge to the series that reproduces
+  legacy's readings; re-run scripts/75 monthly while legacy still answers.
+  Measured 2026-10-15 against legacy at all 800 gauges: same newest reading
+  at 725, newer at 19, older at none. Not in the new API at all: 08161400,
+  08161500, 08161950 (lower Colorado) — they go dark when legacy does.
+
 For an office setting up a shadow pilot, `docs/pilot_setup.md` is the short version:
 what arrives, how much, how to receive it, how to test it.
 

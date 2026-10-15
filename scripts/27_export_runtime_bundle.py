@@ -49,6 +49,11 @@ FILES = [
     # gauges be forecast at all (scripts/65); station_static_features.csv
     # holds their constants in their own datum and assumes this file.
     (DATA_DIR / "raw/datum_offsets.csv",                       "data/raw/datum_offsets.csv",                       True),
+    # Which series in USGS's new Water Data API is the sensor legacy served
+    # (scripts/75). Required: when the legacy endpoint fails — and it is
+    # retired in Q1 2027 — the API reads the new one, and at ~20 gauges the
+    # series USGS flags Primary is a different sensor (14 ft off at one).
+    (DATA_DIR / "raw/usgs_series_map.csv",                     "data/raw/usgs_series_map.csv",                     True),
     (DATA_DIR / "backtest_results.json",                       "data/backtest_results.json",                       False),
     (DATA_DIR / "holdout_validation.json",                     "data/holdout_validation.json",                     False),
     (DATA_DIR / "combined_stream_live.json",                   "data/combined_stream_live.json",                   False),

@@ -760,3 +760,9 @@ def test_stale_lstm_checkpoint_is_not_served(api_module, tmp_path, monkeypatch, 
     monkeypatch.setattr(api_module, "MODELS_DIR", tmp_path)
     assert api_module.load_lstm_model() is None
     assert "lstm_trained false" in capsys.readouterr().out
+
+
+def test_health_reports_which_usgs_source_is_answering(client):
+    u = client.get("/health").json()["usgs_source"]
+    assert u["configured_primary"] in ("nwis", "waterdata")
+    assert set(u["sources"]) == {"nwis", "waterdata"} and "series_map_gauges" in u

@@ -29,6 +29,8 @@ STUB_CSVS = {
         "station_id,slot,upstream_id,travel_h,frac_fallback,layout_check\n",
     "data/raw/datum_offsets.csv":
         "station_id,offset_ft,status,serve_shifted\n",
+    "data/raw/usgs_series_map.csv":
+        "station_id,time_series_id,status,n_common,match_frac,flagged_primary,n_series,latitude,longitude\n",
 }
 
 

@@ -32,6 +32,7 @@ Usage:
   Then open: http://localhost:8001/docs
 """
 
+import bisect
 import json
 import math
 import re
@@ -2214,15 +2215,45 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
         if not heights_15min:
             return None
 
-        # Downsample 15-min → hourly: take every 4th reading from the end so
-        # heights_1h[-1] = current, heights_1h[-2] = 1hr ago, etc.
+        # Hourly series by TIME: heights_1h[-1] = current, heights_1h[-1-k] =
+        # the reading at or just before k hours earlier (the oldest reading
+        # when the record is shorter). This used to take every 4th reading
+        # from the end, which is "hourly" only at 15-min gauges with no gaps.
+        # 194 of ~757 Texas gauges report every 5 minutes — 77 official ones,
+        # among them Hunt, Kerrville, Comfort, Wimberley and Onion Creek — and
+        # there every "hourly" lag was 20 min apart: the model saw 16 h of
+        # history labelled 48 h, its 6 h rise was a 2 h rise, and the
+        # upstream-wave rule's "6 ft in 3 h" was 6 ft in 1 h (2026-10-15).
+        # At a regular 15-min gauge the result is identical to before.
         arr = heights_15min
         n = len(arr)
-        indices = [max(0, n - 1 - i * 4) for i in range(48)]
-        indices.reverse()
-        heights_1h = [arr[i] for i in indices]
+        if all(t is not None for t in times_15min):
+            order = sorted(range(n), key=lambda i: times_15min[i])
+            arr = [heights_15min[i] for i in order]
+            times_sorted = [times_15min[i] for i in order]
 
-        current = heights_15min[-1]
+            def at_or_before(target: datetime) -> Optional[int]:
+                j = bisect.bisect_right(times_sorted, target) - 1
+                return j if j >= 0 else None
+
+            t_last = times_sorted[-1]
+            heights_1h = []
+            for k in range(47, -1, -1):
+                j = at_or_before(t_last - timedelta(hours=k))
+                heights_1h.append(arr[j if j is not None else 0])
+            j1, j6 = at_or_before(t_last - timedelta(hours=1)), at_or_before(t_last - timedelta(hours=6))
+            rate_1h = arr[-1] - arr[j1] if j1 is not None else 0.0
+            rate_6h = arr[-1] - arr[j6] if j6 is not None else 0.0
+            max_24h = max(h for h, t in zip(arr, times_sorted) if t > t_last - timedelta(hours=24))
+        else:                                            # no usable times: the old index rule
+            indices = [max(0, n - 1 - i * 4) for i in range(48)]
+            indices.reverse()
+            heights_1h = [arr[i] for i in indices]
+            rate_1h = (arr[-1] - arr[-5]) if n >= 5 else 0.0
+            rate_6h = (arr[-1] - arr[-25]) if n >= 25 else 0.0
+            max_24h = max(arr[-96:]) if n >= 96 else max(arr)
+
+        current = arr[-1]
         geo = ts.get("sourceInfo", {}).get("geoLocation", {}).get("geogLocation", {})
         lat = float(geo.get("latitude",  30.0))
         lon = float(geo.get("longitude", -97.0))
@@ -2250,10 +2281,7 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
             history_hours = round(
                 (valid_times[-1] - valid_times[0]).total_seconds() / 3600.0, 1)
 
-        rate_1h  = (arr[-1] - arr[-5])  if n >= 5  else 0.0
-        rate_6h  = (arr[-1] - arr[-25]) if n >= 25 else 0.0
         rate_24h = (arr[-1] - arr[0])   if n >= 2  else 0.0
-        max_24h  = max(arr[-96:]) if n >= 96 else max(arr)
 
         return {
             "current_height_ft": current,
@@ -2360,6 +2388,222 @@ def _merge_timeseries(old: Optional[dict], new: dict, now: datetime) -> dict:
     return base
 
 
+# ─── Two USGS sources ─────────────────────────────────────────────────────────
+# The legacy WaterServices IV endpoint (waterservices.usgs.gov/nwis/iv) is what
+# every number here was validated on, and USGS is retiring it: the Water Data
+# APIs page gives Q1 2027 and the WaterServices test tool 22 Feb 2027 — inside
+# a first pilot season. Its replacement is the OGC "continuous" collection at
+# api.waterdata.usgs.gov. Both are wired in: a chunk the primary source fails
+# is asked of the other at once, and a source that fails USGS_SOURCE_TRIP
+# chunks in a row is demoted for USGS_SOURCE_COOLDOWN_S. When the legacy
+# endpoint goes, the system keeps serving with nothing changed; until then the
+# new API also covers legacy 503s. FLOODWATCH_USGS_SOURCE=waterdata makes it
+# primary.
+#
+# The new API returns every gage-height series at a site, and ~60 Texas gauges
+# have a secondary sensor besides the primary one. Legacy serves the primary
+# only; mixing the two would put two sensors' readings into one series. So
+# each site's primary continuous series is looked up in the time-series
+# metadata (cached a day) and only its readings are kept. Its coordinates
+# come from the same lookup: latitude/longitude are model inputs (coastal and
+# Hill Country flags), and the legacy parser's 30.0/-97.0 default must never
+# stand in for them.
+USGS_NWIS_IV_URL = "https://waterservices.usgs.gov/nwis/iv/"
+USGS_WATERDATA_URL = "https://api.waterdata.usgs.gov/ogcapi/v1/collections"
+USGS_SOURCE = os.environ.get("FLOODWATCH_USGS_SOURCE", "nwis").strip().lower()
+if USGS_SOURCE not in ("nwis", "waterdata"):
+    USGS_SOURCE = "nwis"
+USGS_SOURCE_TRIP = 3
+USGS_SOURCE_COOLDOWN_S = 1800
+_SOURCE_STATE = {"nwis": {"fails": 0, "down_until": 0.0, "ok": 0, "failed": 0},
+                 "waterdata": {"fails": 0, "down_until": 0.0, "ok": 0, "failed": 0}}
+_SOURCE_LOCK = threading.Lock()
+_WD_PRIMARY: Dict[str, tuple] = {}       # site -> (looked_up_at, tsid or None, lat, lon)
+_WD_PRIMARY_TTL_S = 86400
+_HTTP_HEADERS = {"User-Agent": "TX-FloodForecast-API/1.0"}
+
+
+def _source_order() -> List[str]:
+    """Preferred source first; one demoted by repeated failure goes last (still tried)."""
+    pref = [USGS_SOURCE] + [s for s in ("nwis", "waterdata") if s != USGS_SOURCE]
+    now = time.time()
+    with _SOURCE_LOCK:
+        up = [s for s in pref if _SOURCE_STATE[s]["down_until"] <= now]
+        return up + [s for s in pref if s not in up]
+
+
+def _source_result(src: str, ok: bool) -> None:
+    with _SOURCE_LOCK:
+        st = _SOURCE_STATE[src]
+        st["ok" if ok else "failed"] += 1
+        if ok:
+            st["fails"] = 0
+            st["down_until"] = 0.0
+            return
+        st["fails"] += 1
+        if st["fails"] >= USGS_SOURCE_TRIP:
+            st["fails"] = 0
+            st["down_until"] = time.time() + USGS_SOURCE_COOLDOWN_S
+            print(f"[usgs] {src} failed {USGS_SOURCE_TRIP} requests in a row — "
+                  f"preferring the other source for {USGS_SOURCE_COOLDOWN_S // 60} min")
+
+
+def usgs_source_status() -> dict:
+    """For /health: which source is preferred now, and each one's record."""
+    now, preferred = time.time(), _source_order()[0]       # takes the lock itself
+    with _SOURCE_LOCK:
+        return {"configured_primary": USGS_SOURCE,
+                "preferred_now": preferred,
+                "sources": {s: {"requests_ok": v["ok"], "requests_failed": v["failed"],
+                                "demoted_for_s": max(0, round(v["down_until"] - now))}
+                            for s, v in _SOURCE_STATE.items()}}
+
+
+def _waterdata_headers() -> dict:
+    h = dict(_HTTP_HEADERS)
+    key = os.environ.get("FLOODWATCH_USGS_API_KEY", "").strip()
+    if key:
+        h["X-Api-Key"] = key
+    return h
+
+
+def _waterdata_items(collection: str, params: dict) -> List[dict]:
+    """Every feature of an OGC items query, following `next` pages."""
+    import requests
+    url, q, out = f"{USGS_WATERDATA_URL}/{collection}/items", dict(params, f="json"), []
+    for _ in range(20):
+        r = requests.get(url, params=q, timeout=60, headers=_waterdata_headers())
+        r.raise_for_status()
+        d = r.json()
+        out.extend(d.get("features", []))
+        nxt = next((l.get("href") for l in d.get("links", []) if l.get("rel") == "next"), None)
+        if not nxt:
+            return out
+        url, q = nxt, None
+    raise RuntimeError(f"{collection}: more than 20 pages")
+
+
+def load_series_map() -> Dict[str, tuple]:
+    """
+    scripts/75's map: site -> (new-API series id, lat, lon) for every gauge
+    whose legacy readings a new-API series reproduces exactly. A gauge that
+    is in the map but has no matched series maps to None — it is never
+    guessed from the Primary flag, which was the wrong sensor at ~20 gauges.
+    """
+    path = DATA_DIR / "raw/usgs_series_map.csv"
+    if not path.exists():
+        return {}
+    import csv
+    out: Dict[str, tuple] = {}
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            sid = str(r["station_id"]).strip()
+            sid = sid.zfill(8) if len(sid) <= 8 else sid.zfill(10)
+            try:
+                lat, lon = float(r["latitude"]), float(r["longitude"])
+            except (TypeError, ValueError):
+                lat = lon = None
+            if r["status"] == "matched":
+                out[sid] = (r["time_series_id"], lat, lon)
+            elif r["status"] == "no_match":
+                out[sid] = (None, lat, lon)
+    return out
+
+
+USGS_SERIES_MAP = load_series_map()
+
+
+def _waterdata_primary(sites: List[str]) -> Dict[str, tuple]:
+    """
+    site -> (the series to read or None, lat, lon). scripts/75's map first;
+    for gauges not in it, the series USGS flags Primary (looked up, cached a day).
+    """
+    mapped = {s: USGS_SERIES_MAP[s] for s in sites if s in USGS_SERIES_MAP}
+    sites = [s for s in sites if s not in mapped]
+    if not sites:
+        return mapped
+    now = time.time()
+    with _SOURCE_LOCK:
+        missing = [s for s in sites
+                   if s not in _WD_PRIMARY or now - _WD_PRIMARY[s][0] > _WD_PRIMARY_TTL_S]
+    if missing:
+        found: Dict[str, tuple] = {}
+        for f in _waterdata_items("time-series-metadata", {
+                "monitoring_location_id": ",".join(f"USGS-{s}" for s in missing),
+                "parameter_code": "00065", "statistic_id": "00011", "primary": "Primary",
+                "properties": "monitoring_location_id,end", "limit": 10000}):
+            sid = str(f.get("properties", {}).get("monitoring_location_id", ""))[5:]
+            end = f["properties"].get("end") or ""
+            coords = (f.get("geometry") or {}).get("coordinates") or [None, None]
+            if sid and (sid not in found or end > found[sid][3]):
+                found[sid] = (f.get("id"), coords[1], coords[0], end)
+        with _SOURCE_LOCK:
+            for s in missing:
+                tsid, lat, lon, _ = found.get(s, (None, None, None, ""))
+                _WD_PRIMARY[s] = (now, tsid, lat, lon)
+    with _SOURCE_LOCK:
+        return {**mapped, **{s: _WD_PRIMARY[s][1:] for s in sites}}
+
+
+def _request_waterdata(chunk: List[str], period: str) -> List[dict]:
+    """
+    One chunk from the OGC continuous collection, reshaped into legacy NWIS
+    timeSeries entries so the merge, cache and parser cannot tell the sources
+    apart. A site with no primary-series record keeps its readings only if it
+    has exactly one series (otherwise there is no telling which sensor is
+    the one legacy served).
+    """
+    primary = _waterdata_primary(chunk)
+    by_site: Dict[str, Dict[str, list]] = {}
+    for f in _waterdata_items("continuous", {
+            "monitoring_location_id": ",".join(f"USGS-{s}" for s in chunk),
+            "parameter_code": "00065", "time": period, "skipGeometry": "true",
+            "properties": "monitoring_location_id,time_series_id,time,value", "limit": 50000}):
+        p = f.get("properties", {})
+        sid = str(p.get("monitoring_location_id", ""))[5:]
+        by_site.setdefault(sid, {}).setdefault(p.get("time_series_id"), []).append(p)
+    out = []
+    for sid, series in by_site.items():
+        tsid, lat, lon = primary.get(sid, (None, None, None))
+        if tsid is not None:
+            pts = series.get(tsid)
+        elif sid in USGS_SERIES_MAP:                 # mapped, but no series matched legacy
+            pts = None
+        elif len(series) == 1:
+            pts = next(iter(series.values()))
+        else:
+            pts = None
+        if not pts:
+            continue
+        if lat is None or lon is None:
+            st = STAGES.get(sid, {})
+            lat, lon = st.get("latitude"), st.get("longitude")
+        if lat is None or lon is None:
+            continue
+        values = [{"value": p["value"], "dateTime": p["time"]}
+                  for p in sorted(pts, key=lambda p: p.get("time") or "")
+                  if p.get("value") is not None and p.get("time")]
+        out.append({"sourceInfo": {"siteCode": [{"value": sid}],
+                                   "geoLocation": {"geogLocation": {"latitude": lat, "longitude": lon}}},
+                    "values": [{"value": values}], "source": "waterdata"})
+    return out
+
+
+def _request_nwis(chunk: List[str], period: str) -> List[dict]:
+    import requests
+    r = requests.get(USGS_NWIS_IV_URL, params={
+        "sites":       ",".join(chunk),
+        "parameterCd": "00065",
+        "period":      period,
+        "format":      "json",
+    }, timeout=60, headers=_HTTP_HEADERS)
+    r.raise_for_status()
+    return r.json().get("value", {}).get("timeSeries", [])
+
+
+_USGS_REQUEST = {"nwis": _request_nwis, "waterdata": _request_waterdata}
+
+
 def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> Dict[str, dict]:
     """
     Fetch 48h of 15-min gauge readings for MANY stations in as few USGS
@@ -2377,12 +2621,10 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
     the map. allow_cached=False (a single /live request) returns only what
     USGS answered just now.
     """
-    import requests
     results: Dict[str, dict] = {}
     if not station_ids:
         return results
 
-    url = "https://waterservices.usgs.gov/nwis/iv/"
     CHUNK = 90
     RETRY_BACKOFF_S = 3.0
     unique_ids = list(dict.fromkeys(station_ids))  # de-dupe, preserve order
@@ -2400,21 +2642,21 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
     answered: set = set()
 
     def fetch_chunk(chunk: List[str], period: str) -> bool:
-        """True if the request succeeded; results are merged in place."""
-        try:
-            r = requests.get(url, params={
-                "sites":       ",".join(chunk),
-                "parameterCd": "00065",
-                "period":      period,
-                "format":      "json",
-            }, timeout=60, headers={"User-Agent": "TX-FloodForecast-API/1.0"})
-            r.raise_for_status()
-            data = r.json()
-        except Exception as e:
-            print(f"[usgs] chunk of {len(chunk)} ({period}) failed: {type(e).__name__}: "
-                  f"{str(e)[:120]}")
+        """True if either source answered; results are merged in place."""
+        series = None
+        for src in _source_order():
+            try:
+                series = _USGS_REQUEST[src](chunk, period)
+            except Exception as e:
+                _source_result(src, False)
+                print(f"[usgs] {src}: chunk of {len(chunk)} ({period}) failed: "
+                      f"{type(e).__name__}: {str(e)[:120]}")
+                continue
+            _source_result(src, True)
+            break
+        if series is None:
             return False
-        for ts in data.get("value", {}).get("timeSeries", []):
+        for ts in series:
             try:
                 site_id = ts["sourceInfo"]["siteCode"][0]["value"]
             except (KeyError, IndexError):
@@ -3029,6 +3271,9 @@ def health():
         # rolling 7-day live verification (scripts/48 + scripts/72): each live
         # forecast scored against the reading h hours later, vs persistence
         "live_skill":           _live_skill(),
+        # legacy WaterServices (retiring Q1 2027) vs the new Water Data API:
+        # which one is answering, and whether one has been demoted
+        "usgs_source":          {**usgs_source_status(), "series_map_gauges": len(USGS_SERIES_MAP)},
         "version": "1.0.0",
     }
 
