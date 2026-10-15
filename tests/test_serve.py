@@ -116,3 +116,19 @@ def test_old_live_snapshots_are_pruned(tmp_path):
     lv = importlib.import_module("72_live_verification")
     _snap(tmp_path, "2020-01-01T00:00:00Z", 1.0, 1.0)
     assert lv.prune(tmp_path, days=7) == 1 and not list(tmp_path.glob("snap_*"))
+
+
+def test_live_skill_pairs_each_forecast_with_the_snapshot_h_hours_later(tmp_path):
+    """Streaming scorer: right partner per horizon, corrupt files skipped, nothing held past use."""
+    import importlib
+    lv = importlib.import_module("72_live_verification")
+    _snap(tmp_path, "2026-10-15T00:00:00Z", 10.0, 10.2)
+    _snap(tmp_path, "2026-10-15T01:05:00Z", 10.5, 10.5)               # 5 min off: still matches T+1h
+    _snap(tmp_path, "2026-10-15T02:30:00Z", 11.0, 11.0)               # 25 min off 01:05+1h: no match
+    (tmp_path / "snap_20261015T003000Z.json.gz").write_bytes(b"not gzip")
+    res = lv.score_dir(tmp_path)
+    assert res["snapshots"] == 3
+    r = res["results"]["T+1h"]
+    assert r["snapshot_pairs"] == 1 and r["forecasts"] == 1
+    assert r["mae_ft"] == 0.3 and r["persistence_mae_ft"] == 0.5
+    assert "T+2h" not in res["results"]                                # 00:00+2h has no snapshot within 10 min
