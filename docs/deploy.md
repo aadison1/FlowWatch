@@ -39,7 +39,16 @@ does was reproduced instead: a fresh Python 3.13 venv from `requirements.txt`
 alone, the image's file layout (`scripts/`, the built dashboard, a copy of
 the runtime bundle with empty state), `scripts/48_serve.py --bundle` on a
 spare port. Model loaded in 14 s, first sweep in 76 s (750/800 gauges), full
-`scripts/49` **20/20**. Building the image is the one untested step left.
+`scripts/49` **20/20**.
+
+**The image itself is built and booted in CI on every push** (2026-10-15,
+`.github/workflows/tests.yml`, job `container`): a runtime bundle assembled
+from the test fixtures (`tests/fixtures/make_ci_bundle.py`), `docker build`,
+`docker run`, then model loaded, dashboard served, a POST forecast, the tz
+database, `--test-page`, and Docker's own healthcheck reporting `healthy`.
+Its first run caught two dashboard build failures that only a clean
+`npm ci` shows (fixed). What CI cannot check is the real 170 MB bundle in
+the image — the clean-room run above covers that.
 
 ### Laptop
 

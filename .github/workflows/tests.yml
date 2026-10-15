@@ -95,7 +95,7 @@ jobs:
           ok=0
           for i in $(seq 1 60); do
             if curl -fsS localhost:8080/health 2>/dev/null \
-               | python -c "import json,sys; sys.exit(0 if json.load(sys.stdin).get('model_loaded') else 1)"; then
+               | python -c "import json,sys; sys.exit(0 if json.load(sys.stdin).get('model_loaded') else 1)" 2>/dev/null; then
               ok=1; break
             fi
             sleep 5
