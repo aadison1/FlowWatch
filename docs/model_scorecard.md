@@ -198,25 +198,23 @@ gauges, whose stage is published by the IBWC, not USGS), or the
 equipment-malfunction code (8). The other 2 had stopped reporting days
 earlier. Adding the IBWC feed would bring back four official gauges.
 
-**Live height accuracy, first measurement: close to persistence on a quiet
-night** (2026-10-14, `scripts/72`, 25 live snapshots over 5.5 h, ~750 gauges).
-Each live forecast scored against the same gauge's live reading about *h*
-hours later:
+**Live height accuracy: better than "the river stays put" at every horizon**
+(2026-10-14/15, `scripts/72`, 82 live snapshots over 20 h, ~750 gauges, about
+280,000 forecasts each scored against the same gauge's live reading *h*
+hours later):
 
-| | T+1h | T+2h | T+3h | T+4h | T+5h |
-|---|---|---|---|---|---|
-| all forecasts, model / persistence MAE (ft) | 0.032 / 0.033 | 0.055 / 0.057 | 0.076 / 0.074 | 0.091 / 0.083 | 0.100 / 0.088 |
-| river moved ≥ 0.25 ft, model / persistence | 0.63 / 0.74 | 0.69 / 0.81 | 0.75 / 0.83 | 0.80 / 0.83 | 0.86 / 0.85 |
-| severity class right | 99.8% | 99.7% | 99.7% | 99.6% | 99.6% |
+| | T+1h | T+2h | T+3h | T+4h | T+5h | T+6h |
+|---|---|---|---|---|---|---|
+| all forecasts, model / persistence MAE (ft) | 0.027 / 0.030 | 0.049 / 0.052 | 0.069 / 0.070 | 0.083 / 0.084 | 0.096 / 0.098 | 0.106 / 0.112 |
+| river moved ≥ 0.25 ft, model / persistence | 0.56 / 0.71 | 0.64 / 0.80 | 0.72 / 0.85 | 0.76 / 0.89 | 0.80 / 0.94 | 0.82 / 1.01 |
+| severity class right | 99.9% | 99.8% | 99.6% | 99.4% | 99.4% | 99.3% |
 
-Where rivers moved, the live forecast beat "the river stays put" out to 4 h;
-on flat rivers it is level with persistence at 1–2 h and slightly worse
-beyond 3 h — well short of the backtest's margin (0.017 vs 0.031 ft at
-T+1h). Caveats: one quiet evening, no floods; pairs are matched by snapshot
-time while the readings inside them are ~40 min old and jitter, which blurs
-both columns; the model forecasts hour means, the truth is single readings.
-It is the first live check, not a verdict. Keep `scripts/72` running through
-a wet spell before quoting live height accuracy.
+Where rivers moved, live error is 15–20% below persistence at every
+horizon; on mostly-flat rivers the margin is small, as it should be. Still
+short of the backtest's margin (0.017 vs 0.031 ft at T+1h) — the truth here
+is a single reading, not an hour's mean, and pairs are matched by snapshot
+time. No flood occurred: this measures everyday tracking, not flood skill.
+(An earlier 5.5 h, one-night look read level with persistence; 20 h replaces it.)
 
 ## What is not known
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import StageGauge from './StageGauge';
 import { SEVERITY_COLORS, ALERT_STYLES, UNRATED_COLOR } from '../constants/severity';
+import { centralTime } from '../utils/localTime';
 
 /**
  * Detail for one gauge.
@@ -213,7 +214,7 @@ function HourRow({ hour }) {
   return (
     <div style={{
       display: 'grid',
-      gridTemplateColumns: '34px 1fr auto',
+      gridTemplateColumns: '64px 1fr auto',
       alignItems: 'center',
       gap: 'var(--s3)',
       padding: 'var(--s2) var(--s3)',
@@ -221,8 +222,15 @@ function HourRow({ hour }) {
       borderLeft: `2px solid ${color}`,
       borderRadius: 'var(--r1)',
     }}>
-      <span className="num" style={{ fontSize: 12, color: 'var(--silt)' }}>
+      {/* +h counts from the newest reading (usually ~40 min old), so say
+          which clock time that is — not a time after "now". */}
+      <span className="num" style={{ fontSize: 12, color: 'var(--silt)', lineHeight: 1.25 }}>
         +{hour.horizon_hours}h
+        {hour.valid_time && (
+          <span style={{ display: 'block', fontSize: 10, color: 'var(--silt-dim)' }}>
+            {(centralTime(hour.valid_time) || '').replace(/ C[DS]T$/, '')}
+          </span>
+        )}
       </span>
 
       <div style={{ minWidth: 0 }}>

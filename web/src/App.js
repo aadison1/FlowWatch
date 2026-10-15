@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import TexasMap from './components/TexasMap';
 import ForecastPanel from './components/ForecastPanel';
 import AlertBanner from './components/AlertBanner';
+import { centralTime } from './utils/localTime';
 import StationSearch from './components/StationSearch';
 import CountyPanel from './components/CountyPanel';
 import TimeSlider from './components/TimeSlider';
@@ -324,7 +325,7 @@ function Header({ severityData, statewideData, isMobile, health, connected }) {
         <ModelBadge health={health} />
         <MapFreshness severityData={severityData} statewideData={statewideData} />
         <span className="num" style={{ fontSize: 12, color: 'var(--silt-dim)' }}>
-          {time.toISOString().slice(11, 19)} UTC
+          {centralTime(time, { seconds: true })} · {time.toISOString().slice(11, 16)} UTC
         </span>
         <StatusDot connected={connected} />
       </div>
