@@ -108,5 +108,6 @@ jobs:
           curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/ex.json localhost:8080/forecast \
             | python -c "import json,sys; assert len(json.load(sys.stdin)['hourly_forecast']) == 6"
           docker exec fw python3 -c "import zoneinfo; zoneinfo.ZoneInfo('America/Chicago')"
-          docker exec fw python3 scripts/33_alert_dispatcher.py --test-page --audit-log /tmp/a.jsonl; [ $? -eq 5 ]
+          rc=0; docker exec fw python3 scripts/33_alert_dispatcher.py --test-page --audit-log /tmp/a.jsonl || rc=$?
+          [ "$rc" = 5 ] || { echo "test page exit $rc, expected 5 (no sink configured)"; exit 1; }
           docker inspect --format '{{.State.Health.Status}}' fw
