@@ -2988,6 +2988,14 @@ def _dispatcher_status() -> Optional[dict]:
         return None
 
 
+def _live_skill() -> Optional[dict]:
+    state_dir = Path(os.environ.get("FLOODWATCH_STATE_DIR") or (DATA_DIR.parent / "var"))
+    try:
+        return json.loads((state_dir / "live_skill.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+
+
 @app.get("/health")
 def health():
     return {
@@ -3006,6 +3014,9 @@ def health():
         "uptime_s":             int(time.time() - API_STARTED_AT),
         # null when no dispatcher runs beside this API (tests, POST-only use)
         "dispatcher":           _dispatcher_status(),
+        # rolling 7-day live verification (scripts/48 + scripts/72): each live
+        # forecast scored against the reading h hours later, vs persistence
+        "live_skill":           _live_skill(),
         "version": "1.0.0",
     }
 

@@ -83,3 +83,36 @@ def test_dispatch_status_reaches_health(api_module, client, tmp_path, monkeypatc
                                            "ok": True, "consecutive_failures": 0, "summary": "0 events"})
     d = client.get("/health").json()["dispatcher"]
     assert d["ok"] is True and "age_minutes" in d and "stale" in d
+
+
+def _snap(directory, when, cur, fc1):
+    import gzip, json
+    directory.mkdir(parents=True, exist_ok=True)
+    d = {"generated_utc": when, "stations": {"1": {"cur": cur, "data": "OK", "official": True, "sev": "NONE",
+                                                    "h": {"1": [fc1, "NONE", 0.0]}}}}
+    name = "snap_" + when.replace(":", "").replace("-", "") + ".json.gz"
+    with gzip.open(directory / name, "wt") as f:
+        json.dump(d, f)
+
+
+def test_live_skill_is_scored_and_served(client, tmp_path, monkeypatch):
+    import importlib, threading
+    serve = importlib.import_module("48_serve")
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime.now(timezone.utc).replace(microsecond=0, tzinfo=None) - timedelta(hours=2)
+    lv = tmp_path / "live_verification"
+    _snap(lv, t0.strftime("%Y-%m-%dT%H:%M:%SZ"), 10.0, 10.4)           # forecast +0.4 ft in 1 h
+    _snap(lv, (t0 + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), 10.5, 10.5)
+    serve.live_skill_worker("http://unused", tmp_path, threading.Lock())
+    monkeypatch.setenv("FLOODWATCH_STATE_DIR", str(tmp_path))
+    skill = client.get("/health").json()["live_skill"]
+    r = skill["results"]["T+1h"]
+    assert skill["snapshots"] == 2
+    assert r["mae_ft"] == 0.1 and r["persistence_mae_ft"] == 0.5     # model beat "stays put"
+
+
+def test_old_live_snapshots_are_pruned(tmp_path):
+    import importlib
+    lv = importlib.import_module("72_live_verification")
+    _snap(tmp_path, "2020-01-01T00:00:00Z", 1.0, 1.0)
+    assert lv.prune(tmp_path, days=7) == 1 and not list(tmp_path.glob("snap_*"))

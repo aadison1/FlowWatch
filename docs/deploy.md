@@ -96,6 +96,12 @@ a bill — that is Aadi's call, not something to set up silently.
   pings it — `<url>/fail` when the dispatch failed. If the host, the process
   or the network dies, the pings stop and *that* service alerts you: the one
   failure this system cannot report about itself.
+- **Is it still accurate?** The supervisor saves each statewide snapshot
+  (`<bundle>/var/live_verification/`, 7 days kept, ~45 MB) and once an hour
+  scores every live forecast against the reading *h* hours later, against
+  "the river stays put" — `/health` → `live_skill`. `scripts/49` warns if the
+  1-hour forecast loses to persistence on rivers that moved: the signature of
+  a live pipeline feeding the model inputs it was not trained on.
 - **Test a page before relying on it.**
   `python3 scripts/33_alert_dispatcher.py --test-page --webhook <url>` (or
   `--email`, SMTP settings from `FLOODWATCH_SMTP_*`) sends one labelled TEST

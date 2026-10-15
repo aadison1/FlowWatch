@@ -195,6 +195,22 @@ def main() -> int:
                f"last run {dsp.get('age_minutes')} min ago, exit {dsp.get('exit_code')}, "
                f"{dsp.get('consecutive_failures')} failures in a row")
 
+    # Rolling live verification (scripts/48 + 72). A live forecast that loses
+    # to "the river stays put" on rivers that actually moved means the live
+    # pipeline is feeding the model something it was not trained on — the
+    # 2026-10-05 failure, which no backtest could see.
+    sk = (h.get("live_skill") or {}).get("results", {}).get("T+1h")
+    if not sk:
+        record("WARN", "live verification", "no rolling score yet (needs a few hours of snapshots)")
+    elif (sk.get("moving_forecasts") or 0) >= 200 and sk["mae_moving_ft"] > sk["persistence_mae_moving_ft"]:
+        record("WARN", "live verification",
+               f"T+1h live MAE {sk['mae_moving_ft']} ft > persistence {sk['persistence_mae_moving_ft']} "
+               f"on {sk['moving_forecasts']} moving-river forecasts — check train/serve parity (scripts/53)")
+    else:
+        record("PASS", "live verification",
+               f"T+1h live MAE {sk['mae_ft']} vs persistence {sk['persistence_mae_ft']} ft "
+               f"({sk['forecasts']:,} forecasts; moving rivers {sk['mae_moving_ft']} vs {sk['persistence_mae_moving_ft']})")
+
     # ── stations ──────────────────────────────────────────────────
     st, _ = get(base, "/stations")
     stations = st.get("stations", st) if isinstance(st, dict) else st

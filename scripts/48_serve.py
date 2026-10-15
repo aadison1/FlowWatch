@@ -40,6 +40,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from datetime import datetime
@@ -105,6 +106,31 @@ def write_dispatch_status(state_dir: Path, status: dict) -> None:
         tmp.replace(state_dir / "dispatch_status.json")
     except OSError:
         pass
+
+
+def live_skill_worker(api: str, state_dir: Path, lock: threading.Lock) -> None:
+    """
+    Continuous live verification (scripts/72): prune snapshots to 7 days,
+    score them against what the rivers then did, write live_skill.json for
+    /health. Runs in a thread so a slow score can never delay a dispatch;
+    any failure is logged and the next hour tries again.
+    """
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        from importlib import import_module
+        lv = import_module("72_live_verification")
+        d = state_dir / "live_verification"
+        lv.prune(d, days=7)
+        res = lv.score_dir(d)
+        res["scored_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        tmp = state_dir / "live_skill.json.tmp"
+        tmp.write_text(json.dumps(res))
+        tmp.replace(state_dir / "live_skill.json")
+    except Exception as e:
+        log(f"live verification: scoring failed ({type(e).__name__}: {e})")
+    finally:
+        lock.release()
 
 
 def log(msg: str) -> None:
@@ -276,6 +302,8 @@ def main() -> int:
     next_dispatch = time.time() + 60          # give the first statewide sweep a head start
     restarts, backoff = 0, 5
     hb_url = os.environ.get("FLOODWATCH_HEARTBEAT_URL", "").strip()
+    sys.path.insert(0, str(SCRIPTS))
+    skill_lock, next_skill = threading.Lock(), time.time() + 1800
     fails_in_row = 0
     next_rotate = time.time()
 
@@ -317,6 +345,18 @@ def main() -> int:
                 "summary": tail[-200:]})
             heartbeat(hb_url, ok)
             next_dispatch = time.time() + args.dispatch_every * 60
+            # live verification: keep this cycle's forecast to score later
+            try:
+                from importlib import import_module
+                import_module("72_live_verification").record_once(
+                    f"http://127.0.0.1:{args.port}", state_dir / "live_verification")
+            except Exception as e:
+                log(f"live verification: snapshot not saved ({type(e).__name__})")
+        if time.time() >= next_skill:
+            threading.Thread(target=live_skill_worker,
+                             args=(f"http://127.0.0.1:{args.port}", state_dir, skill_lock),
+                             daemon=True).start()
+            next_skill = time.time() + 3600
         time.sleep(2)
 
     log("stopping...")

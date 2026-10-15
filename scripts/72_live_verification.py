@@ -2,11 +2,10 @@
 """
 Does the LIVE system forecast what then happens?
 
-Every published number is a backtest on rows scripts/12 built. The scorecard
-lists "how well the live system forecasts" as unknown: the live API builds
-its own inputs from the USGS feed, and a train/serve defect (2026-10-05) once
-made live forecasts much worse than the backtests without any number
-noticing. This checks the running system against reality:
+Every published number is a backtest on rows scripts/12 built. The live API
+builds its own inputs from the USGS feed, and a train/serve defect
+(2026-10-05) once made live forecasts much worse than the backtests without
+any number noticing. This checks the running system against reality:
 
   record   save every new /forecast/statewide snapshot (each carries every
            gauge's live reading and its T+1..T+6 h forecast)
@@ -15,9 +14,14 @@ noticing. This checks the running system against reality:
            snapshot generated closest to t + h (within 10 min); compared
            with persistence (the reading at t), and severity class hits
 
+Since 2026-10-15 scripts/48 runs this continuously (record_once every
+dispatch cycle, score_dir hourly over the last 7 days, written to
+<state>/live_skill.json and served in /health as `live_skill`), so live
+accuracy is monitored rather than measured once.
+
 Usage:
   python3 scripts/72_live_verification.py record --hours 5.5
-  python3 scripts/72_live_verification.py score
+  python3 scripts/72_live_verification.py score [--dir DIR]
 Output:
   data/live_verification/snap_*.json.gz, data/live_verification.json
 """
@@ -28,7 +32,7 @@ import json
 import sys
 import time
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -37,49 +41,75 @@ API = "http://127.0.0.1:8001"
 DIR = Path("data/live_verification")
 OUT = Path("data/live_verification.json")
 MATCH_MIN = 10
+MOVED_FT = 0.25
 
 
-def cmd_record(args):
-    DIR.mkdir(parents=True, exist_ok=True)
-    end = time.time() + args.hours * 3600
-    seen = {p.name for p in DIR.glob("snap_*.json.gz")}
-    while time.time() < end:
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def compact(d: dict) -> dict:
+    """What scoring needs from a statewide snapshot, ~64 KB gzipped."""
+    return {"generated_utc": d["generated_utc"],
+            "stations": {k: {"cur": v.get("current_height_ft"), "data": v.get("data_status"),
+                             "official": v.get("threshold_confidence") == "official",
+                             "sev": v.get("current_severity"),
+                             "h": {str(x["h"]): [x.get("height_ft"), x.get("severity"), x.get("p_mod")]
+                                   for x in v.get("hourly", [])}}
+                         for k, v in d["stations"].items()}}
+
+
+def record_once(api: str, directory: Path) -> str | None:
+    """Save the current statewide snapshot if it is new; the file name, or None."""
+    directory.mkdir(parents=True, exist_ok=True)
+    d = json.load(urllib.request.urlopen(f"{api}/forecast/statewide", timeout=120))
+    name = f"snap_{d['generated_utc'].replace(':', '').replace('-', '')}.json.gz"
+    path = directory / name
+    if path.exists():
+        return None
+    tmp = path.with_suffix(".tmp")
+    with gzip.open(tmp, "wt") as f:
+        json.dump(compact(d), f)
+    tmp.replace(path)
+    return name
+
+
+def prune(directory: Path, days: float = 7.0) -> int:
+    """Delete snapshots older than `days` (scoring needs at most 6 h + the window)."""
+    cutoff = _now() - timedelta(days=days)
+    gone = 0
+    for p in directory.glob("snap_*.json.gz"):
         try:
-            d = json.load(urllib.request.urlopen(f"{API}/forecast/statewide", timeout=120))
-            name = f"snap_{d['generated_utc'].replace(':', '').replace('-', '')}.json.gz"
-            if name not in seen:
-                keep = {"generated_utc": d["generated_utc"],
-                        "stations": {k: {"cur": v.get("current_height_ft"), "data": v.get("data_status"),
-                                         "official": v.get("threshold_confidence") == "official",
-                                         "sev": v.get("current_severity"),
-                                         "h": {str(x["h"]): [x.get("height_ft"), x.get("severity"), x.get("p_mod")]
-                                               for x in v.get("hourly", [])}}
-                                     for k, v in d["stations"].items()}}
-                with gzip.open(DIR / name, "wt") as f:
-                    json.dump(keep, f)
-                seen.add(name)
-                print(f"{datetime.utcnow():%H:%M} saved {name} ({len(keep['stations'])} gauges)", flush=True)
-        except Exception as e:                       # the API restarting is not a reason to stop
-            print(f"{datetime.utcnow():%H:%M} fetch failed: {type(e).__name__}", flush=True)
-        time.sleep(300)
+            t = datetime.strptime(p.name[5:20], "%Y%m%dT%H%M%S")
+        except ValueError:
+            continue
+        if t < cutoff:
+            p.unlink(missing_ok=True)
+            gone += 1
+    return gone
 
 
-def cmd_score(args):
+def score_dir(directory: Path) -> dict:
+    """Live MAE against persistence and severity-class hits, per horizon."""
     snaps = []
-    for p in sorted(DIR.glob("snap_*.json.gz")):
-        with gzip.open(p, "rt") as f:
-            d = json.load(f)
+    for p in sorted(directory.glob("snap_*.json.gz")):
+        try:
+            with gzip.open(p, "rt") as f:
+                d = json.load(f)
+        except (OSError, json.JSONDecodeError, EOFError):
+            continue
         snaps.append((datetime.strptime(d["generated_utc"], "%Y-%m-%dT%H:%M:%SZ"), d["stations"]))
-    print(f"{len(snaps)} snapshots, {snaps[0][0]} → {snaps[-1][0]}" if snaps else "no snapshots")
-    times = [t for t, _ in snaps]
-    res = {}
+    out = {"snapshots": len(snaps), "from": str(snaps[0][0]) if snaps else None,
+           "to": str(snaps[-1][0]) if snaps else None, "results": {}}
+    if len(snaps) < 2:
+        return out
+    times = np.array([t.timestamp() for t, _ in snaps])
     for h in range(1, 7):
-        err_m, err_p, sev_ok, sev_n, n_moving, err_m_mv, err_p_mv = [], [], 0, 0, 0, [], []
-        pairs = 0
+        em, ep, em_mv, ep_mv, hit, n_cls, pairs = [], [], [], [], 0, 0, 0
         for t0, s0 in snaps:
-            target = t0 + timedelta(hours=h)
-            j = int(np.argmin([abs((t - target).total_seconds()) for t in times]))
-            if abs((times[j] - target).total_seconds()) > MATCH_MIN * 60:
+            target = t0.timestamp() + 3600 * h
+            j = int(np.argmin(np.abs(times - target)))
+            if abs(times[j] - target) > MATCH_MIN * 60:
                 continue
             pairs += 1
             s1 = snaps[j][1]
@@ -90,28 +120,43 @@ def cmd_score(args):
                 fc = (a["h"].get(str(h)) or [None])[0]
                 if fc is None or a["cur"] is None or b["cur"] is None:
                     continue
-                em, ep_ = abs(fc - b["cur"]), abs(a["cur"] - b["cur"])
-                err_m.append(em); err_p.append(ep_)
-                if abs(b["cur"] - a["cur"]) >= 0.25:          # the river actually moved
-                    n_moving += 1; err_m_mv.append(em); err_p_mv.append(ep_)
-                sev_n += 1
-                sev_ok += (a["h"][str(h)][1] == b.get("sev"))
-        if not err_m:
-            continue
-        res[f"T+{h}h"] = {"snapshot_pairs": pairs, "forecasts": len(err_m),
-                          "mae_ft": float(np.mean(err_m)), "persistence_mae_ft": float(np.mean(err_p)),
-                          "moving_forecasts": n_moving,
-                          "mae_moving_ft": float(np.mean(err_m_mv)) if err_m_mv else None,
-                          "persistence_mae_moving_ft": float(np.mean(err_p_mv)) if err_p_mv else None,
-                          "severity_class_hit": sev_ok / sev_n}
-        r = res[f"T+{h}h"]
-        print(f"T+{h}h  pairs {pairs:3d}  n {len(err_m):6d}  MAE {r['mae_ft']:.4f} vs persistence "
-              f"{r['persistence_mae_ft']:.4f} ft  | river moved ≥0.25 ft: n {n_moving}, MAE "
-              f"{r['mae_moving_ft'] if r['mae_moving_ft'] is None else round(r['mae_moving_ft'], 3)} vs "
-              f"{r['persistence_mae_moving_ft'] if r['persistence_mae_moving_ft'] is None else round(r['persistence_mae_moving_ft'], 3)}"
-              f"  | class hit {r['severity_class_hit']:.4f}")
-    OUT.write_text(json.dumps({"snapshots": len(snaps), "from": str(snaps[0][0]) if snaps else None,
-                               "to": str(snaps[-1][0]) if snaps else None, "results": res}, indent=1))
+                e_m, e_p = abs(fc - b["cur"]), abs(a["cur"] - b["cur"])
+                em.append(e_m); ep.append(e_p)
+                if abs(b["cur"] - a["cur"]) >= MOVED_FT:
+                    em_mv.append(e_m); ep_mv.append(e_p)
+                n_cls += 1
+                hit += a["h"][str(h)][1] == b.get("sev")
+        if em:
+            out["results"][f"T+{h}h"] = {
+                "snapshot_pairs": pairs, "forecasts": len(em),
+                "mae_ft": round(float(np.mean(em)), 4), "persistence_mae_ft": round(float(np.mean(ep)), 4),
+                "moving_forecasts": len(em_mv),
+                "mae_moving_ft": round(float(np.mean(em_mv)), 3) if em_mv else None,
+                "persistence_mae_moving_ft": round(float(np.mean(ep_mv)), 3) if ep_mv else None,
+                "severity_class_hit": round(hit / n_cls, 4)}
+    return out
+
+
+def cmd_record(args):
+    end = time.time() + args.hours * 3600
+    while time.time() < end:
+        try:
+            name = record_once(API, Path(args.dir))
+            if name:
+                print(f"{_now():%H:%M} saved {name}", flush=True)
+        except Exception as e:                       # the API restarting is not a reason to stop
+            print(f"{_now():%H:%M} fetch failed: {type(e).__name__}", flush=True)
+        time.sleep(300)
+
+
+def cmd_score(args):
+    res = score_dir(Path(args.dir))
+    print(f"{res['snapshots']} snapshots, {res['from']} → {res['to']}")
+    for k, r in res["results"].items():
+        print(f"{k}  pairs {r['snapshot_pairs']:3d}  n {r['forecasts']:6d}  MAE {r['mae_ft']:.4f} vs persistence "
+              f"{r['persistence_mae_ft']:.4f} ft  | river moved ≥{MOVED_FT} ft: n {r['moving_forecasts']}, MAE "
+              f"{r['mae_moving_ft']} vs {r['persistence_mae_moving_ft']}  | class hit {r['severity_class_hit']:.4f}")
+    OUT.write_text(json.dumps(res, indent=1))
     print(f"✓ {OUT}")
 
 
@@ -120,7 +165,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
     r.add_argument("--hours", type=float, default=5.5)
-    sub.add_parser("score")
+    r.add_argument("--dir", default=str(DIR))
+    s = sub.add_parser("score")
+    s.add_argument("--dir", default=str(DIR))
     args = ap.parse_args()
     {"record": cmd_record, "score": cmd_score}[args.cmd](args)
 
