@@ -198,6 +198,26 @@ gauges, whose stage is published by the IBWC, not USGS), or the
 equipment-malfunction code (8). The other 2 had stopped reporting days
 earlier. Adding the IBWC feed would bring back four official gauges.
 
+**Live height accuracy, first measurement: close to persistence on a quiet
+night** (2026-10-14, `scripts/72`, 25 live snapshots over 5.5 h, ~750 gauges).
+Each live forecast scored against the same gauge's live reading about *h*
+hours later:
+
+| | T+1h | T+2h | T+3h | T+4h | T+5h |
+|---|---|---|---|---|---|
+| all forecasts, model / persistence MAE (ft) | 0.032 / 0.033 | 0.055 / 0.057 | 0.076 / 0.074 | 0.091 / 0.083 | 0.100 / 0.088 |
+| river moved ≥ 0.25 ft, model / persistence | 0.63 / 0.74 | 0.69 / 0.81 | 0.75 / 0.83 | 0.80 / 0.83 | 0.86 / 0.85 |
+| severity class right | 99.8% | 99.7% | 99.7% | 99.6% | 99.6% |
+
+Where rivers moved, the live forecast beat "the river stays put" out to 4 h;
+on flat rivers it is level with persistence at 1–2 h and slightly worse
+beyond 3 h — well short of the backtest's margin (0.017 vs 0.031 ft at
+T+1h). Caveats: one quiet evening, no floods; pairs are matched by snapshot
+time while the readings inside them are ~40 min old and jitter, which blurs
+both columns; the model forecasts hour means, the truth is single readings.
+It is the first live check, not a verdict. Keep `scripts/72` running through
+a wet spell before quoting live height accuracy.
+
 ## What is not known
 
 - **How well the live system forecast before 2026-10-05.** Every number on
