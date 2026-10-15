@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { SEVERITY_COLORS, SEVERITY_ORDER, severityColor } from '../constants/severity';
+import { SEVERITY_ORDER, severityColor } from '../constants/severity';
 
 /**
  * The county view — the unit of attention this system is actually built for.

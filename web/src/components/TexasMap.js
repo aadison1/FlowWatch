@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { isOnWatch, maxFloodChance } from '../utils/floodWatch';
-
-const WATCH_RING = '#F59E0B';   // amber, the dashboard's --warn
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { NO_DATA_COLOR, UNRATED_COLOR } from '../constants/severity';
 import { getInterpolatedStationState } from '../utils/interpolateSeverity';
+
+const WATCH_RING = '#F59E0B';   // amber, the dashboard's --warn
 
 // Esri's dark canvas, which is keyless. CARTO's dark_all was the basemap
 // until 2026-09-20, when it turned out every tile now arrives stamped
