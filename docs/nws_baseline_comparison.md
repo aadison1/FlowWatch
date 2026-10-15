@@ -2026,6 +2026,22 @@ noisier than the hourly means the model learned from; not yet addressed.
 These were quiet days (few moving rivers), so the table is a direction and
 a size, not a flood-time figure. `data/sampling_interval_replay.json`.
 
+*Would hourly means — what training's rows are — do better than point
+readings?* Measured, not shipped (`scripts/74 --arms time,mean`, 65 issue
+hours, `data/sampling_interval_replay_mean.json`). On moving rivers:
+
+| | T+1h | T+3h | T+6h | persistence T+6h |
+|---|---|---|---|---|
+| 5-min gauges, time rule / trailing means | 0.629 / **0.547** | 0.486 / **0.440** | 0.479 / **0.446** | 0.630 |
+| 15-min gauges, time rule / trailing means | **0.305** / 0.377 | **0.351** / 0.391 | **0.572** / 0.596 | 0.915 |
+
+Means help the noisier 5-minute gauges (and put them ahead of persistence
+over all rows from T+2h) but cost the 15-minute gauges on moving rivers: a
+trailing mean lags a rising river by about half an hour. Means at 5-minute
+gauges only would gain ~7% there, at the price of changing those gauges'
+measured live lead times (§5u). Left as an option, not shipped before the
+pitch.
+
 **What it means for published numbers:** the live figures in §5u are
 backtest leads minus measured data delay, and assume live inputs match
 training. At 5-minute gauges that assumption did not hold before

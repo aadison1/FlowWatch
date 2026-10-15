@@ -55,6 +55,37 @@ def index_rule(parsed: dict, ts: dict) -> dict:
     return out
 
 
+def mean_rule(parsed: dict, ts: dict) -> dict:
+    """
+    Candidate, not shipped (--arms ...,mean): each hourly point is the mean
+    of the readings in the trailing hour ending k hours before the latest,
+    the way training's rows are hourly means. Changes every gauge's inputs,
+    so it would move the measured live lead times (§5u); measured here only.
+    """
+    pts = []
+    for v in ts["values"][0]["value"]:
+        t = api._parse_usgs_dt(v.get("dateTime"))
+        try:
+            val = float(v["value"])
+        except (TypeError, ValueError):
+            continue
+        if t is not None and val > -999:
+            pts.append((t, val))
+    pts.sort()
+    t_last = pts[-1][0]
+    out, prev = [], pts[0][1]
+    for k in range(47, -1, -1):
+        hi, lo = t_last - timedelta(hours=k), t_last - timedelta(hours=k + 1)
+        w = [v for t, v in pts if lo < t <= hi]
+        prev = sum(w) / len(w) if w else prev
+        out.append(prev)
+    res = dict(parsed)
+    res["heights_1h"] = out
+    res["point_height_ft"] = parsed["current_height_ft"]     # persistence stays the latest reading
+    res["current_height_ft"] = out[-1]
+    return res
+
+
 def truncated(ts: dict, t_end, window_h: int = 48) -> dict:
     pts = []
     for v in ts["values"][0]["value"]:
@@ -96,7 +127,10 @@ def main():
     ap.add_argument("--days", type=int, default=5)
     ap.add_argument("--control", type=int, default=120, help="15-min gauges sampled as a control")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--arms", default="index,time", help="any of index,time,mean")
+    ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
 
     ids = list(api.STAGES)
     raw = {}
@@ -130,14 +164,14 @@ def main():
         p = api._parse_usgs_timeseries(ts)
         if p is None:
             return None
-        return index_rule(p, ts) if arm == "index" else p
+        return index_rule(p, ts) if arm == "index" else mean_rule(p, ts) if arm == "mean" else p
 
     res = {g: {arm: {h: {"m": [], "p": [], "mm": [], "pm": []} for h in HORIZONS}
-               for arm in ("index", "time")} for g in ("5min", "15min")}
+               for arm in arms} for g in ("5min", "15min")}
     started = time.time()
     for k, t0 in enumerate(times):
         cut = {s: truncated(ts, t0) for s, ts in raw.items()}
-        for arm in ("index", "time"):
+        for arm in arms:
             arm_upstream.clear()
             for s, ts in cut.items():
                 if ts["values"][0]["value"]:
@@ -166,9 +200,10 @@ def main():
                     if obs is None:
                         continue
                     r = res[grp][arm][h]
-                    em, ep = abs(pred - obs), abs(live["current_height_ft"] - obs)
+                    now_ft = live.get("point_height_ft", live["current_height_ft"])
+                    em, ep = abs(pred - obs), abs(now_ft - obs)
                     r["m"].append(em); r["p"].append(ep)
-                    if abs(obs - live["current_height_ft"]) >= MOVED_FT:
+                    if abs(obs - now_ft) >= MOVED_FT:
                         r["mm"].append(em); r["pm"].append(ep)
         if k % 6 == 0:
             print(f"  {k + 1}/{len(times)} hours, {time.time() - started:.0f}s", flush=True)
@@ -190,8 +225,8 @@ def main():
     for key, r in out["results"].items():
         print(f"{key:22s} n {r['n']:6d}  MAE {r['mae_ft']:.4f} vs persistence {r['persistence_mae_ft']:.4f}"
               f"  | moved n {r['moving_n']:5d}  {r['mae_moving_ft']} vs {r['persistence_mae_moving_ft']}")
-    OUT.write_text(json.dumps(out, indent=1))
-    print(f"✓ {OUT}")
+    Path(args.out).write_text(json.dumps(out, indent=1))
+    print(f"✓ {args.out}")
 
 
 if __name__ == "__main__":
