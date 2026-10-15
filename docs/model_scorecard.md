@@ -224,8 +224,9 @@ T+1h: 0.656 vs 0.650 ft). Fixed 2026-10-15 — inputs are now picked by time.
 Replayed on 66 h of real data with the shipped model (`scripts/74`), error on
 moving rivers at those gauges fell 0.612 → 0.475 ft at T+6h (persistence
 0.628) and 0.566 → 0.491 at T+3h; 15-minute gauges are unchanged. The
-continuous live score in `/health` measures the fixed system from
-2026-10-15 22:30 UTC. Detail: `docs/nws_baseline_comparison.md` §5v.
+continuous live score in `/health` restarted with the fix (2026-10-15
+22:30 UTC) so it measures only the fixed system; the 20 h table above is
+from before it (snapshots kept in `var/live_verification_before_20261015_fix`). Detail: `docs/nws_baseline_comparison.md` §5v.
 
 **Data source.** The USGS feed every number here came from is retired in
 Q1 2027. The API now fails over to USGS's replacement API per request, with

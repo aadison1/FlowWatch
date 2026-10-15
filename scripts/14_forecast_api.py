@@ -2513,6 +2513,13 @@ def load_series_map() -> Dict[str, tuple]:
 USGS_SERIES_MAP = load_series_map()
 
 
+def _series_map_age_days() -> Optional[float]:
+    try:
+        return round((time.time() - (DATA_DIR / "raw/usgs_series_map.csv").stat().st_mtime) / 86400, 1)
+    except OSError:
+        return None
+
+
 def _waterdata_primary(sites: List[str]) -> Dict[str, tuple]:
     """
     site -> (the series to read or None, lat, lon). scripts/75's map first;
@@ -3273,7 +3280,8 @@ def health():
         "live_skill":           _live_skill(),
         # legacy WaterServices (retiring Q1 2027) vs the new Water Data API:
         # which one is answering, and whether one has been demoted
-        "usgs_source":          {**usgs_source_status(), "series_map_gauges": len(USGS_SERIES_MAP)},
+        "usgs_source":          {**usgs_source_status(), "series_map_gauges": len(USGS_SERIES_MAP),
+                                 "series_map_age_days": _series_map_age_days()},
         "version": "1.0.0",
     }
 

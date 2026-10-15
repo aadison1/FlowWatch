@@ -211,6 +211,27 @@ def main() -> int:
                f"T+1h live MAE {sk['mae_ft']} vs persistence {sk['persistence_mae_ft']} ft "
                f"({sk['forecasts']:,} forecasts; moving rivers {sk['mae_moving_ft']} vs {sk['persistence_mae_moving_ft']})")
 
+    # USGS source (scripts/14 §5v). The legacy feed is retired in Q1 2027;
+    # until then a demoted source or an old series map is worth a look, not
+    # a failure — the other source is answering.
+    us = h.get("usgs_source") or {}
+    if not us:
+        record("WARN", "USGS source", "not reported — API predates the dual-source fetch")
+    else:
+        demoted = [k for k, v in us.get("sources", {}).items() if v.get("demoted_for_s")]
+        age, n = us.get("series_map_age_days"), us.get("series_map_gauges") or 0
+        msg = (f"preferred {us.get('preferred_now')} (configured {us.get('configured_primary')}); "
+               f"series map {n} gauges, {age} days old")
+        if n == 0:
+            record("WARN", "USGS source", msg + " — no series map: a failover reads USGS's "
+                   "'Primary' sensor, the wrong one at ~17 gauges (run scripts/75)")
+        elif demoted:
+            record("WARN", "USGS source", msg + f" — demoted after repeated failures: {', '.join(demoted)}")
+        elif age is not None and age > 45:
+            record("WARN", "USGS source", msg + " — refresh with scripts/75 while the legacy feed answers")
+        else:
+            record("PASS", "USGS source", msg)
+
     # ── stations ──────────────────────────────────────────────────
     st, _ = get(base, "/stations")
     stations = st.get("stations", st) if isinstance(st, dict) else st
