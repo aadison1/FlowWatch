@@ -340,7 +340,9 @@ def human_text(event: dict) -> str:
     A dashboard link is added when FLOODWATCH_PUBLIC_URL (the hosted base URL)
     is set; nothing points at localhost.
     """
-    lines = [f"[{event['kind']}] {event['severity']} — {event['station_name']} ({event['station_id']})",
+    test = event.get("kind") == "TEST"
+    lines = [f"[TEST] {event['station_name']}" if test else
+             f"[{event['kind']}] {event['severity']} — {event['station_name']} ({event['station_id']})",
              event["message"]]
     if event.get("flood_probability_pct") is not None:
         lines.append(f"Chance of flooding at the stage named: {event['flood_probability_pct']:.0f}%")
@@ -349,7 +351,8 @@ def human_text(event: dict) -> str:
         lines.append(rel)
     base = os.environ.get("FLOODWATCH_PUBLIC_URL", "").rstrip("/")
     if base:
-        lines.append(f"Dashboard: {base}/app/   ·   Forecast JSON: {base}/live/{event['station_id']}")
+        lines.append(f"Dashboard: {base}/app/" if test else
+                     f"Dashboard: {base}/app/   ·   Forecast JSON: {base}/live/{event['station_id']}")
     lines.append(f"Issued {event['issued_utc']} by FlowWatch (gauge-based forecast; NWS warnings take precedence).")
     return "\n".join(lines)
 
