@@ -751,3 +751,12 @@ def test_errors_are_never_cached(api_module, monkeypatch):
         api_module.live_forecast("00000003", model="xgboost")
     assert api_module.live_forecast("00000003", model="xgboost") == {"ok": True}
     api_module._RESPONSE_CACHE.clear()
+
+
+def test_stale_lstm_checkpoint_is_not_served(api_module, tmp_path, monkeypatch, capsys):
+    """A .pt left over from an older model must not answer ?model=lstm."""
+    (tmp_path / "forecast_model_lstm.pt").write_bytes(b"old checkpoint")
+    (tmp_path / "forecast_training_summary.json").write_text(json.dumps({"lstm_trained": False}))
+    monkeypatch.setattr(api_module, "MODELS_DIR", tmp_path)
+    assert api_module.load_lstm_model() is None
+    assert "lstm_trained false" in capsys.readouterr().out

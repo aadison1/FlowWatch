@@ -111,9 +111,21 @@ def load_lstm_model():
     missing or if the checkpoint's shape doesn't match the current
     architecture — the API runs fine on XGBoost alone (which validates
     stronger anyway: F1 0.87 vs LSTM's ~0.58-0.60).
+
+    Only loaded when the training summary says an LSTM was trained with the
+    current model: the drive still holds a July 2026 .pt from before the
+    stage recalibration and the train/serve parity fixes, and serving it
+    under ?model=lstm would answer with a model nothing has validated.
     """
     pt_path = MODELS_DIR / "forecast_model_lstm.pt"
     if not pt_path.exists():
+        return None
+    try:
+        lstm_trained = json.loads((MODELS_DIR / "forecast_training_summary.json").read_text()).get("lstm_trained")
+    except (OSError, ValueError):
+        lstm_trained = None
+    if not lstm_trained:
+        print("ℹ️  forecast_model_lstm.pt present but the training summary has lstm_trained false — not loaded.")
         return None
     try:
         import torch
@@ -3084,8 +3096,9 @@ def list_stations(
 def forecast(
     reading: GaugeReading,
     model: str = Query("xgboost", pattern="^(xgboost|lstm|ensemble)$",
-                        description="Which trained model to use: xgboost (default, strongest — F1 0.87), "
-                                     "lstm, or ensemble (weighted blend, mostly XGBoost)"),
+                        description="xgboost (default — the shipped model). lstm / ensemble use an LSTM only "
+                                     "if one was trained with the current model; none is, so they fall back "
+                                     "to xgboost and say so in model_name"),
 ):
     """
     Generate a 6-hour flood severity forecast for one gauge station.
@@ -3172,8 +3185,9 @@ def _cached(key: tuple, ttl: float, compute):
 def live_forecast(
     station_id: str,
     model: str = Query("xgboost", pattern="^(xgboost|lstm|ensemble)$",
-                        description="Which trained model to use: xgboost (default, strongest — F1 0.87), "
-                                     "lstm, or ensemble (weighted blend, mostly XGBoost)"),
+                        description="xgboost (default — the shipped model). lstm / ensemble use an LSTM only "
+                                     "if one was trained with the current model; none is, so they fall back "
+                                     "to xgboost and say so in model_name"),
 ):
     """
     Fetch live USGS gauge data and immediately run a forecast.
