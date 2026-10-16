@@ -78,12 +78,8 @@ def fig_warning_vs_false_alarms():
     for (k, r), x, y in zip(dial, xs, ys):
         ax.annotate(f"page at {k}% chance\n(median lead {r['median_lead_h']:.0f} h)",
                     (x, y), textcoords="offset points", xytext=(4, -30), fontsize=8, color=INK)
-    ax.plot([100 * old["far"]], [100 * old["warned_1h_before"]], marker="o", markersize=8,
-            color=S2, markeredgecolor=SURFACE, markeredgewidth=2, linestyle="none", zorder=3,
-            label="This system, old rule (page on severity)")
-    ax.annotate(f"old rule: page on severity\n(median lead {old['median_lead_h']:.0f} h)",
-                (100 * old["far"], 100 * old["warned_1h_before"]), textcoords="offset points",
-                xytext=(-10, -30), ha="right", fontsize=8, color=INK)
+    # (The pre-v8 severity rule is in the CSV; off the chart since the live
+    # dial took its place — it was retired on 2026-10-07.)
     # The live system, at the default threshold: every unseen flood's readings
     # through the live code with today's data delay (scripts/78, docs §5x);
     # scripts/73's estimate (§5u) only if that has not been run
@@ -107,12 +103,28 @@ def fig_warning_vs_false_alarms():
                 label="This system live, default (real readings, today's data delay)")
         ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:.1f} h)",
                     (lx, ly), textcoords="offset points", xytext=(10, -24), fontsize=8, color=INK)
+        # The live dial (scripts/80 --taus): same hold, thresholds 30% and 50%
+        try:
+            lh = json.loads(Path("data/live_paging_hold.json").read_text())["results"]
+            pts = [(lx, ly)]
+            for k, lab, off, ha in (("15/tau0.3", "30%", (10, -18), "left"), ("15/tau0.5", "50%", (-10, -4), "right")):
+                r = lh[k]
+                e = r["estimated_live_far"]
+                px, py = 50 * (e["by_stretch_count"] + e["by_hour"]), 100 * r["warned_1h_before"]
+                pts.append((px, py))
+                ax.annotate(f"live, {lab}\n(median lead {r['median_lead_h']:.1f} h)", (px, py),
+                            textcoords="offset points", xytext=off, ha=ha, fontsize=8, color=INK)
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], color=S1, linestyle="--", linewidth=1.5,
+                    marker="o", markerfacecolor=SURFACE, markeredgewidth=2, markersize=6, zorder=2,
+                    label="This system live, by paging threshold")
+        except (FileNotFoundError, KeyError, json.JSONDecodeError):
+            pass
     ax.plot([100 * nws_far], [100 * nws_before], marker="D", markersize=8, color=S3,
             markeredgecolor=SURFACE, markeredgewidth=2, linestyle="none", zorder=3,
             label="NWS river Flood Warnings")
     ax.annotate("NWS river Flood Warnings\n(warned before onset, any lead;\nmedian lead 11.8 h)",
                 (100 * nws_far, 100 * nws_before), textcoords="offset points",
-                xytext=(8, -10), fontsize=8, color=INK)
+                xytext=(10, -40), fontsize=8, color=INK)
     ax.legend(loc="upper left", fontsize=8, frameon=False, labelcolor=INK)
     style(ax, "Floods warned ahead against false alarms — backtest, live, and NWS",
           "False alarm rate (% of alerts not followed by moderate flooding)",

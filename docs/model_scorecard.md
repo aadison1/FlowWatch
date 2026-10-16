@@ -80,7 +80,8 @@ least an hour before onset**, 88% of CRITICAL floods, 98% of slow-rising and
 64% of fast-rising ones, **median lead 4 h** —
 against NWS's 67% before onset — at a **47.3% false alarm rate** (NWS:
 26.7%). The threshold is a dial: at 50% it is 86% warned at 22.4% false
-alarms. NWS's warnings come far earlier when they do come (median 11.8 h).
+alarms with instant data; live, 63% an hour ahead (76% before onset) at an
+estimated 21–22% (§5y). NWS's warnings come far earlier when they do come (median 11.8 h).
 
 **Severity, confidence and flood probability all come from one calibrated
 forecast.** The flood class of the forecast height beats the classifier

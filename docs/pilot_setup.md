@@ -38,8 +38,9 @@ hour or more ahead, and 5 more within 15 minutes of it: the county's urban creek
 data arrives. Treat pages as situational awareness — which gauge, how high,
 how likely — not as advance warning on White Rock Creek.
 
-A stricter setting (page at 50% instead of 20%) gives about 6–7 pages a year,
-3 false, and fewer floods caught. Where to set it is the office's call.
+A stricter setting (page at 50% instead of 20%), replayed live, gave 6 false
+pages instead of 13 over the 2.6 years and paged 1 of the 9 floods ahead
+instead of 2. Where to set it is the office's call.
 
 ## Receiving pages
 

@@ -37,8 +37,8 @@ They saw **9 moderate floods**. "Onset" is the hour the river reached moderate s
 | false alarms | **61%**: 14 of 23 pages, about 1.1 false per gauge per year |
 | …of those: on a quiet river / in minor flooding | **0** / **79%**, a median **0.8 ft** short of moderate |
 
-Ten of the 14 were White Rock Creek. A 50% setting cuts false pages to 8, for
-fewer floods warned. **Where to set that dial is your call.**
+Ten of the 14 were White Rock Creek. A 50% setting, replayed live, cuts false
+pages to 6, and paged 1 flood ahead instead of 2. **Where to set that dial is your call.**
 
 *Live* = the real readings run through the live system as late as they arrive
 (~40 min); 5 more floods were paged within 15 minutes of onset.

@@ -215,7 +215,7 @@ On a quiet day the map is all green, and that is the point: one page per flood, 
 | Median warning | **3 h** | 4 h | **11.8 h** |
 | False alarm rate | ~46–53% (estimate) | 47.3% | **26.7%** |
 
-> Chart: share of floods warned ahead against false alarm rate, FlowWatch at 20%, 30% and 50% thresholds beside NWS.
+> Chart: share of floods warned ahead against false alarm rate, FlowWatch at 20%, 30% and 50% thresholds — with instant data and live — beside NWS. Live, the line passes close to NWS: more floods for more false alarms at 20–30%, fewer for fewer at 50%.
 >
 > *Footer:* NWS = river Flood Warnings forecasting moderate flooding, timed from issuance. FlowWatch live = every flood's real readings replayed through the live system, with the newest reading a median 42 min old as it is today. Default = page at a 20% chance of moderate flooding within the gauge's reliable horizon, plus the upstream-wave rule.
 
@@ -227,7 +227,7 @@ FlowWatch, replayed with instant data, paged 92% of floods at least an hour befo
 
 So, honestly: more floods than NWS's river warnings catch before onset, much later, with more false alarms — and with a height, a range and a probability for each gauge, which NWS does not give.
 
-The threshold is a dial you set, not a model result: raising it from 20% to 50% cuts false alarms from 47% to 22% for fewer floods warned (with instant data, 92% → 86% an hour ahead). In Dallas, 50% means 8 false pages instead of 14.
+The threshold is a dial you set, not a model result: live, raising it from 20% to 50% cuts false alarms from about half to about a fifth, and floods paged an hour ahead from 79% to 63%. At 50% it pages more floods before onset than NWS's river warnings, 76% to 67%, at a lower false alarm rate, though with much less lead. In Dallas, 50% means 6 false pages instead of 13, and one flood paged ahead instead of two.
 
 ---
 
@@ -290,9 +290,9 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Perfect rainfall forecast: no more floods warned at a matched false alarm rate | `scripts/66` → `data/rain_oracle_height_ablation.json`, `_seed7.json`; `scripts/63 --rain basin`; §5r |
 | Dallas: 9 floods at 5 official gauges; 7 of 9 ≥ 1 h; median 1 h (2 h slow-rising, 3 of 3); 60.9% = 14 of 23; 1.1 false per gauge-year; 6 of 9 fast-rising | `scripts/47 --combined` (shipped rule: reliable-horizon gate + upstream wave) → `data/combined_stream_dallas_rh_20261014.json`, key `v8_prob20rhupf6_floor25` |
 | Dallas false pages: 0 quiet, 11 of 14 (79%) minor, median 0.78 ft short, 10 of 14 White Rock Ck; the gate removed 3 (Trinity at Dallas) | same file, `combined_false_detail`; before the gate: `data/combined_stream_dallas_tau_20261010.json` (17 of 26); `docs/nws_baseline_comparison.md` §5t |
-| Dallas at 50%: 8 false, 5 of 9 ≥ 1 h, 47.1% FAR | same file, `v8_prob50rhupf6_floor25` |
+| Dallas at 50%: 8 false, 5 of 9 ≥ 1 h, 47.1% FAR (instant data); live 6 false, 1 of 9 ahead | same file, `v8_prob50rhupf6_floor25`; live `data/live_paging_hold_dallas.json` (scripts/80 --dallas) |
 | Dallas: 18 gauges, 5 official, 13 estimated | `data/raw/flood_stages.csv` (`county_name`, `source`) |
-| Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.3% FAR; 273 false, 4% quiet, 86% minor, 0.81 ft; dial at 30% (89.8%, 37.9%) / 50% (85.9%, 22.4%) | `data/combined_stream_live.json`, key `live_prob20rhupf6_floor25` (ships in the runtime bundle; served at `/health`); §5t |
+| Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.3% FAR; 273 false, 4% quiet, 86% minor, 0.81 ft; dial at 30% (89.8%, 37.9%) / 50% (85.9%, 22.4%); live dial 30% (73.6% ≥ 1 h, 37–40%) / 50% (63.0%, 21–22%, 75.6% before onset) in `data/live_paging_hold.json` (scripts/80) | `data/combined_stream_live.json`, key `live_prob20rhupf6_floor25` (ships in the runtime bundle; served at `/health`); §5t |
 | Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); every unseen flood replayed through the live code with that delay: statewide 87% before onset (86–89), 79% ≥ 1 h (75–83), median 3 h (2¾–3¼), live false pages ~46–53% (estimate; scripts/79–80); Dallas 2 of 9 before onset, both ≥ 1 h, 5 more within 15 min, ~13 false pages live; Harvey ~15 h (estimate: backtest − 1.2 h, in-sample) | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`; `scripts/78_live_path_flood_replay.py` → `data/live_path_flood_replay.json`, `data/live_path_operation.json`; `docs/nws_baseline_comparison.md` §5u, §5x |
 | Kerr County live path: Kerrville ~1¼ h, Comfort ~2¾ h before onset (1–1½, 2½–3 over 30–60 min delay); Hunt ½–1 h after; NWS FF.W 0.4 / 2.4 h vs raw-reading onset; raw upstream wave = shipped stream counts (577 pages, 273 false) | `scripts/76` → `data/kerr2025_live_path_replay.json`; `scripts/77` → `data/raw_upstream_wave.json`; `docs/nws_baseline_comparison.md` §5w |
 | USGS retires the legacy gauge feed in Q1 2027 (test tool: 22 Feb 2027); failover to the replacement API, each gauge pinned to the same sensor (722 of 753 identical inputs, 24 newer, 0 different) | USGS Water Data APIs page and WaterServices test tool; `scripts/75` → `data/raw/usgs_series_map.csv`; `docs/nws_baseline_comparison.md` §5v |

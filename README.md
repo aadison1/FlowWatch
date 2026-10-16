@@ -33,8 +33,9 @@ NWS's figures already include their own delays. In Dallas County, whose
 urban creeks rise in about two hours, that leaves 2 of 9 floods warned
 before onset live (7 of 9 with instant data; five more within 15 minutes of onset).
 
-The 20% threshold is a dial: at 50% the false alarm rate is 22.4% and 86%
-of floods are still warned an hour ahead, at a median lead of 2 h. NWS warns much earlier when it
+The 20% threshold is a dial: at 50%, live, about 21% of pages are false
+and 63% of floods are still warned an hour ahead (76% before onset), at a
+median lead of 1.7 h (with instant data: 22.4% and 86%). NWS warns much earlier when it
 warns; this system's case is a per-gauge forecast with a stated probability,
 not speed. Height forecasts beat "the river stays put" at every horizon
 (mean error 0.017 ft at one hour, 0.096 ft at six), and the probabilities

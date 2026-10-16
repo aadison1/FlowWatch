@@ -2221,6 +2221,21 @@ floods paged before onset, both at least an hour ahead (Trinity at Dallas
 false pages live against the backtest's 14** (every quiet stretch
 replayed). Kerr County is unchanged: its pages are upstream waves.
 
+**The dial, live** (one-poll hold, data 42 min old; `scripts/80 --taus`,
+`--dallas`):
+
+| threshold | before onset | ≥ 1 h | median lead | false (live est.) | backtest: ≥ 1 h / false | Dallas live: ahead / false pages |
+|---|---|---|---|---|---|---|
+| 20% (shipped) | 86.8% | 78.9% | 3.0 h | 46–53% | 92.4% / 47.3% | 2 of 9 / 13 |
+| 30% | 84.8% | 73.6% | 2.5 h | 37–40% | 89.8% / 37.9% | 2 of 9 / 12 |
+| 50% | 75.6% | 63.0% | 1.7 h | 21–22% | 85.9% / 22.4% | 1 of 9 / 6 |
+
+Live, the false alarm rate at 30% and 50% matches the backtest (the blips
+were a 20%-threshold effect); the warning is lower at every setting. At 50%
+the live system pages more floods before onset than NWS's river warnings
+(76% vs 67%) at a lower false alarm rate (21–22% vs 26.7%), with far less
+lead (1.7 h vs 11.8 h).
+
 *Tested and not shipped:* closing an episode only after 1 h or 2 h of quiet
 polls instead of 30 min (`scripts/80 --holds 15 --clear-polls 2,4,8`).
 Warning is identical (86.8% / 78.9% / 3.0 h); false pages 251 → 233 → 215
