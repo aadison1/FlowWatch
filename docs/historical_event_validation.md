@@ -54,7 +54,10 @@ flood stages (v9) still paged Kerrville and Comfort at onset and was not
 deployed; a dispatcher rule that pages when an official gauge upstream is
 flooding and rising fast reaches Kerrville 2 h and Comfort 3 h before onset,
 for 11 extra false pages statewide over 2.6 years. **That rule has been live
-since 2026-10-10.** Kerr County is the event that motivated it and sits in
+since 2026-10-10.** Replayed through the live code itself with the flood's
+real 5-minute readings (`scripts/76`, §5w), and with today's data delays,
+it pages Kerrville about 1¼ h and Comfort about 2¾ h before onset (1–1½ h
+and 2½–3 h over a 30–60 min delay); Hunt's page comes ½–1 h after onset. Kerr County is the event that motivated it and sits in
 the same test period, so its success there is not independent confirmation.
 
 ## Current model (v8, 2026-10-07) — in-sample events

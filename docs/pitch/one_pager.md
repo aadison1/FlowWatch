@@ -17,8 +17,8 @@ Hunt, Kerrville and Comfort only as each reached moderate flood stage:
 Kerrville was a defect: the model saw Hunt at 25.9 ft, up 17.9 ft in 3 h, and
 forecast Kerrville at 5.4 ft.
 A routing rule, **now on**, pages when an official gauge upstream floods and
-rises fast: Kerrville about ¾ h and Comfort 1¾ h ahead live (2 h and 3 h with
-instant data), for 11 extra false pages statewide over 2.6 years (designed
+rises fast: Kerrville about 1¼ h and Comfort 2¾ h ahead, replaying the flood's
+real readings through the live system, for 11 extra false pages statewide over 2.6 years (designed
 after this flood, so not independent proof).
 
 **Wimberley, Memorial Day 2015** (in-sample): **zero hours of warning.** The

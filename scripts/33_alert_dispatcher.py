@@ -709,7 +709,8 @@ def main():
     # 2.6 years and no change at all in Dallas County.
     ap.add_argument("--upstream-wave", dest="upstream_wave", action="store_true", default=True,
                     help="also page a gauge when an official gauge upstream of it is in "
-                         "moderate flooding and rising >= 6 ft in 3 h, even if its own "
+                         "moderate flooding and rising fast (>= 10 ft in 3 h on its latest "
+                         "readings; docs §5w), even if its own "
                          "forecast has not tripped (docs §5q: +2 CRITICAL and +2 "
                          "fast-rising floods warned an hour ahead for 11 extra false "
                          "pages statewide over 2.6 years). On by default")

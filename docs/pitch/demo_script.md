@@ -81,8 +81,8 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   before moderate flooding with instant data — about 15 live. That flood is in the training data, so it's a
   demonstration of the paging, not a performance claim."
   **Use Harvey, not Kerr County:** the replay scores the forecast alone, so its
-  Kerr blocks show paging at onset; the routing rule that gives Kerrville 2 h
-  is on deck slide 3.
+  Kerr blocks show paging at onset; the routing rule that gives Kerrville about
+  1¼ h live is on deck slide 3.
 - Tab 2, `emergency_services_payload`: `schema_version`
   (TX-FloodForecast-1.0), `alert.flood_probability_by_hour`,
   `data_quality.gauge_dark_while_rising`, `horizon_reliability`, and

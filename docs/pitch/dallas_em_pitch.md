@@ -72,10 +72,10 @@ Two different failures, and they need different answers. At Hunt, the river went
 
 **On the slide**
 
-> **Kerrville and Comfort paged ahead of onset** with the rule that is now on — 2 h and 3 h with instant data, **about ¾ h and 1¾ h live** once the data's age is counted (NWS Flash Flood Warnings: 0.4 h and 2.6 h)
+> **Kerrville and Comfort paged ahead of onset** with the rule that is now on — **about 1¼ h and 2¾ h**, replaying the flood's real readings through the live system with today's data delays (NWS Flash Flood Warnings: 0.4 h and 2.4 h)
 
 - **Retraining did not fix it.** A model that reads upstream gauges against their own flood stages ("v9") still paged Kerrville and Comfort at onset. A 30-foot rise with almost no precedent is beyond what this kind of model extrapolates.
-- **Routing does.** Page a gauge when an official gauge upstream of it is in moderate flooding and rising ≥ 6 ft in 3 h — what a river forecaster does by hand.
+- **Routing does.** Page a gauge when an official gauge upstream of it is in moderate flooding and rising ≥ 10 ft in 3 h — what a river forecaster does by hand.
 - **The cost, statewide, over 2.6 years:** 11 more false pages; 2 more major floods and 2 more fast-rising floods warned at least an hour ahead (with instant data).
 - **In Dallas County it changes nothing:** no extra floods warned, no extra false pages.
 
@@ -85,7 +85,7 @@ Two different failures, and they need different answers. At Hunt, the river went
 
 I tried the model fix first: a retrained version that understands an upstream gauge relative to its own flood stages. It was no better — it still paged Kerrville and Comfort at onset — because a tree-based model cannot forecast a 30-foot rise it has almost never seen. I didn't deploy it.
 
-What works is routing, which is what a human river forecaster does: if an official gauge upstream is in moderate flooding and rising six feet in three hours, page the gauges below it. Replayed on Kerr County, that pages Kerrville two hours and Comfort three hours before the river reached moderate flooding — with instant data. Live, the newest reading is about 40 minutes old when the system decides, so the real pages would have come roughly three-quarters of an hour and an hour and three-quarters ahead: a little ahead of NWS's Flash Flood Warning at Kerrville, behind it at Comfort. Hunt still gets nothing — nothing gauged sits upstream of it.
+What works is routing, which is what a human river forecaster does: if an official gauge upstream is in moderate flooding and has risen ten feet in three hours, page the gauges below it. I replayed the flood's real readings, five-minute by five-minute, through the live system itself, with the data arriving as late as it does today — about forty minutes. Kerrville would have been paged about an hour and a quarter before the river reached moderate flooding, and Comfort about two and three-quarter hours before. That is level with or a little ahead of NWS's Flash Flood Warnings there, and behind their river Flood Warnings. Hunt still gets nothing — nothing gauged sits upstream of it.
 
 It is switched on. Across the state it cost 11 extra false pages over two and a half years, and in Dallas County it changes nothing at all. Say the caveat out loud: I designed this rule after looking at Kerr County, and Kerr County is in the same test period, so its success there is not independent proof. It's a single switch; if you'd rather not have it, it goes off.
 
@@ -293,7 +293,8 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Dallas at 50%: 8 false, 5 of 9 ≥ 1 h, 47.1% FAR | same file, `v8_prob50rhupf6_floor25` |
 | Dallas: 18 gauges, 5 official, 13 estimated | `data/raw/flood_stages.csv` (`county_name`, `source`) |
 | Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.3% FAR; 273 false, 4% quiet, 86% minor, 0.81 ft; dial at 30% (89.8%, 37.9%) / 50% (85.9%, 22.4%) | `data/combined_stream_live.json`, key `live_prob20rhupf6_floor25` (ships in the runtime bundle; served at `/health`); §5t |
-| Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); real lead = backtest − 1.2 h (1–1.5); statewide 80% before onset (80–92), 65% ≥ 1 h (65–80), median 2.8 h (2.5–3.0); Dallas 2 of 9 before onset, 1 of 9 ≥ 1 h; Kerrville ~¾ h, Comfort ~1¾ h; Harvey ~15 h | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`, `data/usgs_latency_samples.jsonl`; per-flood leads `data/combined_stream_events.json`, `data/combined_stream_events_dallas.json`; `docs/nws_baseline_comparison.md` §5u |
+| Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); real lead = backtest − 1.2 h (1–1.5); statewide 80% before onset (80–92), 65% ≥ 1 h (65–80), median 2.8 h (2.5–3.0); Dallas 2 of 9 before onset, 1 of 9 ≥ 1 h; Harvey ~15 h | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`, `data/usgs_latency_samples.jsonl`; per-flood leads `data/combined_stream_events.json`, `data/combined_stream_events_dallas.json`; `docs/nws_baseline_comparison.md` §5u |
+| Kerr County live path: Kerrville ~1¼ h, Comfort ~2¾ h before onset (1–1½, 2½–3 over 30–60 min delay); Hunt ½–1 h after; NWS FF.W 0.4 / 2.4 h vs raw-reading onset; raw upstream wave = shipped stream counts (577 pages, 273 false) | `scripts/76` → `data/kerr2025_live_path_replay.json`; `scripts/77` → `data/raw_upstream_wave.json`; `docs/nws_baseline_comparison.md` §5w |
 | USGS retires the legacy gauge feed in Q1 2027 (test tool: 22 Feb 2027); failover to the replacement API, each gauge pinned to the same sensor (722 of 753 identical inputs, 24 newer, 0 different) | USGS Water Data APIs page and WaterServices test tool; `scripts/75` → `data/raw/usgs_series_map.csv`; `docs/nws_baseline_comparison.md` §5v |
 | NWS: 67% before onset, median 11.8 h, 26.7% FAR; false warnings a median 1.52 ft short | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json` (`false_warning_near_miss`); §5l |
 | Height error 0.017 ft (T+1h), 0.096 ft (T+6h); beats persistence at every horizon | `docs/model_scorecard.md` (`scripts/56`, `scripts/54`) |

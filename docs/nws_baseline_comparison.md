@@ -2046,8 +2046,8 @@ pitch.
 backtest leads minus measured data delay, and assume live inputs match
 training. At 5-minute gauges that assumption did not hold before
 2026-10-15 and does now; the figures describe the system as it now runs.
-Kerr County's live routing estimates (Kerrville ~¾ h, Comfort ~1¾ h) are in
-that category.
+Kerr County's live routing estimates (Kerrville ~¾ h, Comfort ~1¾ h) were in
+that category; §5w replaces them with a measurement.
 
 **USGS is retiring the feed.** The legacy WaterServices endpoint that every
 training row and live forecast came from is decommissioned in Q1 2027
@@ -2063,6 +2063,62 @@ newer in the new API, 0 different**; a full statewide sweep from the new API
 alone forecast 748 gauges (legacy 750) with 0 severity disagreements across
 4,362 hour-rows. Five gauges exist only in legacy (08161400, 08161500,
 08161950, 08189320, 08212820) and go dark when it does.
+
+## 5w. Kerr County 2025 through the live code, and a faster upstream wave (2026-10-16)
+
+Every Kerr County lead time so far came from dataset rows — hourly means,
+the model's training inputs (§5q, `scripts/68`) — with the live delay
+estimated by subtraction (§5u). `scripts/76` replaces the estimate with a
+measurement: the real 4 July 2025 readings (5-minute, USGS archive) run
+through the code that serves — the parser, feature build, model,
+upstream-wave flag and reliable horizon of `/live`, and `scripts/33`'s
+paging rule — every 15 minutes, with the clock pinned to each moment and
+the data delay swept (the system sees readings up to *t* − D). Rainfall is
+withheld (no archive of the live feed). Onset = first raw reading at or
+above the official moderate stage. At D = 0 it reproduces the dataset-row
+backtest (Kerrville 1.75 h vs 2 h; Comfort 3.25 h vs 3 h), so the live path
+and the backtest agree.
+
+**It also showed the upstream-wave rule reading Hunt late.** The rule read
+the model's upstream inputs — a 3-hour mean of the upstream level and the
+change in that mean — so Hunt's mean crossed its moderate stage about an
+hour after the river did. The rule is a paging rule, not a model input, so
+it now reads the upstream gauge's **own latest level** (the lower of its two
+newest readings, so a single spiking reading cannot page) and needs a
+**10 ft rise in 3 h**. Scored on unseen time with the rest of the shipped
+stream unchanged (`scripts/77`, NWS's 336 gauges, 304 floods,
+`data/raw_upstream_wave.json`):
+
+| upstream wave | FAR | pages | false | warned ≥ 1 h | ≥ 3 h |
+|---|---|---|---|---|---|
+| 3-hour means, ≥ 6 ft (shipped to 2026-10-16) | 47.3% | 577 | 273 | 92.4% | 65.1% |
+| latest level, ≥ 6 ft | 47.9% | 583 | 279 | 92.4% | 65.8% |
+| **latest level, ≥ 10 ft (shipped)** | **47.3%** | **577** | **273** | **92.4%** | **65.5%** |
+| no upstream wave | 46.3% | 566 | 262 | 91.8% | 64.8% |
+
+Dallas County: identical under every variant (60.9%, 7 of 9 ≥ 1 h). The
+10 ft floor was chosen on the statewide false-alarm count, not on Kerr.
+Hourly rows cannot show sub-hour gains; the live path can:
+
+| Kerr County, live path (`scripts/76`) | Hunt | Kerrville | Comfort |
+|---|---|---|---|
+| onset (first raw reading ≥ moderate), UTC | 08:15 | 11:00 | 14:45 |
+| page, data delay 0 / 30 / 60 min | 0 / −0.5 / −1 h | **2.0 / 1.5 / 1.0 h** | **3.5 / 3.0 / 2.5 h** |
+| (same, before this change) | 0 / −0.5 / −1 h | 1.75 / 1.25 / 0.75 h | 3.25 / 2.75 / 2.25 h |
+| NWS Flash Flood Warning | 2.0 h | 0.4 h | 2.35 h |
+| NWS river Flood Warning | 0.3 h after | 2.0 h | ~3.7 h |
+
+**Quote: with today's data delays (a median ~42 min, §5u), Kerrville about
+1¼ h and Comfort about 2¾ h before onset (1–1½ h and 2½–3 h); Hunt ½–1 h
+after onset.** About level with or a little ahead of NWS's Flash Flood
+Warnings at Kerrville and Comfort, behind its river Flood Warnings at both,
+and behind both at Hunt. The rule was designed after this flood, in the
+same test period: not independent proof. `data/kerr2025_live_path_replay.json`
+holds every 15-minute decision with what the system saw.
+
+The old index rule (§5v) happened to fire the wave earlier at Kerrville (it
+read Hunt's last 40 minutes as its last 3 hours); the same compression cost
+forecast accuracy at every 5-minute gauge, which is why it was replaced.
 
 ---
 

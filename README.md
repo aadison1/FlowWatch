@@ -105,8 +105,10 @@ Warnings were earlier at all three. Downstream of Hunt the crest took hours
 to arrive and the model was reading the upstream gauge the whole time. A
 retrain did not fix that; a routing rule did: since 2026-10-11 the dispatcher
 also pages a gauge when an official gauge upstream is in moderate flooding and
-rising 6 ft in 3 h, which reaches Kerrville 2 h and Comfort 3 h before onset
-(Kerr County motivated the rule, so this is not independent confirmation).
+rising fast. Replaying the flood's real readings through the live system, with
+today's data delays, that pages Kerrville about 1¼ h and Comfort about 2¾ h
+before onset (Kerr County motivated the rule, so this is not independent
+confirmation).
 Details in [`docs/historical_event_validation.md`](docs/historical_event_validation.md).
 
 Those lead times are also compared against what the National Weather Service

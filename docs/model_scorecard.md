@@ -71,7 +71,8 @@ warned before onset against NWS's 67%, 65% at least an hour ahead, median
 backtest figures that follow assume instant data.)* It pages when the forecast gives a 20% chance of
 reaching moderate flood stage at an hour within the gauge's reliable horizon
 (§5t, since 2026-10-14), or when an official gauge upstream is in moderate
-flooding and rising ≥ 6 ft in 3 h (on since 2026-10-10, §5q). Over
+flooding and rising ≥ 10 ft in 3 h on its latest readings (on since 2026-10-10,
+§5q; read from latest readings since 2026-10-16, §5w). Over
 the same 336 official gauges and the same 304 observed moderate floods NWS
 was scored on (`scripts/47 --combined`, §5p/§5q/§5t): **92% of floods warned at
 least an hour before onset**, 88% of CRITICAL floods, 98% of slow-rising and
