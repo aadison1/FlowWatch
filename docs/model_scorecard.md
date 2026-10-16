@@ -172,7 +172,9 @@ answers (unseen time, 355 estimated gauges, `scripts/57`):
 
 **Almost half of pages are false alarms — but nearly all are near-misses.**
 47.3% of the dispatcher's pages at its default settings are not followed by
-moderate flooding (NWS's river warnings: 26.7%), at a median lead of 4 h.
+moderate flooding in the hourly backtest (NWS's river warnings: 26.7%), at a
+median lead of 4 h; live, polling every 15 min with the one-poll hold, an
+estimated 46–53% (§5y).
 That is 0.68 pages per official gauge per year, 0.32 of them false. Of those
 273 false pages, **4% came on a quiet river and 86% with the river in minor
 flooding — one class short — cresting a median 0.81 ft below the moderate

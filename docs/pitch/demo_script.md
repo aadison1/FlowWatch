@@ -32,7 +32,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   minutes. The colour is the forecast severity."
 - Point at the header badge: "That's the system's measured record on floods
   the model never saw — 79% paged at least an hour ahead in live operation,
-  92% if the data arrived instantly, 47% of pages false. Gauge readings are
+  92% if the data arrived instantly, about half of pages false (46–53%, estimated live). Gauge readings are
   already about 40 minutes old when they reach us; the badge counts that.
   It's read from the server, not typed in."
 - Point at "Map updated N min ago": "It always tells you how old the data is."

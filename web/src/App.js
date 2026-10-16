@@ -474,7 +474,9 @@ function ModelBadge({ health }) {
           {live
             ? <>{pct(live.central.warned_1h_before)} of floods paged ≥1 h ahead live ({pct(a.warned_1h_before)} with instant data)</>
             : <>{pct(a.warned_1h_before)} of floods paged ≥1 h ahead</>}
-          {' · '}{pct(a.false_alarm_rate)} false
+          {' · '}{live && Array.isArray(live.false_alarm_rate_estimate)
+            ? <>{pct(live.false_alarm_rate_estimate[0])}–{pct(live.false_alarm_rate_estimate[1])} false</>
+            : <>{pct(a.false_alarm_rate)} false</>}
           <span style={{ opacity: 0.7 }}> · unseen time</span>
         </span>
       )}
