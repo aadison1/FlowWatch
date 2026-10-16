@@ -72,7 +72,7 @@ Two different failures, and they need different answers. At Hunt, the river went
 
 **On the slide**
 
-> **Kerrville and Comfort paged ahead of onset** with the rule that is now on — **about 1¼ h and 2¾ h**, replaying the flood's real readings through the live system with today's data delays (NWS Flash Flood Warnings: 0.4 h and 2.4 h)
+> **Kerrville and Comfort paged ahead of onset** with the rule that is now on — **about 1¼ h and 2¾ h**, replaying the flood's real readings through the live system with today's data delays (NWS Flash Flood Warnings: 0.4 h and 2.4 h, counted from the first reading at moderate stage)
 
 - **Retraining did not fix it.** A model that reads upstream gauges against their own flood stages ("v9") still paged Kerrville and Comfort at onset. A 30-foot rise with almost no precedent is beyond what this kind of model extrapolates.
 - **Routing does.** Page a gauge when an official gauge upstream of it is in moderate flooding and rising ≥ 10 ft in 3 h — what a river forecaster does by hand.
@@ -124,7 +124,7 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 | **2 of 9** | **7 of 9** | **61%** |
 |---|---|---|
-| floods paged before onset **live**, both at least an hour ahead; 5 more within 15 minutes of onset | paged at least an hour ahead with instant data — the forecast saw them coming; the data could not keep up | of pages were false alarms: 14 of 23 |
+| floods paged before onset **live**, both at least an hour ahead; 5 more within 15 minutes of onset | paged at least an hour ahead with instant data — the forecast saw them coming; the data could not keep up | of pages were false alarms with instant data: 14 of 23 (about 13 live) |
 
 > Six of the nine floods were fast-rising. White Rock Creek at Greenville Ave goes from quiet to flood in about two hours, about as fast as gauge data reaches the system. On Dallas's urban creeks this is situational awareness, not warning.
 >
@@ -134,7 +134,7 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 These are Dallas's own numbers, not the state's, and they are the hardest numbers in this talk. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. Replayed with instant data, the forecast paged seven of the nine at least an hour before the river reached moderate stage, median one hour. But the newest reading is about 40 minutes old when the system decides, and five of those seven were exactly one hour ahead. I replayed each flood's real readings through the live system with that delay: two of the nine would have been paged before onset — the Trinity five and a half hours ahead, White Rock Creek an hour and a quarter — and five more within fifteen minutes of onset.
 
-Say it plainly: on Dallas's urban creeks this is situational awareness — which gauge, how high, how likely — not advance warning. The Trinity's slower floods are where it gives real lead. Of the 23 pages it sent, 14 did not end in moderate flooding — 61%, about nine pages a year across the five gauges, five of them false. It never pages from further ahead than a gauge can be trusted; that alone removed three false pages at Trinity River at Dallas. Nine floods is a small number; treat all of this as indicative, not firm. The next slide is what "false" actually meant.
+Say it plainly: on Dallas's urban creeks this is situational awareness — which gauge, how high, how likely — not advance warning. The Trinity's slower floods are where it gives real lead. Of the 23 pages it sent with instant data, 14 did not end in moderate flooding — 61%, about nine pages a year across the five gauges, five of them false; replayed live it is about the same, 13 false pages. It never pages from further ahead than a gauge can be trusted; that alone removed three false pages at Trinity River at Dallas. Nine floods is a small number; treat all of this as indicative, not firm. The next slide is what "false" actually meant.
 
 ---
 
@@ -142,7 +142,7 @@ Say it plainly: on Dallas's urban creeks this is situational awareness — which
 
 **On the slide**
 
-> Dallas County's 14 false pages
+> Dallas County's 14 false pages (instant data; about 13 live)
 
 | **0** | **79%** | **0.8 ft** | **10** |
 |---|---|---|---|
@@ -282,7 +282,7 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Texas: significantly more flood deaths than any other state, contiguous US, 1959–2019 | Han, Z. & Sharif, H. O. (2021), "Analysis of Flood Fatalities in the United States, 1959–2019", *Water* 13(13):1871, [doi:10.3390/w13131871](https://doi.org/10.3390/w13131871). Verified 2026-10-12 against the abstract (Crossref record): "…with the exception of Texas, which had significantly higher flood-related fatalities than any other state." No death count is quoted |
 | Kerr County: forecast paged at onset at all three; NWS FF.W 1.8 / 0.4 / 2.6 h, FL.W −0.3 / 2.0 / 3.9 h; rises | `scripts/34 --events unseen --nws` → `data/alert_replay_kerr2025_v8.json`; `docs/historical_event_validation.md`; re-run 2026-10-09 `logs/test_4_2_replay.log` |
 | Kerrville forecast 5.4 ft at +3 h with Hunt at 25.9 ft, up 17.9 ft in 3 h | `scripts/62_kerr_forecast_trace.py` → `logs/62_kerr_forecast_trace.log` (10:00 UTC row) |
-| Upstream-wave rule: Kerrville 2 h, Comfort 3 h, Hunt none | `scripts/68_kerr_upstream_wave.py` → `data/kerr2025_upstream_wave.json`, `logs/68_kerr_upstream_wave.log` |
+| Upstream-wave rule, instant data: Kerrville 2 h, Comfort 3 h, Hunt none (live: ~1¼ h, ~2¾ h, after onset) | `scripts/68_kerr_upstream_wave.py` → `data/kerr2025_upstream_wave.json`, `logs/68_kerr_upstream_wave.log` |
 | Upstream-wave rule statewide: +11 false pages, +2 major / +2 fast-rising warned ≥ 1 h | `logs/47_upstream_wave.log`, `logs/47_live_upwave.log`; `docs/nws_baseline_comparison.md` §5q |
 | v9 (upstream-relative retrain) rejected | `logs/47_v8_v9.log`, `logs/56_v9_upstream_rel.log`; §5q |
 | Wimberley 0 h; Harvey 16 h, 8 messages in 668 polls (in-sample) | `scripts/34 --rule prob20` → `data/alert_replay_v8_prob20_20261009.json`, `logs/test_4_2_replay.log` |

@@ -70,7 +70,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 **Find a gauge** → "White Rk Ck Greenville".
 
 - "Dallas's flashiest gauge: quiet to flood in about two hours, **reliable to
-  +4 h**. Ten of Dallas's 14 false pages came from this one gauge, all near
+  +4 h**. Ten of Dallas's 14 false pages (instant data; about 13 live) came from this one gauge, all near
   misses. If you remember one gauge, remember this one."
 
 ## 6. A page and the payload — 50 s
@@ -118,7 +118,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   moderate since the training cutoff, so their paging is untested."
 - **"Do you warn before NWS?"** No. NWS warns earlier when it warns (median
   11.8 h against our 3 h live). Live we catch more floods before onset
-  (87% vs NWS's 67%), later, with a stated probability, per gauge.
+  (87% vs NWS's 67%), later and with more false alarms, with a stated probability, per gauge.
 - **"Why 'live' vs 'instant data'?"** USGS gauge readings are a median ~40
   minutes old by the time anyone can use them (hourly satellite relay), and
   our backtests averaged whole hours from the hour's start. So we replayed
@@ -129,7 +129,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   hour or more ahead, and 5 more within 15 minutes of it (7 of 9 an hour
   ahead with instant data).
   Its creeks rise about as fast as the data arrives — say so.
-- **False alarms:** give Dallas's 61% and the decomposition in the same
+- **False alarms:** give Dallas's 61% (instant data; about the same live, 13 false pages) and the decomposition in the same
   breath — 0 on a quiet river, 79% with the river in minor flooding, a median
   0.8 ft short. And: it never pages from further ahead than a gauge can be
   trusted (Trinity at Dallas: no page from +5 or +6 h).

@@ -117,7 +117,7 @@ page precedes a moderate flood by four hours, and 65% of floods get three or
 more (`scripts/47 --combined`, prob20); live, the data's age and hourly
 alignment take time off every lead (§5x, measured on the live code): median 3 h, 79% at least an hour ahead; and live, polling every 15 min, false pages run an estimated 46–53% with the one-poll hold (57–69% without it, §5y). NWS's river warnings, when they come, come at a median 11.8 h.
 That is what a gauge's own record can support: fast-rising creeks get a
-median one hour (60% warned at least an hour ahead), and Wimberley none
+median one hour with instant data (64% warned at least an hour ahead), and Wimberley none
 (§5e). Forecast rainfall is not the way out either: measured 2026-10-12
 (§5r), even a *perfect* rainfall forecast warns no more floods at the same
 false alarm rate — it pages more on heavy rain that never floods — and adds

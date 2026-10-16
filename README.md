@@ -44,8 +44,8 @@ Full account in [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison
 §5k–§5p and, in one page, [`docs/model_scorecard.md`](docs/model_scorecard.md).
 
 **How much warning it actually gives depends on the river, and the system says so.**
-On slow-rising rivers 98% of floods are paged at least an hour ahead, median lead
-4 h. On fast-rising ones it is 64%, median 1 h, and on the flashiest it is zero, because
+With instant data, on slow-rising rivers 98% of floods are paged at least an hour
+ahead, median lead 4 h. On fast-rising ones it is 64%, median 1 h, and on the flashiest it is zero, because
 it cannot be otherwise: a creek that goes from below
 action stage to major flooding in ninety minutes has nothing in its level history to
 read six hours out. Replayed through the real alerting pipeline, the Memorial Day

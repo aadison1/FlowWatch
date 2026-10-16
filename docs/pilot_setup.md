@@ -30,8 +30,9 @@ on, not "in 3 h".
 ## How much, and how good
 
 Dallas County's five official-stage gauges, replayed over Nov 2023 – Jul 2026
-(time the model never saw), at the default setting: about **9 pages a year
-across the county, about 5 of them not followed by moderate flooding** —
+(time the model never saw) through the live system, at the default setting:
+about **9 pages a year across the county, about 5 of them not followed by
+moderate flooding** (13 false pages in 2.6 years) —
 almost always with the river already in minor flooding, a median 0.8 ft
 short. Of 9 moderate floods, **2 were paged before onset live**, both an
 hour or more ahead, and 5 more within 15 minutes of it: the county's urban creeks rise about as fast as gauge
