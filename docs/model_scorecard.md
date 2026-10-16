@@ -102,6 +102,14 @@ than gauges it clears, having never seen a post-cutoff flood.
 
 ## What is weak, and by how much
 
+**Where NWS knows more, the dashboard shows it.** At the 347 gauges that
+are NWS river forecast points (`scripts/81`; 306 official), the gauge panel
+and `/live` (`nws_river_forecast`) carry NWS's current forecast crest beside
+this system's, flagged when NWS expects more. NWS routes water from upstream
+and uses forecast rainfall; this model does neither at a gauge with no
+upstream input (below). First seen live on 16 Oct 2026 at the Pease River
+near Vernon: NWS 17.0 ft crest, this model a flat 14.7 ft.
+
 **44% of official gauges see no upstream gauge.** 161 of the 366
 official-stage gauges have no upstream gauge in the training layout
 (`upstream_training_layout.csv`, from `scripts/16`'s NLDI pairs), so the

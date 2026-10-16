@@ -807,3 +807,33 @@ def test_measured_live_operation_is_preferred_over_the_estimate(api_module, tmp_
          "central": {"warned_1h_before": 0.785}, "range": {}, "method": "measured"}))
     lo = api_module._load_live_operation()
     assert lo["method"] == "measured" and lo["data_age_min"] == 42
+
+
+def test_nws_river_forecast_is_shown_only_when_current(api_module, monkeypatch):
+    from datetime import datetime
+    sid = next(iter(api_module.STAGES))
+    monkeypatch.setattr(api_module, "NWS_POINTS", {sid: {"lid": "TEST2", "name": "Test River"}})
+    monkeypatch.setattr(api_module, "_NWS_CACHE", {})
+    monkeypatch.setattr(api_module, "_utcnow", lambda: datetime(2026, 10, 16, 11, 0))
+    payload = {"issuedTime": "2026-10-16T07:49:00Z", "data": [
+        {"validTime": "2026-10-16T12:00:00Z", "primary": 15.5},
+        {"validTime": "2026-10-16T18:00:00Z", "primary": 17.0},
+        {"validTime": "2026-10-17T00:00:00Z", "primary": 16.1}]}
+
+    class R:
+        def __init__(self, d): self.d = d
+        def raise_for_status(self): pass
+        def json(self): return self.d
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R(payload))
+    f = api_module.nws_river_forecast(sid)
+    assert f["crest_ft"] == 17.0 and f["crest_utc"] == "2026-10-16T18:00:00Z" and f["lid"] == "TEST2"
+    # an old forecast (issued Oct 3, the Trinity's on 16 Oct) is not shown
+    monkeypatch.setattr(api_module, "_NWS_CACHE", {})
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R({"issuedTime": "2026-10-03T09:39:00Z", "data": []}))
+    assert api_module.nws_river_forecast(sid) is None
+    # NWPS down: None, not an error
+    monkeypatch.setattr(api_module, "_NWS_CACHE", {})
+    monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("down")))
+    assert api_module.nws_river_forecast(sid) is None
+    assert api_module.nws_river_forecast("not-a-forecast-point") is None

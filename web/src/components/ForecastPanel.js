@@ -1,7 +1,7 @@
 import React from 'react';
 import StageGauge from './StageGauge';
 import { SEVERITY_COLORS, ALERT_STYLES, UNRATED_COLOR } from '../constants/severity';
-import { centralTime } from '../utils/localTime';
+import { centralDayTime, centralTime } from '../utils/localTime';
 
 /**
  * Detail for one gauge.
@@ -52,6 +52,7 @@ export default function ForecastPanel({ forecast, loading, error, selected, hour
       </Section>
 
       <DataQualityNotice dq={forecast.data_quality} />
+      <NwsRiverForecast forecast={forecast} />
 
       <Section label="Stage gauge">
         <StageGauge forecast={forecast} hour={hour} />
@@ -136,6 +137,43 @@ function StationHeader({ forecast }) {
         {forecast.station_name || 'Texas stream gauge'}
       </div>
     </header>
+  );
+}
+
+/* ─── NWS beside us ──────────────────────────────────────────────────── */
+
+/**
+ * NWS's own river forecast, where this gauge is an NWS forecast point and
+ * one is current (scripts/81, API nws_river_forecast). FlowWatch sits beside
+ * NWS, not in place of it: on 16 Oct 2026 NWS forecast the Pease River near
+ * Vernon to crest at its moderate stage while this model, which has no
+ * upstream gauge there, forecast a flat river. An EM should see both.
+ */
+export function NwsRiverForecast({ forecast }) {
+  const n = forecast.nws_river_forecast;
+  if (!n) return null;
+  const higher = typeof forecast.peak_height_ft === 'number' && n.crest_ft > forecast.peak_height_ft + 0.5;
+  return (
+    <Section label="NWS river forecast">
+      <div style={{
+        padding: 'var(--s3) var(--s4)', border: '1px solid var(--rule)',
+        borderLeft: `3px solid ${higher ? 'var(--warn)' : 'var(--rule)'}`, borderRadius: 'var(--r2)',
+      }}>
+        <div style={{ fontSize: 13 }}>
+          Crest <span className="num">{n.crest_ft.toFixed(1)}</span> ft
+          {' '}at {centralDayTime(n.crest_utc) || n.crest_utc}
+          {n.crest_category ? <> · {n.crest_category}</> : null}
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--silt)', marginTop: 5, lineHeight: 1.5 }}>
+          Issued by NWS {centralDayTime(n.issued_utc) || n.issued_utc}.
+          {higher
+            ? <> Higher than this system's 6-hour peak ({forecast.peak_height_ft} ft): NWS routes water
+                from upstream and uses forecast rainfall; NWS forecasts take precedence.</>
+            : <> NWS forecasts take precedence.</>}
+          {' '}<a href={n.url} target="_blank" rel="noreferrer" style={{ color: 'var(--silt)' }}>water.noaa.gov</a>
+        </p>
+      </div>
+    </Section>
   );
 }
 

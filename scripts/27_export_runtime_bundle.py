@@ -59,6 +59,7 @@ FILES = [
     (DATA_DIR / "combined_stream_live.json",                   "data/combined_stream_live.json",                   False),
     (DATA_DIR / "usgs_latency.json",                           "data/usgs_latency.json",                           False),
     (DATA_DIR / "live_path_operation.json",                    "data/live_path_operation.json",                    False),
+    (DATA_DIR / "raw/nws_forecast_points.csv",                 "data/raw/nws_forecast_points.csv",                 False),
 ]
 
 OPTIONAL_NOTE = {
@@ -73,6 +74,8 @@ OPTIONAL_NOTE = {
         "not read by the API; kept for reference",
     "data/holdout_validation.json":
         "/health carries no severity F1 without it (scripts/45 --publish)",
+    "data/raw/nws_forecast_points.csv":
+        "/live carries no NWS river forecast beside FlowWatch's (scripts/81)",
     "data/live_path_operation.json":
         "/health and the badge fall back to scripts/73's estimated live figures (scripts/78 publish)",
     "data/usgs_latency.json":

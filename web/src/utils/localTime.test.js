@@ -1,4 +1,4 @@
-import { centralTime } from './localTime';
+import { centralDayTime, centralTime } from './localTime';
 
 test('UTC valid times read in Central, with daylight saving', () => {
   expect(centralTime('2026-10-14T23:15:00Z')).toBe('6:15 PM CDT');
@@ -7,4 +7,9 @@ test('UTC valid times read in Central, with daylight saving', () => {
 
 test('a bad timestamp gives null, not "Invalid Date"', () => {
   expect(centralTime('not a time')).toBeNull();
+});
+
+test('centralDayTime names the day (an NWS crest can be tomorrow)', () => {
+  expect(centralDayTime('2026-10-16T18:00:00Z')).toMatch(/^Fri,? 1:00 PM CDT$/);
+  expect(centralDayTime('nonsense')).toBeNull();
 });

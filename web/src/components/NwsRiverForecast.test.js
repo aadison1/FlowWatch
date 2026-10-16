@@ -1,0 +1,22 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { NwsRiverForecast } from './ForecastPanel';
+
+const nws = {
+  lid: 'VERT2', name: 'Pease River near Vernon', issued_utc: '2026-10-16T07:49:00Z',
+  crest_ft: 17, crest_utc: '2026-10-16T18:00:00Z', crest_category: 'moderate',
+  url: 'https://water.noaa.gov/gauges/VERT2',
+};
+
+test('shows NWS crest beside ours and flags when NWS expects more', () => {
+  const html = renderToStaticMarkup(
+    <NwsRiverForecast forecast={{ peak_height_ft: 14.73, nws_river_forecast: nws }} />);
+  expect(html).toContain('17.0');
+  expect(html).toContain('moderate');
+  expect(html).toContain('Higher than this system');
+  expect(html).toContain('water.noaa.gov/gauges/VERT2');
+});
+
+test('renders nothing where NWS has no current forecast', () => {
+  expect(renderToStaticMarkup(<NwsRiverForecast forecast={{ nws_river_forecast: null }} />)).toBe('');
+});

@@ -3504,6 +3504,83 @@ def live_forecast(
                    lambda: _live_forecast_uncached(station_id, model))
 
 
+# ─── NWS river forecast beside ours ───────────────────────────────────────────
+# FlowWatch sits beside NWS. At the 347 gauges that are also NWS forecast
+# points (scripts/81: 306 official), /live carries NWS's current river
+# forecast (api.water.noaa.gov/nwps) so an EM sees both. 16 Oct 2026, Pease
+# River near Vernon: NWS forecast a 17.0 ft crest (its moderate stage); this
+# model, with no upstream gauge there, forecast a flat 14.7 ft. Optional
+# throughout: no map, a slow or failing NWPS, or no current forecast all mean
+# None, never an error or a delay beyond NWS_TIMEOUT_S.
+NWPS_URL = "https://api.water.noaa.gov/nwps/v1"
+NWS_TIMEOUT_S = 6
+NWS_CACHE_S = 600
+NWS_FORECAST_MAX_AGE_H = 36
+_NWS_CACHE: Dict[str, tuple] = {}
+
+
+def load_nws_points() -> Dict[str, dict]:
+    path = DATA_DIR / "raw/nws_forecast_points.csv"
+    if not path.exists():
+        return {}
+    import csv
+    out = {}
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            if str(r.get("forecast_point")).lower() == "true":
+                sid = str(r["station_id"]).strip()
+                out[sid.zfill(8) if len(sid) <= 8 else sid.zfill(10)] = {"lid": r["lid"], "name": r["nws_name"]}
+    return out
+
+
+NWS_POINTS = load_nws_points()
+
+
+def _nws_category(sid: str, ft: float) -> Optional[str]:
+    st = STAGES.get(sid) or {}
+    for name, key in (("major", "major_stage"), ("moderate", "moderate_stage"),
+                      ("minor", "minor_stage"), ("action", "action_stage")):
+        v = st.get(key)
+        if v is not None and not pd_isna(v) and ft >= float(v):
+            return name
+    return "below action"
+
+
+def nws_river_forecast(station_id: str) -> Optional[Dict[str, Any]]:
+    pt = NWS_POINTS.get(station_id)
+    if not pt:
+        return None
+    now = time.time()
+    hit = _NWS_CACHE.get(pt["lid"])
+    if hit and now - hit[0] < NWS_CACHE_S:
+        return hit[1]
+    result = None
+    try:
+        import requests
+        r = requests.get(f"{NWPS_URL}/gauges/{pt['lid']}/stageflow/forecast", timeout=NWS_TIMEOUT_S,
+                         headers={"User-Agent": "TX-FloodForecast-API/1.0"})
+        r.raise_for_status()
+        d = r.json()
+        issued = _parse_usgs_dt(d.get("issuedTime"))
+        pts = [(_parse_usgs_dt(x.get("validTime")), x.get("primary")) for x in d.get("data") or []]
+        pts = [(t, float(v)) for t, v in pts if t is not None and v is not None and float(v) > -900]
+        clock = _utcnow().replace(tzinfo=None)
+        if issued and pts and (clock - issued).total_seconds() / 3600 <= NWS_FORECAST_MAX_AGE_H \
+                and pts[-1][0] >= clock:
+            ahead = [(t, v) for t, v in pts if t >= clock - timedelta(hours=6)]
+            t_c, v_c = max(ahead, key=lambda p: p[1])
+            result = {"lid": pt["lid"], "name": pt["name"],
+                      "issued_utc": issued.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "crest_ft": round(v_c, 2), "crest_utc": t_c.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "crest_category": _nws_category(station_id, v_c),
+                      "series": [[t.strftime("%Y-%m-%dT%H:%M:%SZ"), round(v, 2)] for t, v in ahead[:12]],
+                      "url": f"https://water.noaa.gov/gauges/{pt['lid']}"}
+        _NWS_CACHE[pt["lid"]] = (now, result)
+    except Exception:
+        _NWS_CACHE[pt["lid"]] = (now - NWS_CACHE_S + 120, None)     # retry in 2 min
+    return result
+
+
 def _live_forecast_uncached(station_id: str, model: str):
     live = fetch_live_usgs(station_id)
     if live is None:
@@ -3536,6 +3613,9 @@ def _live_forecast_uncached(station_id: str, model: str):
             "data_source": "USGS NWIS Live",
             "fetched_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             **fc.model_dump(),
+            # NWS's own river forecast where this gauge is an NWS forecast
+            # point and one is current; None otherwise (scripts/81)
+            "nws_river_forecast": nws_river_forecast(station_id),
         }
     except HTTPException:
         # A deliberate status (e.g. the 422 for a gauge outside the model's
