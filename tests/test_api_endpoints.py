@@ -766,3 +766,31 @@ def test_health_reports_which_usgs_source_is_answering(client):
     u = client.get("/health").json()["usgs_source"]
     assert u["configured_primary"] in ("nwis", "waterdata")
     assert set(u["sources"]) == {"nwis", "waterdata"} and "series_map_gauges" in u
+
+
+def test_upstream_wave_reads_the_latest_upstream_level_when_it_has_it(api_module, monkeypatch):
+    """Kerr 2025: Hunt's 3-hour mean crossed moderate an hour after the river did."""
+    up = "09999999"
+    monkeypatch.setitem(api_module.STAGES, up, {"source": "nws", "moderate_stage": 12.0,
+                                                "station_name": "Upstream gauge"})
+    monkeypatch.setattr(api_module, "UPSTREAM_LAYOUT",
+                        {api_module._norm_sid("00000001"): [
+                            {"upstream_id": up, "travel_h": 7.0, "fallback": False}]})
+    smoothed_quiet = {"up1_has_data": 1.0, "up1_height": 10.5, "up1_rate_3h": 2.8}
+    w = api_module.upstream_wave("00000001", {**smoothed_quiet, "_up1_raw_height": 18.4, "_up1_raw_rise_3h": 10.6})
+    assert w and w["basis"] == "latest readings" and w["height_ft"] == 18.4
+    # raw rule needs 10 ft, not 6: a raw 8 ft rise does not page even if the means would
+    assert api_module.upstream_wave("00000001", {"up1_has_data": 1.0, "up1_height": 25.9, "up1_rate_3h": 17.9,
+                                                 "_up1_raw_height": 25.0, "_up1_raw_rise_3h": 8.0}) is None
+    # without raw readings, the 3-hour-mean rule still applies
+    w = api_module.upstream_wave("00000001", {"up1_has_data": 1.0, "up1_height": 25.9, "up1_rate_3h": 17.9})
+    assert w and w["basis"] == "3-hour means"
+
+
+def test_one_spiking_upstream_reading_cannot_raise_a_wave(api_module, monkeypatch):
+    t0 = __import__("datetime").datetime(2026, 10, 5, 0, 0)
+    vals = [{"value": "5.0", "dateTime": (t0 + __import__("datetime").timedelta(minutes=15 * i)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000+00:00")} for i in range(48 * 4)]
+    vals[-1]["value"] = "30.0"                                   # one bad reading
+    p = api_module._parse_usgs_timeseries({"values": [{"value": vals}]})
+    assert p["recent_heights"] == [5.0, 30.0] and min(p["recent_heights"]) == 5.0

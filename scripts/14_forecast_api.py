@@ -459,6 +459,17 @@ UPSTREAM_LAYOUT = load_upstream_layout()
 # rivers doubled false pages. Reported on every forecast; it pages only when
 # the dispatcher is run with --upstream-wave.
 UPSTREAM_WAVE_RISE_FT = 6.0
+# Since 2026-10-16 the rule reads the upstream gauge's own latest level when
+# the live fetch has it, not the model's 3-hour mean of it: replaying Kerr
+# County 2025 through the live code (scripts/76), the mean put Hunt across
+# its moderate stage an hour after the river did, an hour of Kerrville's
+# warning. On unseen time (scripts/77, NWS's 336 gauges) the raw rule at a
+# 10 ft rise pages exactly as often as the shipped one (577 pages, 273 false,
+# 92.4% of floods >= 1 h; >= 3 h 65.1% -> 65.5%); at 6 ft it adds 6 false
+# pages, hence 10. "Latest level" is the lower of the two newest readings, so
+# one spiking reading cannot page. The 3-hour-mean rule remains the fallback
+# when no raw upstream reading is at hand.
+UPSTREAM_WAVE_RAW_RISE_FT = 10.0
 
 
 def upstream_wave(station_id: str, feats: dict) -> Optional[Dict[str, Any]]:
@@ -479,13 +490,19 @@ def upstream_wave(station_id: str, feats: dict) -> Optional[Dict[str, Any]]:
         mod = st.get("moderate_stage")
         if st.get("source") not in ("nws", "nws_spatial") or mod is None or pd_isna(mod):
             continue
-        h, rise = feats.get(f"up{k}_height"), feats.get(f"up{k}_rate_3h")
-        if h is None or rise is None or h < mod or rise < UPSTREAM_WAVE_RISE_FT:
+        raw_h, raw_rise = feats.get(f"_up{k}_raw_height"), feats.get(f"_up{k}_raw_rise_3h")
+        if raw_h is not None and raw_rise is not None:
+            h, rise, need, basis = raw_h, raw_rise, UPSTREAM_WAVE_RAW_RISE_FT, "latest readings"
+        else:
+            h, rise = feats.get(f"up{k}_height"), feats.get(f"up{k}_rate_3h")
+            need, basis = UPSTREAM_WAVE_RISE_FT, "3-hour means"
+        if h is None or rise is None or h < mod or rise < need:
             continue
         if best is None or rise > best["rise_3h_ft"]:
             best = {"upstream_id": uid, "upstream_name": st.get("station_name", ""),
                     "height_ft": round(float(h), 2), "moderate_stage_ft": float(mod),
                     "rise_3h_ft": round(float(rise), 2),
+                    "basis": basis,
                     "est_travel_h": slot.get("travel_h")}
     return best
 
@@ -2293,6 +2310,7 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
             "longitude":         lon,
             "timestamp":         ts_str,
             "heights_1h":        heights_1h,   # 48-point hourly series, newest last
+            "recent_heights":    arr[-2:],     # the two newest readings (upstream_wave)
             # Data-quality inputs; consumed by assess_data_quality().
             "n_readings":        len(heights_15min),
             "largest_gap_minutes": largest_gap_min,
@@ -3091,6 +3109,12 @@ def _live_precip_and_upstream_features(
             feats[f"{prefix}_rate_3h"]  = up_curr - up_prev3
             feats[f"{prefix}_max_6h"]   = float(np.nanmax(up_h[-6:]))
             feats[f"{prefix}_max_24h"]  = float(np.nanmax(up_h[-24:])) if len(up_h) >= 24 else float(np.nanmax(up_h))
+            # For upstream_wave() only — underscore keys are never model inputs
+            # (X is built from feature_cols by name).
+            recent = up_live.get("recent_heights") or []
+            if len(recent) >= 2 and len(up_h) >= 4:
+                feats[f"_{prefix}_raw_height"]  = float(min(recent[-2:]))
+                feats[f"_{prefix}_raw_rise_3h"] = float(min(recent[-2:]) - up_h[-4])
             # surge is judged against the UPSTREAM gauge's own action stage,
             # as scripts/12 does, falling back to this station's
             up_action = _get_stage(slot["upstream_id"], "action_stage")
