@@ -46,9 +46,13 @@ DELAY = fa.DELAY_MIN
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--holds", default="0,15,30")
+    ap.add_argument("--clear-polls", default="2",
+                    help="quiet polls before an episode closes (scripts/33 --clear-polls); "
+                         "each combination with --holds is scored")
     ap.add_argument("--quiet-sample", type=int, default=200)
+    ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
-    holds = [int(x) for x in args.holds.split(",")]
+    holds = [(int(h), int(c)) for h in args.holds.split(",") for c in args.clear_polls.split(",")]
     lp = lpf.LivePath()
     events = json.loads(lpf.EVENTS.read_text())["events"]
     W = json.loads(fa.WINDOWS.read_text())
@@ -74,7 +78,8 @@ def main():
             continue
         for hold in holds:
             eps = lp.episodes(raw, sid, oh - timedelta(hours=lpf.WINDOW_BEFORE_H),
-                              onset + timedelta(hours=lpf.WINDOW_AFTER_H), DELAY, short_hold_min=hold)
+                              onset + timedelta(hours=lpf.WINDOW_AFTER_H), DELAY, short_hold_min=hold[0],
+                              clear_polls=hold[1])
             warn = [e for e in eps if e["end"] >= onset - look]
             true_pages[hold] += len(warn)
             leads[hold].append((onset - min(e["start"] for e in warn)).total_seconds() / 3600 if warn else np.nan)
@@ -85,7 +90,7 @@ def main():
         sid = w["station_id"]
         t_a = datetime.fromisoformat(w["start"]) - timedelta(hours=fa.PAD_H)
         t_b = datetime.fromisoformat(w["end"]) + timedelta(hours=fa.PAD_H)
-        eps = lp.episodes(w["_raw"], sid, t_a, t_b, DELAY, short_hold_min=hold)
+        eps = lp.episodes(w["_raw"], sid, t_a, t_b, DELAY, short_hold_min=hold[0], clear_polls=hold[1])
         pts = w["_pts"]
         return sum(not any(e["start"] - timedelta(hours=1) <= t <= e["end"] + look and v >= w["moderate_stage"]
                            for t, v in pts) for e in eps)
@@ -114,7 +119,8 @@ def main():
         by_count = false_bt[hold] + false_q[hold] * len(quiet) / len(sample)
         by_hour = false_bt[hold] + false_q[hold] / q_hours * q_total_h
         tp = true_pages[hold]
-        res[str(hold)] = {
+        key = str(hold[0]) if hold[1] == 2 else f"{hold[0]}/clear{hold[1]}"
+        res[key] = {
             "floods": len(L), "warned_before_onset": round(float((L > 0).mean()), 3),
             "warned_1h_before": round(float((L >= 1).mean()), 3),
             "median_lead_h": float(np.nanmedian(L)),
@@ -125,12 +131,14 @@ def main():
             # than once ahead of a flood, as it can before a false alarm)
             "estimated_live_far": {"by_stretch_count": round(by_count / (by_count + tp), 3),
                                    "by_hour": round(by_hour / (by_hour + tp), 3)}}
-        r = res[str(hold)]
-        print(f"hold {hold:2d} min: before onset {r['warned_before_onset']:.1%}, >=1 h {r['warned_1h_before']:.1%}, "
+        r = res[key]
+        print(f"hold {hold[0]:2d} min, clear {hold[1]}: before onset {r['warned_before_onset']:.1%}, >=1 h {r['warned_1h_before']:.1%}, "
               f"median {r['median_lead_h']} h | false: {false_bt[hold]} at backtest false windows, "
               f"{false_q[hold]} in quiet sample; {tp} true pages | live FAR {r['estimated_live_far']}")
-    OUT.write_text(json.dumps({"data_delay_min": DELAY, "results": res}, indent=1))
-    print(f"✓ {OUT}")
+    out = Path(args.out)
+    prior = json.loads(out.read_text())["results"] if out.exists() and out == OUT else {}
+    out.write_text(json.dumps({"data_delay_min": DELAY, "results": {**prior, **res}}, indent=1))
+    print(f"✓ {out}")
 
 
 if __name__ == "__main__":

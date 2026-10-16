@@ -2221,6 +2221,13 @@ floods paged before onset, both at least an hour ahead (Trinity at Dallas
 false pages live against the backtest's 14** (every quiet stretch
 replayed). Kerr County is unchanged: its pages are upstream waves.
 
+*Tested and not shipped:* closing an episode only after 1 h or 2 h of quiet
+polls instead of 30 min (`scripts/80 --holds 15 --clear-polls 2,4,8`).
+Warning is identical (86.8% / 78.9% / 3.0 h); false pages 251 → 233 → 215
+at the backtest's false windows, but true pages fall with them (362 → 327 →
+315), so the false alarm rate does not move (46–53%, 47–54%, 46–53%). It
+sends ~13% fewer messages and an all-clear up to 2 h later; not worth it.
+
 The backtest tables elsewhere in this document are hourly and do not
 model a 15-minute hold; they stand as what they measure.
 `data/live_path_false_alarms.json`, `data/live_paging_hold.json`,
