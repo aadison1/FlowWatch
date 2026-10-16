@@ -102,6 +102,16 @@ than gauges it clears, having never seen a post-cutoff flood.
 
 ## What is weak, and by how much
 
+**44% of official gauges see no upstream gauge.** 161 of the 366
+official-stage gauges have no upstream gauge in the training layout
+(`upstream_training_layout.csv`, from `scripts/16`'s NLDI pairs), so the
+model reads only the river at the gauge itself — among them White Rock and
+Rowlett Creeks in Dallas County and the Pease River near Vernon. Replayed
+live (§5x), their floods are paged before onset as often (87%) but with less
+lead: 74% at least an hour ahead against 82% at gauges with an upstream
+input, median 2.6 h against 3.25 h. The fix is a denser upstream network
+and a retrain (`scripts/16` → `12` → `56`), not possible before a pilot.
+
 **Warning time is short, and shorter live.** With instant data the median
 page precedes a moderate flood by four hours, and 65% of floods get three or
 more (`scripts/47 --combined`, prob20); live, the data's age and hourly
