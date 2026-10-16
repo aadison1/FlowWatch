@@ -31,7 +31,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - "Every dot is a USGS river gauge, about 800 in Texas, refreshed every 15
   minutes. The colour is the forecast severity."
 - Point at the header badge: "That's the system's measured record on floods
-  the model never saw — 79% paged at least an hour ahead in live operation,
+  the model never saw — 80% paged at least an hour ahead in live operation,
   92% if the data arrived instantly, 47% of pages false. Gauge readings are
   already about 40 minutes old when they reach us; the badge counts that.
   It's read from the server, not typed in."
@@ -117,7 +117,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   persistence at 42 of 45, but none of the official ones has flooded to
   moderate since the training cutoff, so their paging is untested."
 - **"Do you warn before NWS?"** No. NWS warns earlier when it warns (median
-  11.8 h against our 2¾ h live). Live we catch more floods before onset
+  11.8 h against our 3 h live). Live we catch more floods before onset
   (89% vs NWS's 67%), later, with a stated probability, per gauge.
 - **"Why 'live' vs 'instant data'?"** USGS gauge readings are a median ~40
   minutes old by the time anyone can use them (hourly satellite relay), and

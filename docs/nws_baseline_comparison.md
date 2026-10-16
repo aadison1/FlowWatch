@@ -2142,15 +2142,20 @@ onset = first raw reading at or above the moderate stage.
 
 | newest reading's age (min) | warned before onset | ≥ 1 h ahead | median lead |
 |---|---|---|---|
-| 0 (check: backtest 92.4% ≥ 1 h) | 97.7% | 88.1% | 3.5 h |
-| 27 (IQR low) | 92.4% | 83.5% | 3.0 h |
-| **42 (median today, §5u)** | **88.8%** | **78.5%** | **2.75 h** |
-| 57 (IQR high) | 86.1% | 75.6% | 2.5 h |
+| 0 (check: backtest 92.4% ≥ 1 h) | 97.7% | 88.1% | 3.75 h |
+| 27 (IQR low) | 92.4% | 84.2% | 3.3 h |
+| **42 (median today, §5u)** | **88.8%** | **79.5%** | **3.1 h** |
+| 57 (IQR high) | 86.1% | 76.6% | 3.0 h |
 
 **Quote: live, 89% of floods paged before onset (86–92%) — NWS's river
-warnings 67% — 79% at least an hour ahead (76–84%), median 2¾ h (2½–3).**
-This supersedes §5u's 80% / 65% / 2.8 h: the median was right, the counts
-were too low. The false alarm rate is the backtest's, 47.3%: a data delay
+warnings 67% — 80% at least an hour ahead (77–84%), median 3 h (3–3⅓).**
+This supersedes §5u's 80% / 65% / 2.8 h, which undercounted.
+
+*Correction, same night:* the first run of this replay reset a call held
+for confirmation on every poll it was held, so a held call (the dispatcher
+holds calls 4+ h out for 60 min) could never page. Fixed and re-run; a
+regression test pins it. The first run read 78.5% ≥ 1 h and a 2.75 h
+median; floods paged before onset and Dallas's figures did not change. The false alarm rate is the backtest's, 47.3%: a data delay
 moves pages later, not more or fewer of them (not replayed; it would need
 the full 2.6 years of readings).
 
@@ -2179,8 +2184,8 @@ moderate floods over unseen time, the alert stream the dispatcher actually
 sends (forecast probability within each gauge's reliable horizon, §5t, plus
 the §5q upstream-wave watch) warns 92% of floods at least an hour before
 onset with instant data — **live, replayed through the live code with
-today's data delay (§5x), 89% before onset against NWS's 67% and 79% at
-least an hour ahead, median 2¾ h** — at a false
+today's data delay (§5x), 89% before onset against NWS's 67% and 80% at
+least an hour ahead, median 3 h** — at a false
 alarm rate of 47.3% (NWS: 26.7%). At a stricter 50% probability threshold
 it is 86% at 22.4% in the backtest. NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
@@ -2197,7 +2202,7 @@ how likely the flood is: "34% chance of reaching moderate flood stage in
   county-level rollup and the 6-hour forecast timeline are things an EM
   currently has to assemble by hand from AHPS.
 - The honest summary: **live, this system pages more floods before onset
-  than NWS's river warnings do (89% vs 67%, §5x), with far less lead (2¾ h
+  than NWS's river warnings do (89% vs 67%, §5x), with far less lead (3 h
   vs 11.8 h) and almost twice NWS's false alarm rate — and tells you, per
   gauge, how high and how likely.** (The earlier "about the moment NWS
   escalates" line rested on three in-sample v5 events; don't use it.)

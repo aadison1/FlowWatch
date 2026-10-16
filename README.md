@@ -22,8 +22,8 @@ National Weather Service's own river warnings were scored on:
 
 | | this system, live | (with instant data) | NWS river Flood Warnings |
 |---|---|---|---|
-| floods warned ahead of onset | **89% before onset; 79% ≥ 1 h ahead** | 92% ≥ 1 h | 67% before onset |
-| median lead | 2¾ h | 4 h | **11.8 h** |
+| floods warned ahead of onset | **89% before onset; 80% ≥ 1 h ahead** | 92% ≥ 1 h | 67% before onset |
+| median lead | 3 h | 4 h | **11.8 h** |
 | false alarm rate | 47.3% | 47.3% | **26.7%** |
 
 "Live" counts what a backtest cannot: the newest USGS reading is a median

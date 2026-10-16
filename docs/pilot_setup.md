@@ -83,7 +83,7 @@ collected; the only stored record is the alert audit log on the server.
 
 - Not an NWS product, and not faster than NWS: NWS's river warnings come a
   median 11.8 h before moderate flooding when they come; FlowWatch's a
-  median 2¾ h.
+  median 3 h.
 - No forecast rainfall: creeks that flood within an hour of the rain get
   little or no warning from any gauge-based system. NWS Flash Flood Warnings
   cover those.

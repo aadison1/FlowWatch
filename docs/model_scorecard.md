@@ -66,8 +66,8 @@ once phantom height jumps stopped escalating severity. This does
 later, and says how likely each one is.** *(Live-operation figures, §5x:
 every unseen flood's archived readings replayed through the live code, with
 the newest reading a median 42 min old as it is today — 89% of floods
-warned before onset against NWS's 67%, 79% at least an hour ahead, median
-2¾ h. Dallas County: 3 of 9 before onset, 2 of 9 an hour ahead. The
+warned before onset against NWS's 67%, 80% at least an hour ahead, median
+3 h. Dallas County: 3 of 9 before onset, 2 of 9 an hour ahead. The
 backtest figures that follow assume instant data.)* It pages when the forecast gives a 20% chance of
 reaching moderate flood stage at an hour within the gauge's reliable horizon
 (§5t, since 2026-10-14), or when an official gauge upstream is in moderate
@@ -103,7 +103,7 @@ than gauges it clears, having never seen a post-cutoff flood.
 **Warning time is short, and shorter live.** With instant data the median
 page precedes a moderate flood by four hours, and 65% of floods get three or
 more (`scripts/47 --combined`, prob20); live, the data's age and hourly
-alignment take time off every lead (§5x, measured on the live code): median 2¾ h, 79% at least an hour ahead. NWS's river warnings, when they come, come at a median 11.8 h.
+alignment take time off every lead (§5x, measured on the live code): median 3 h, 80% at least an hour ahead. NWS's river warnings, when they come, come at a median 11.8 h.
 That is what a gauge's own record can support: fast-rising creeks get a
 median one hour (60% warned at least an hour ahead), and Wimberley none
 (§5e). Forecast rainfall is not the way out either: measured 2026-10-12

@@ -213,7 +213,7 @@ class LivePath:
                     p = api._parse_usgs_timeseries(cut)
                     if p is not None:
                         self.view[s] = p
-            tripped = None
+            tripped, at_threshold = None, False
             if sid in self.view:
                 try:
                     fc = api._live_forecast_uncached(sid, "xgboost")
@@ -223,6 +223,7 @@ class LivePath:
                     h, peak = disp.triggering_horizon(fc, high, disp.paging_horizon(fc, self.pargs))
                     h, peak, wave = disp.upstream_trigger(fc, self.pargs, h, peak)
                     if h is not None:
+                        at_threshold = True
                         pending = pending or {"first_seen_utc": t.strftime("%Y-%m-%dT%H:%M:%SZ")}
                         now = t.replace(tzinfo=timezone.utc)
                         ok = disp.confirmed(pending, peak, h, now, 60.0, 4)
@@ -240,7 +241,11 @@ class LivePath:
                 if quiet >= clear_polls:
                     eps.append(cur_ep)
                     cur_ep, pending, quiet = None, None, 0
-            else:
+            # A call held for confirmation stays pending while the gauge is at
+            # threshold, as in scripts/33; it is forgotten only when the gauge
+            # drops below. (Until 2026-10-16 this reset it on every held poll,
+            # so a held call could never page.)
+            if not at_threshold:
                 pending = None
             t += STEP
         if cur_ep is not None:

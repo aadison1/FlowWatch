@@ -100,7 +100,7 @@ def fig_warning_vs_false_alarms():
         ax.plot([lx], [ly], marker="o", markersize=8, color=S1, markerfacecolor=SURFACE,
                 markeredgewidth=2, linestyle="none", zorder=3,
                 label="This system live, default (real readings, today's data delay)")
-        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:g} h)",
+        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:.1f} h)",
                     (lx, ly), textcoords="offset points", xytext=(10, -24), fontsize=8, color=INK)
     ax.plot([100 * nws_far], [100 * nws_before], marker="D", markersize=8, color=S3,
             markeredgecolor=SURFACE, markeredgewidth=2, linestyle="none", zorder=3,
