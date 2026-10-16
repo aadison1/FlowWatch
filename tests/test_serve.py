@@ -132,3 +132,12 @@ def test_live_skill_pairs_each_forecast_with_the_snapshot_h_hours_later(tmp_path
     assert r["snapshot_pairs"] == 1 and r["forecasts"] == 1
     assert r["mae_ft"] == 0.3 and r["persistence_mae_ft"] == 0.5
     assert "T+2h" not in res["results"]                                # 00:00+2h has no snapshot within 10 min
+
+
+def test_live_skill_can_be_split_by_gauge_group(tmp_path):
+    import importlib
+    lv = importlib.import_module("72_live_verification")
+    _snap(tmp_path, "2026-10-15T00:00:00Z", 10.0, 10.2)
+    _snap(tmp_path, "2026-10-15T01:00:00Z", 10.5, 10.5)
+    res = lv.score_dir(tmp_path, group_of=lambda sid: "5min")
+    assert res["by_group"]["5min"]["T+1h"]["mae_ft"] == res["results"]["T+1h"]["mae_ft"] == 0.3

@@ -794,3 +794,16 @@ def test_one_spiking_upstream_reading_cannot_raise_a_wave(api_module, monkeypatc
     vals[-1]["value"] = "30.0"                                   # one bad reading
     p = api_module._parse_usgs_timeseries({"values": [{"value": vals}]})
     assert p["recent_heights"] == [5.0, 30.0] and min(p["recent_heights"]) == 5.0
+
+
+def test_measured_live_operation_is_preferred_over_the_estimate(api_module, tmp_path, monkeypatch):
+    est = {"live_operation": {"delay_h": {"central": 1.21, "range": [0.96, 1.46]},
+                              "central": {"warned_1h_before": 0.65}, "range": {}, "method": "estimate"}}
+    (tmp_path / "usgs_latency.json").write_text(json.dumps(est))
+    monkeypatch.setattr(api_module, "DATA_DIR", tmp_path)
+    assert api_module._load_live_operation()["method"] == "estimate"
+    (tmp_path / "live_path_operation.json").write_text(json.dumps(
+        {"delay_h": {"central": 0.7, "range": [0.45, 0.95]}, "data_age_min": 42,
+         "central": {"warned_1h_before": 0.785}, "range": {}, "method": "measured"}))
+    lo = api_module._load_live_operation()
+    assert lo["method"] == "measured" and lo["data_age_min"] == 42

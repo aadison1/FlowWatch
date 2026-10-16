@@ -33,8 +33,8 @@ Dallas County's five official-stage gauges, replayed over Nov 2023 – Jul 2026
 (time the model never saw), at the default setting: about **9 pages a year
 across the county, about 5 of them not followed by moderate flooding** —
 almost always with the river already in minor flooding, a median 0.8 ft
-short. Of 9 moderate floods, **2 were paged before onset live** and 5 more
-within minutes of it: the county's urban creeks rise about as fast as gauge
+short. Of 9 moderate floods, **3 were paged before onset live** (2 of them
+an hour or more ahead) and 5 more within 15 minutes of it: the county's urban creeks rise about as fast as gauge
 data arrives. Treat pages as situational awareness — which gauge, how high,
 how likely — not as advance warning on White Rock Creek.
 
@@ -83,7 +83,7 @@ collected; the only stored record is the alert audit log on the server.
 
 - Not an NWS product, and not faster than NWS: NWS's river warnings come a
   median 11.8 h before moderate flooding when they come; FlowWatch's a
-  median 2.8 h.
+  median 2¾ h.
 - No forecast rainfall: creeks that flood within an hour of the rain get
   little or no warning from any gauge-based system. NWS Flash Flood Warnings
   cover those.
@@ -91,4 +91,4 @@ collected; the only stored record is the alert audit log on the server.
   the map, marked "estimated", and never page.
 
 Sources for every number: `docs/pitch/dallas_em_pitch.md` (sources table)
-and `docs/nws_baseline_comparison.md` §5t–§5u.
+and `docs/nws_baseline_comparison.md` §5t–§5x.

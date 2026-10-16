@@ -59,10 +59,10 @@ time (`data/combined_stream_live.json`, key `live_prob20rhupf6_floor25`):
   lead 11.8 h
 
 **Those lead times assume instant data.** Live, the newest USGS reading is
-a median 42 min old when the dispatcher decides, so with hourly-mean
-alignment each page arrives about 1.2 h (1–1.5 h) closer to the flood than
-the backtest says: 80% of floods paged before onset, 65% at least an hour
-ahead, median 2.8 h (§5u, `scripts/73`). Pages
+a median 42 min old when the dispatcher decides (§5u, `scripts/73`).
+Replaying every unseen flood's archived readings through the live code with
+that delay (§5x, `scripts/78`): 89% of floods paged before onset, 79% at
+least an hour ahead, median 2¾ h. Pages
 therefore name the time a forecast hour refers to ("by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading)"), counted
 from the reading, not from when the page is sent.
 

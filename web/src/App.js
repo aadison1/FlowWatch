@@ -447,7 +447,7 @@ function ModelBadge({ health }) {
         (have ? `\nAlerts ${a.rule}: ${pct(a.warned_1h_before)} of ${a.floods} floods paged ≥ 1 h ahead, ` +
                 `median lead ${a.median_lead_h} h, ${pct(a.false_alarm_rate)} of pages false alarms` +
                 `\nMeasured by: ${a.method}` +
-                (live ? `\nLive operation (readings ~${Math.round(60 * (live.delay_h.central - 0.5))} min old when it decides): ` +
+                (live ? `\nLive operation (readings ~${live.data_age_min ?? Math.round(60 * (live.delay_h.central - 0.5))} min old when it decides): ` +
                         `${pct(live.central.warned_1h_before)} paged ≥ 1 h ahead, ${pct(live.central.warned_before_onset)} ` +
                         `before onset, median lead ${live.central.median_lead_h} h` : '')
               : '')
@@ -464,9 +464,10 @@ function ModelBadge({ health }) {
       </span>
       {have && (
         <span className="num" style={{ color: 'var(--silt-dim)' }}>
-          {/* Live, USGS readings arrive about an hour after they are taken,
-              so what an EM receives is the live figure, not the backtest's
-              (docs §5u). Both are shown; the live one first. */}
+          {/* Live, the newest USGS reading is ~40 min old when the system
+              decides, so what an EM receives is the live figure — measured by
+              replaying every unseen flood through the live code (docs §5x) —
+              not the backtest's. Both are shown; the live one first. */}
           {live
             ? <>{pct(live.central.warned_1h_before)} of floods paged ≥1 h ahead live ({pct(a.warned_1h_before)} with instant data)</>
             : <>{pct(a.warned_1h_before)} of floods paged ≥1 h ahead</>}

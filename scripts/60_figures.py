@@ -83,21 +83,25 @@ def fig_warning_vs_false_alarms():
             label="This system, old rule (page on severity)")
     ax.annotate(f"old rule: page on severity\n(median lead {old['median_lead_h']:.0f} h)",
                 (100 * old["far"], 100 * old["warned_1h_before"]), textcoords="offset points",
-                xytext=(8, -26), fontsize=8, color=INK)
-    # The live system, at the default threshold: USGS readings arrive ~1 h late,
-    # which the backtest's instant-data lead ignores (scripts/73, docs §5u)
+                xytext=(-10, -30), ha="right", fontsize=8, color=INK)
+    # The live system, at the default threshold: every unseen flood's readings
+    # through the live code with today's data delay (scripts/78, docs §5x);
+    # scripts/73's estimate (§5u) only if that has not been run
     live = None
-    try:
-        live = json.loads(Path("data/usgs_latency.json").read_text())["live_operation"]
-    except (FileNotFoundError, KeyError, json.JSONDecodeError):
-        pass
+    for name, get in (("data/live_path_operation.json", lambda d: d),
+                      ("data/usgs_latency.json", lambda d: d["live_operation"])):
+        try:
+            live = get(json.loads(Path(name).read_text()))
+            break
+        except (FileNotFoundError, KeyError, json.JSONDecodeError):
+            continue
     if live:
         lx, ly = 100 * dial[0][1]["far"], 100 * live["central"]["warned_1h_before"]
         ax.plot([lx], [ly], marker="o", markersize=8, color=S1, markerfacecolor=SURFACE,
                 markeredgewidth=2, linestyle="none", zorder=3,
-                label="This system live, default (after USGS data delay)")
-        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:.1f} h)",
-                    (lx, ly), textcoords="offset points", xytext=(8, -6), fontsize=8, color=INK)
+                label="This system live, default (real readings, today's data delay)")
+        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:g} h)",
+                    (lx, ly), textcoords="offset points", xytext=(10, -24), fontsize=8, color=INK)
     ax.plot([100 * nws_far], [100 * nws_before], marker="D", markersize=8, color=S3,
             markeredgecolor=SURFACE, markeredgewidth=2, linestyle="none", zorder=3,
             label="NWS river Flood Warnings")
@@ -110,8 +114,8 @@ def fig_warning_vs_false_alarms():
           "Floods warned ahead (%)")
     ax.set_xlim(0, 70)
     ax.set_ylim(55, 100)
-    fig.text(0.01, 0.01, "Unseen time (2023-11-17 → 2026-07), 336 official-stage gauges, "
-             "the same 304 moderate floods for both systems. scripts/47 --combined, scripts/44.",
+    fig.text(0.01, 0.01, "Unseen time (2023-11-17 → 2026-07), 336 official gauges, "
+             "the same 304 floods for both. scripts/47 --combined; live: scripts/78; NWS: scripts/44.",
              fontsize=7, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "warning_vs_false_alarms.png")

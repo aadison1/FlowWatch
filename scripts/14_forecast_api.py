@@ -665,11 +665,23 @@ ALERT_STREAM_KEYS = (
 
 
 def _load_live_operation() -> dict:
-    try:
-        lo = json.loads((DATA_DIR / "usgs_latency.json").read_text())["live_operation"]
-        return {k: lo[k] for k in ("delay_h", "central", "range", "method")}
-    except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
-        return {}
+    """
+    The paging stream's live figures. Measured (scripts/78: every unseen
+    flood's archived readings through the live code, 2026-10-16) when that
+    file is present; otherwise scripts/73's estimate (backtest lead minus
+    the data delay), which undercounted: it took 1.2 h off whole-hour leads.
+    """
+    for name, getter in (("live_path_operation.json", lambda d: d),
+                         ("usgs_latency.json", lambda d: d["live_operation"])):
+        try:
+            lo = getter(json.loads((DATA_DIR / name).read_text()))
+            out = {k: lo[k] for k in ("delay_h", "central", "range", "method")}
+            if "data_age_min" in lo:
+                out["data_age_min"] = lo["data_age_min"]
+            return out
+        except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
+            continue
+    return {}
 
 
 def _load_alert_validation() -> dict:
@@ -686,11 +698,10 @@ def _load_alert_validation() -> dict:
             "median_lead_h":     r["median_lead_h"],
             "false_alarm_rate":  round(r["far"], 3),
             "alerts_per_gauge_year": round(r["alerts_per_gauge_year"], 2),
-            # The same stream as an EM would receive it live: the newest USGS
-            # reading is a median ~42 min old when the system decides, and a
-            # training row is an hour's mean, so real warning is ~1.2 h (1-1.5)
-            # shorter than the backtest's (scripts/73, docs §5u). Absent file ->
-            # no live figures, not zeros.
+            # The same stream as an EM would receive it live, with the newest
+            # USGS reading as old as it is today (scripts/78, docs §5x; before
+            # that the scripts/73 estimate, §5u). Absent file -> no live
+            # figures, not zeros.
             **({"live_operation": _load_live_operation()} if _load_live_operation() else {}),
         }
     except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError,

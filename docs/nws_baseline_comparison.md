@@ -1925,6 +1925,10 @@ cost (+11 false pages, §5q) was measured before the gate.
 
 ## 5u. Lead time in live operation: the data a page is computed on is already old (2026-10-14)
 
+> **Superseded 2026-10-16 by §5x**, which measures what this section
+> estimated. The data age measured here (median 42 min) is what §5x uses;
+> the live counts below (80% / 65%) were too low.
+
 Every lead time above is measured on rows built after the fact: a forecast
 "issued" at hour *t* already has every reading through *t*. Live, it does
 not. Sampling the newest reading at every official gauge on USGS's service
@@ -2120,6 +2124,48 @@ The old index rule (§5v) happened to fire the wave earlier at Kerrville (it
 read Hunt's last 40 minutes as its last 3 hours); the same compression cost
 forecast accuracy at every 5-minute gauge, which is why it was replaced.
 
+## 5x. Every unseen flood through the live code: the live figures, measured (2026-10-16)
+
+§5u's live figures were an estimate: each flood's backtest lead minus the
+data delay (0.5 h hourly-mean alignment + ~42 min data age). Backtest leads
+are whole hours, so subtracting 1.2 h sent every flood warned by one hour —
+and many warned by two — to "after onset", whatever the minutes actually
+were. `scripts/78` measures instead, the way §5w did for Kerr County: for
+each of the 304 moderate floods at NWS's 336 official gauges since the
+training cutoff, the gauge's and its upstream gauges' archived readings run
+through the live code (`/live`, clock pinned) and `scripts/33`'s paging
+rule every 15 min from 8 h before onset to 1 h after, with the newest
+reading as old as it is today. Scored as `scripts/47` scores the stream (a
+page live within 6 h before onset warns; lead from the earliest such
+page). 303 replayed (one gauge has no archived readings for its flood);
+onset = first raw reading at or above the moderate stage.
+
+| newest reading's age (min) | warned before onset | ≥ 1 h ahead | median lead |
+|---|---|---|---|
+| 0 (check: backtest 92.4% ≥ 1 h) | 97.7% | 88.1% | 3.5 h |
+| 27 (IQR low) | 92.4% | 83.5% | 3.0 h |
+| **42 (median today, §5u)** | **88.8%** | **78.5%** | **2.75 h** |
+| 57 (IQR high) | 86.1% | 75.6% | 2.5 h |
+
+**Quote: live, 89% of floods paged before onset (86–92%) — NWS's river
+warnings 67% — 79% at least an hour ahead (76–84%), median 2¾ h (2½–3).**
+This supersedes §5u's 80% / 65% / 2.8 h: the median was right, the counts
+were too low. The false alarm rate is the backtest's, 47.3%: a data delay
+moves pages later, not more or fewer of them (not replayed; it would need
+the full 2.6 years of readings).
+
+Dallas County's 9 floods at a 42-minute data age: **3 of 9 paged before
+onset (Trinity at Dallas 5.5 h, White Rock Ck 1.5 h and ¼ h), 2 of 9 at
+least an hour ahead, 5 more within 15 minutes of onset** (2–6 of 9 before
+onset over the 27–57 min range). §5u said 2 of 9 and 1 of 9.
+
+Rainfall is withheld in the replay (no archive of the live feed; §5h/§5r
+measured its value as small), and the delay is held fixed per run where it
+really varies reading to reading — the 27–57 min rows bracket that. The
+per-flood record (`data/live_path_flood_replay.json`) carries every page's
+time and cause; `data/live_path_operation.json` is what `/health` →
+`live_operation` and the dashboard badge now quote.
+
 ---
 
 ## 6. What this means for the pitch
@@ -2132,8 +2178,9 @@ has numbers behind it. On the same official gauges and the same 304 observed
 moderate floods over unseen time, the alert stream the dispatcher actually
 sends (forecast probability within each gauge's reliable horizon, §5t, plus
 the §5q upstream-wave watch) warns 92% of floods at least an hour before
-onset with instant data — **live, once the data's age is counted (§5u),
-65% at least an hour ahead and 80% before onset against NWS's 67%** — at a false
+onset with instant data — **live, replayed through the live code with
+today's data delay (§5x), 89% before onset against NWS's 67% and 79% at
+least an hour ahead, median 2¾ h** — at a false
 alarm rate of 47.3% (NWS: 26.7%). At a stricter 50% probability threshold
 it is 86% at 22.4% in the backtest. NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
@@ -2150,7 +2197,7 @@ how likely the flood is: "34% chance of reaching moderate flood stage in
   county-level rollup and the 6-hour forecast timeline are things an EM
   currently has to assemble by hand from AHPS.
 - The honest summary: **live, this system pages more floods before onset
-  than NWS's river warnings do (80% vs 67%, §5u), with far less lead (2.8 h
+  than NWS's river warnings do (89% vs 67%, §5x), with far less lead (2¾ h
   vs 11.8 h) and almost twice NWS's false alarm rate — and tells you, per
   gauge, how high and how likely.** (The earlier "about the moment NWS
   escalates" line rested on three in-sample v5 events; don't use it.)
@@ -2165,9 +2212,9 @@ time claim that collapses under one question.
 1. **Give the Dallas number, not the statewide one — and the live one.**
    Dallas's 5 official-stage gauges had 9 moderate floods after the cutoff;
    with instant data the dispatcher paged **7 of 9 at least an hour before
-   onset, median lead 1 hour; live, once the data's age is counted, that is
-   2 of 9 before onset and 1 of 9 an hour ahead, with five more landing
-   within minutes of onset (§5u)**, at a **60.9% false alarm rate** (about 1.8 pages per gauge per
+   onset, median lead 1 hour; live, replayed through the live code, that is
+   3 of 9 before onset and 2 of 9 an hour ahead, with five more landing
+   within 15 minutes of onset (§5x)**, at a **60.9% false alarm rate** (about 1.8 pages per gauge per
    year, 1.1 of them false). Statewide it is 92% at a 4 h median — Dallas is
    harder because 6 of its 9 floods were fast-rising (§5d: White Rock Creek
    goes from below action stage to HIGH in about 2 hours). Its 3 slow-rising
