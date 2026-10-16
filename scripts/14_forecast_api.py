@@ -676,8 +676,9 @@ def _load_live_operation() -> dict:
         try:
             lo = getter(json.loads((DATA_DIR / name).read_text()))
             out = {k: lo[k] for k in ("delay_h", "central", "range", "method")}
-            if "data_age_min" in lo:
-                out["data_age_min"] = lo["data_age_min"]
+            for k in ("data_age_min", "false_alarm_rate_estimate"):
+                if k in lo:
+                    out[k] = lo[k]
             return out
         except (FileNotFoundError, json.JSONDecodeError, KeyError, TypeError, OSError):
             continue

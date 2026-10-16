@@ -122,9 +122,9 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 > Dallas County · Nov 2023 – Jul 2026 · 9 moderate floods at the county's 5 official gauges
 
-| **3 of 9** | **7 of 9** | **61%** |
+| **2 of 9** | **7 of 9** | **61%** |
 |---|---|---|
-| floods paged before onset **live** (2 of 9 at least an hour ahead; 5 more within 15 minutes of onset) | paged at least an hour ahead with instant data — the forecast saw them coming; the data could not keep up | of pages were false alarms: 14 of 23 |
+| floods paged before onset **live**, both at least an hour ahead; 5 more within 15 minutes of onset | paged at least an hour ahead with instant data — the forecast saw them coming; the data could not keep up | of pages were false alarms: 14 of 23 |
 
 > Six of the nine floods were fast-rising. White Rock Creek at Greenville Ave goes from quiet to flood in about two hours, about as fast as gauge data reaches the system. On Dallas's urban creeks this is situational awareness, not warning.
 >
@@ -132,7 +132,7 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 **Speaker notes**
 
-These are Dallas's own numbers, not the state's, and they are the hardest numbers in this talk. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. Replayed with instant data, the forecast paged seven of the nine at least an hour before the river reached moderate stage, median one hour. But the newest reading is about 40 minutes old when the system decides, and five of those seven were exactly one hour ahead. I replayed each flood's real readings through the live system with that delay: three of the nine would have been paged before onset — the Trinity five and a half hours ahead, White Rock Creek an hour and a half — and five more within fifteen minutes of onset.
+These are Dallas's own numbers, not the state's, and they are the hardest numbers in this talk. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. Replayed with instant data, the forecast paged seven of the nine at least an hour before the river reached moderate stage, median one hour. But the newest reading is about 40 minutes old when the system decides, and five of those seven were exactly one hour ahead. I replayed each flood's real readings through the live system with that delay: two of the nine would have been paged before onset — the Trinity five and a half hours ahead, White Rock Creek an hour and a quarter — and five more within fifteen minutes of onset.
 
 Say it plainly: on Dallas's urban creeks this is situational awareness — which gauge, how high, how likely — not advance warning. The Trinity's slower floods are where it gives real lead. Of the 23 pages it sent, 14 did not end in moderate flooding — 61%, about nine pages a year across the five gauges, five of them false. It never pages from further ahead than a gauge can be trusted; that alone removed three false pages at Trinity River at Dallas. Nine floods is a small number; treat all of this as indicative, not firm. The next slide is what "false" actually meant.
 
@@ -211,9 +211,9 @@ On a quiet day the map is all green, and that is the point: one page per flood, 
 
 | | FlowWatch, live | (with instant data) | NWS river Flood Warning |
 |---|---|---|---|
-| Floods warned before onset | **89%** (80% at least 1 h) | 92.4% at least 1 h | 67% |
+| Floods warned before onset | **87%** (79% at least 1 h) | 92.4% at least 1 h | 67% |
 | Median warning | **3 h** | 4 h | **11.8 h** |
-| False alarm rate | 47.3% | 47.3% | **26.7%** |
+| False alarm rate | ~46–53% (estimate) | 47.3% | **26.7%** |
 
 > Chart: share of floods warned ahead against false alarm rate, FlowWatch at 20%, 30% and 50% thresholds beside NWS.
 >
@@ -223,7 +223,7 @@ On a quiet day the map is all green, and that is the point: one page per flood, 
 
 Never give the false alarm rate without the warning time next to it — persistence ("it's flooding now") has a perfect false alarm rate and zero warning. On the same 336 gauges and the same 304 observed moderate floods, NWS's river warnings went out before onset for 67% of floods, at a median 11.8 hours, and 26.7% were false.
 
-FlowWatch, replayed with instant data, paged 92% of floods at least an hour before onset at a median four hours. But live, the newest reading is about 40 minutes old when it decides, and NWS's figures are timed from real issuance — so I replayed every one of these floods through the live system itself, with the data arriving as late as it does today: 89% of floods paged before onset, 80% at least an hour ahead, median about three hours, 47% of pages false.
+FlowWatch, replayed with instant data, paged 92% of floods at least an hour before onset at a median four hours. But live, the newest reading is about 40 minutes old when it decides, and NWS's figures are timed from real issuance — so I replayed every one of these floods through the live system itself, with the data arriving as late as it does today: 87% of floods paged before onset, 79% at least an hour ahead, median about three hours, and roughly half the pages false. That last number needed work: polling every fifteen minutes, a gauge sitting near its flood stage could tip over 20% for one check and page, which the hourly backtest never saw. A call under four hours now has to still be there at the next check before it pages, which brought false pages back to about where the backtest put them for two points of warned floods.
 
 So, honestly: more floods than NWS's river warnings catch before onset, much later, with more false alarms — and with a height, a range and a probability for each gauge, which NWS does not give.
 
@@ -293,7 +293,7 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Dallas at 50%: 8 false, 5 of 9 ≥ 1 h, 47.1% FAR | same file, `v8_prob50rhupf6_floor25` |
 | Dallas: 18 gauges, 5 official, 13 estimated | `data/raw/flood_stages.csv` (`county_name`, `source`) |
 | Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.3% FAR; 273 false, 4% quiet, 86% minor, 0.81 ft; dial at 30% (89.8%, 37.9%) / 50% (85.9%, 22.4%) | `data/combined_stream_live.json`, key `live_prob20rhupf6_floor25` (ships in the runtime bundle; served at `/health`); §5t |
-| Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); every unseen flood replayed through the live code with that delay: statewide 89% before onset (86–92), 80% ≥ 1 h (77–84), median 3 h (3–3⅓); Dallas 3 of 9 before onset, 2 of 9 ≥ 1 h, 5 more within 15 min; Harvey ~15 h (estimate: backtest − 1.2 h, in-sample) | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`; `scripts/78_live_path_flood_replay.py` → `data/live_path_flood_replay.json`, `data/live_path_operation.json`; `docs/nws_baseline_comparison.md` §5u, §5x |
+| Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); every unseen flood replayed through the live code with that delay: statewide 87% before onset (86–89), 79% ≥ 1 h (75–83), median 3 h (2¾–3¼), live false pages ~46–53% (estimate; scripts/79–80); Dallas 2 of 9 before onset, both ≥ 1 h, 5 more within 15 min, ~13 false pages live; Harvey ~15 h (estimate: backtest − 1.2 h, in-sample) | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`; `scripts/78_live_path_flood_replay.py` → `data/live_path_flood_replay.json`, `data/live_path_operation.json`; `docs/nws_baseline_comparison.md` §5u, §5x |
 | Kerr County live path: Kerrville ~1¼ h, Comfort ~2¾ h before onset (1–1½, 2½–3 over 30–60 min delay); Hunt ½–1 h after; NWS FF.W 0.4 / 2.4 h vs raw-reading onset; raw upstream wave = shipped stream counts (577 pages, 273 false) | `scripts/76` → `data/kerr2025_live_path_replay.json`; `scripts/77` → `data/raw_upstream_wave.json`; `docs/nws_baseline_comparison.md` §5w |
 | USGS retires the legacy gauge feed in Q1 2027 (test tool: 22 Feb 2027); failover to the replacement API, each gauge pinned to the same sensor (722 of 753 identical inputs, 24 newer, 0 different) | USGS Water Data APIs page and WaterServices test tool; `scripts/75` → `data/raw/usgs_series_map.csv`; `docs/nws_baseline_comparison.md` §5v |
 | NWS: 67% before onset, median 11.8 h, 26.7% FAR; false warnings a median 1.52 ft short | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json` (`false_warning_near_miss`); §5l |

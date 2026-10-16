@@ -33,8 +33,8 @@ Dallas County's five official-stage gauges, replayed over Nov 2023 – Jul 2026
 (time the model never saw), at the default setting: about **9 pages a year
 across the county, about 5 of them not followed by moderate flooding** —
 almost always with the river already in minor flooding, a median 0.8 ft
-short. Of 9 moderate floods, **3 were paged before onset live** (2 of them
-an hour or more ahead) and 5 more within 15 minutes of it: the county's urban creeks rise about as fast as gauge
+short. Of 9 moderate floods, **2 were paged before onset live**, both an
+hour or more ahead, and 5 more within 15 minutes of it: the county's urban creeks rise about as fast as gauge
 data arrives. Treat pages as situational awareness — which gauge, how high,
 how likely — not as advance warning on White Rock Creek.
 

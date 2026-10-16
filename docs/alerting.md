@@ -61,8 +61,9 @@ time (`data/combined_stream_live.json`, key `live_prob20rhupf6_floor25`):
 **Those lead times assume instant data.** Live, the newest USGS reading is
 a median 42 min old when the dispatcher decides (§5u, `scripts/73`).
 Replaying every unseen flood's archived readings through the live code with
-that delay (§5x, `scripts/78`): 89% of floods paged before onset, 80% at
-least an hour ahead, median 3 h. Pages
+that delay and the one-poll hold below (§5x–§5y, `scripts/78`/`80`): 87% of
+floods paged before onset, 79% at least an hour ahead, median 3 h, an
+estimated 46–53% of pages false. Pages
 therefore name the time a forecast hour refers to ("by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading)"), counted
 from the reading, not from when the page is sent.
 
@@ -77,6 +78,7 @@ wrong. `--stats` shows open episodes and the audit-log histogram.
 | `--min-severity HIGH` | below that is not a callout |
 | `--alert-on probability`, `--min-probability 0.20` | §5p: page when the forecast gives a 20% chance of reaching the moderate flood stage (CRITICAL: the major stage). More floods warned, earlier, than paging on reported severity at the same false alarm rate; the probability is calibrated, and the page quotes it: *"34% chance of moderate flooding in 3h at …"*. Raise it to trade warning for fewer false alarms (0.30 → 37% false at a 3 h median lead, 0.50 → 20% at 2 h). |
 | `--confirm-minutes 60` | a NEW call 4 h or more out must hold for an hour before it pages; long-horizon calls flicker. Never delays CRITICAL or a call under 4 h away |
+| `--short-hold-minutes 10` (since 2026-10-16) | a NEW forecast call under 4 h must still be there at the next 15-minute poll. Replaying real readings through the live code (§5y), single-poll blips at gauges near a stage were paging: estimated live false alarm rate 57–69% without the hold, 46–53% with it, for 2 points of floods paged before onset and ~5 min of median lead. Never delays an upstream wave, a CRITICAL or a river already flooding. `0` restores page-on-first-sight |
 | `--min-confidence 25` | severity mode only (`--alert-on severity`, the pre-2026-10-07 behaviour): interacts with the horizon-reliability caps (§5d) |
 | `--upstream-wave` **on** (since 2026-10-10; `--no-upstream-wave` to disable) | §5q (Kerr County 2025): also page a gauge when an official gauge upstream of it is in moderate flooding and rising fast, even if its own forecast has not tripped. Since 2026-10-16 "rising fast" is read from the upstream gauge's latest level — ≥ 10 ft in 3 h, the lower of its two newest readings so one spike cannot page — and from 3-hour means (≥ 6 ft) only when no raw reading is at hand (§5w: identical statewide and Dallas counts, Kerrville and Comfort 15 min earlier live). Measured on unseen time: +2 CRITICAL and +2 fast-rising floods warned an hour ahead for 11 extra false pages statewide over 2.6 years; reaches Kerrville 2 h and Comfort 3 h before onset where the forecast gave none. On since 2026-10-10: it is the only measured remedy for the one unseen catastrophic flood, and it changes nothing in Dallas County (7 of 9 floods paged ≥ 1 h ahead, 17 false pages, either way). Kerr County motivated the rule and sits in the same test period, so that result is not independent confirmation. The page says what was seen upstream, not a probability: *"FLOOD WAVE UPSTREAM of … : Guadalupe Rv at Hunt is in moderate flooding (25.9 ft …) and rose 17.9 ft in 3 h"*. Every forecast carries `upstream_wave` either way. |
 | `--reliable-horizon-gate` **on** (since 2026-10-14; `--no-reliable-horizon-gate` to disable) | §5t: in probability mode, never page from an hour beyond the gauge's own reliable horizon (`max_reliable_horizon_h`, scripts/32). On the 304 unseen floods: 6 fewer false pages statewide, 3 fewer in Dallas County, no flood warned less than an hour ahead |

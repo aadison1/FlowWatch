@@ -97,6 +97,11 @@ def fig_warning_vs_false_alarms():
             continue
     if live:
         lx, ly = 100 * dial[0][1]["far"], 100 * live["central"]["warned_1h_before"]
+        est = live.get("false_alarm_rate_estimate")        # live false pages (scripts/79-80)
+        if est:
+            lx = 50 * (est[0] + est[1])
+            ax.errorbar([lx], [ly], xerr=[[lx - 100 * est[0]], [100 * est[1] - lx]], color=S1,
+                        capsize=4, linewidth=1.5, zorder=2)
         ax.plot([lx], [ly], marker="o", markersize=8, color=S1, markerfacecolor=SURFACE,
                 markeredgewidth=2, linestyle="none", zorder=3,
                 label="This system live, default (real readings, today's data delay)")
@@ -115,7 +120,7 @@ def fig_warning_vs_false_alarms():
     ax.set_xlim(0, 70)
     ax.set_ylim(55, 100)
     fig.text(0.01, 0.01, "Unseen time (2023-11-17 → 2026-07), 336 official gauges, "
-             "the same 304 floods for both. scripts/47 --combined; live: scripts/78; NWS: scripts/44.",
+             "the same 304 floods for both. scripts/47 --combined; live: scripts/78-80; NWS: scripts/44.",
              fontsize=7, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "warning_vs_false_alarms.png")

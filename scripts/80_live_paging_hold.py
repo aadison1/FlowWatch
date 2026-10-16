@@ -56,6 +56,7 @@ def main():
     sample = quiet if args.quiet_sample >= len(quiet) else random.Random(0).sample(quiet, args.quiet_sample)
     look = timedelta(hours=lpf.LOOKAHEAD_H)
     leads = {h: [] for h in holds}
+    true_pages = {h: 0 for h in holds}          # live pages that warned for a flood
     false_bt = {h: 0 for h in holds}
     false_q = {h: 0 for h in holds}
     q_hours = 0.0
@@ -75,6 +76,7 @@ def main():
             eps = lp.episodes(raw, sid, oh - timedelta(hours=lpf.WINDOW_BEFORE_H),
                               onset + timedelta(hours=lpf.WINDOW_AFTER_H), DELAY, short_hold_min=hold)
             warn = [e for e in eps if e["end"] >= onset - look]
+            true_pages[hold] += len(warn)
             leads[hold].append((onset - min(e["start"] for e in warn)).total_seconds() / 3600 if warn else np.nan)
         if (n + 1) % 25 == 0:
             print(f"  floods {n + 1}/{len(events)}, {time.time() - started:.0f}s", flush=True)
@@ -111,18 +113,22 @@ def main():
         L = np.array(leads[hold], float)
         by_count = false_bt[hold] + false_q[hold] * len(quiet) / len(sample)
         by_hour = false_bt[hold] + false_q[hold] / q_hours * q_total_h
+        tp = true_pages[hold]
         res[str(hold)] = {
             "floods": len(L), "warned_before_onset": round(float((L > 0).mean()), 3),
             "warned_1h_before": round(float((L >= 1).mean()), 3),
             "median_lead_h": float(np.nanmedian(L)),
+            "live_true_pages": tp,
             "false_pages_at_backtest_false_windows": false_bt[hold],
             "false_pages_in_quiet_sample": false_q[hold],
-            "estimated_live_far": {"by_stretch_count": round(by_count / (by_count + bt["true"]), 3),
-                                   "by_hour": round(by_hour / (by_hour + bt["true"]), 3)}}
+            # denominator: the live system's own true pages (it can page more
+            # than once ahead of a flood, as it can before a false alarm)
+            "estimated_live_far": {"by_stretch_count": round(by_count / (by_count + tp), 3),
+                                   "by_hour": round(by_hour / (by_hour + tp), 3)}}
         r = res[str(hold)]
         print(f"hold {hold:2d} min: before onset {r['warned_before_onset']:.1%}, >=1 h {r['warned_1h_before']:.1%}, "
               f"median {r['median_lead_h']} h | false: {false_bt[hold]} at backtest false windows, "
-              f"{false_q[hold]} in quiet sample | live FAR {r['estimated_live_far']}")
+              f"{false_q[hold]} in quiet sample; {tp} true pages | live FAR {r['estimated_live_far']}")
     OUT.write_text(json.dumps({"data_delay_min": DELAY, "results": res}, indent=1))
     print(f"✓ {OUT}")
 

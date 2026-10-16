@@ -61,6 +61,7 @@ WINDOW_BEFORE_H, WINDOW_AFTER_H = 8, 1
 STEP = timedelta(minutes=15)
 DELAYS_MIN = (0, 27, 42, 57)
 HIGH = 3
+SHIPPED_SHORT_HOLD_MIN = 15  # scripts/33 --short-hold-minutes (10 = the next 15-min poll; replay steps are 15)
 LOOKAHEAD_H = 6          # scripts/47: an alert this long before onset is a warning for it
 
 
@@ -189,7 +190,7 @@ class LivePath:
                 time.sleep(5)
         return raw
 
-    def episodes(self, raw, sid, t_from, t_to, delay_min, clear_polls=2, short_hold_min=0):
+    def episodes(self, raw, sid, t_from, t_to, delay_min, clear_polls=2, short_hold_min=SHIPPED_SHORT_HOLD_MIN):
         """
         Live paging episodes [{start, end, by}] for `sid` over [t_from, t_to],
         with scripts/33's episode logic: a NEW page needs confirming (60 min
@@ -323,6 +324,16 @@ def stream_stats(done, d):
             "median_lead_h": float(np.nanmedian(L)) if np.isfinite(L).any() else None}
 
 
+def _live_far() -> dict:
+    """The live false alarm estimate for the shipped hold (scripts/80), if run."""
+    try:
+        r = json.loads(Path("data/live_paging_hold.json").read_text())["results"][str(SHIPPED_SHORT_HOLD_MIN)]
+        e = r["estimated_live_far"]
+        return {"false_alarm_rate_estimate": sorted([e["by_stretch_count"], e["by_hour"]])}
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
 def cmd_publish(args):
     res = json.loads(OUT.read_text())
     done = [r for r in res["floods"] if "leads" in r]
@@ -333,6 +344,7 @@ def cmd_publish(args):
           "central": {k: round(v, 3) for k, v in c.items()},
           "range": {k: [round(lo[k], 3), round(hi[k], 3)] for k in c},
           "floods": len(done),
+          **_live_far(),
           "method": ("measured: each unseen flood's archived USGS readings run through the live code "
                      "and paging rule every 15 min (scripts/78), with the newest reading as old as it "
                      "is today (median 42 min, IQR 27-57; scripts/73)")}

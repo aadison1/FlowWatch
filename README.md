@@ -22,15 +22,15 @@ National Weather Service's own river warnings were scored on:
 
 | | this system, live | (with instant data) | NWS river Flood Warnings |
 |---|---|---|---|
-| floods warned ahead of onset | **89% before onset; 80% ≥ 1 h ahead** | 92% ≥ 1 h | 67% before onset |
+| floods warned ahead of onset | **87% before onset; 79% ≥ 1 h ahead** | 92% ≥ 1 h | 67% before onset |
 | median lead | 3 h | 4 h | **11.8 h** |
-| false alarm rate | 47.3% | 47.3% | **26.7%** |
+| false alarm rate | ~46–53% (estimate) | 47.3% | **26.7%** |
 
 "Live" counts what a backtest cannot: the newest USGS reading is a median
 42 min old when the system decides. Every one of those floods' real
-readings was replayed through the live system with that delay (§5x).
+readings was replayed through the live system with that delay (§5x–§5y).
 NWS's figures already include their own delays. In Dallas County, whose
-urban creeks rise in about two hours, that leaves 3 of 9 floods warned
+urban creeks rise in about two hours, that leaves 2 of 9 floods warned
 before onset live (7 of 9 with instant data; five more within 15 minutes of onset).
 
 The 20% threshold is a dial: at 50% the false alarm rate is 22.4% and 86%

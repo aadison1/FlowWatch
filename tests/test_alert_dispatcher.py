@@ -458,7 +458,7 @@ def _run_main(tmp_path, monkeypatch, *extra):
     monkeypatch.setattr(d, "get_json", lambda path, timeout=None: sweep)
     monkeypatch.setattr(d, "enrich", lambda sid: {"station_name": "Trinity Rv at Dallas",
                                                   "hourly": st["hourly"]})
-    monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0",
+    monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0", "--short-hold-minutes", "0",
                                      "--state", str(tmp_path / "state.json"),
                                      "--audit-log", str(tmp_path / "alerts.jsonl"), *extra])
     rc = d.main()
@@ -516,7 +516,7 @@ def _main_with(tmp_path, monkeypatch, fresh):
     monkeypatch.setattr(d, "enrich", lambda sid: fresh)
     sent = []
     monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
-    monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0",
+    monkeypatch.setattr("sys.argv", ["33", "--confirm-minutes", "0", "--short-hold-minutes", "0",
                                      "--state", str(tmp_path / "s.json"),
                                      "--audit-log", str(tmp_path / "a.jsonl")])
     return d.main(), sent
@@ -627,3 +627,31 @@ def test_chat_webhooks_get_readable_text_and_cad_gets_the_full_event(monkeypatch
     assert text.startswith("[NEW] HIGH — White Rk Ck (08057200)")
     assert "34%" in text and "https://flowwatch.example/app/" in text and "localhost" not in text
     assert _j.loads(d.webhook_body(e, "json"))["kind"] == "NEW"
+
+
+def test_short_hold_holds_only_short_forecast_calls():
+    from types import SimpleNamespace
+    a = SimpleNamespace(confirm_minutes=60, confirm_min_horizon=4, short_hold_minutes=15)
+    c = {"peak_code": C_HIGH}
+    assert not d.held_long_enough(None, c, 2, CT0, a)                      # first sight of a T+2h call
+    assert d.held_long_enough(_pending(15), c, 2, CT0, a)                  # still there a poll later
+    assert d.held_long_enough(None, c, 0, CT0, a)                          # already flooding: never held
+    assert d.held_long_enough(None, {**c, "upstream_wave": {"x": 1}}, 1, CT0, a)   # wave: never held
+    assert d.held_long_enough(None, {"peak_code": C_CRIT}, 2, CT0, a)      # CRITICAL: never held
+    assert d.held_long_enough(None, c, 2, CT0, SimpleNamespace(confirm_minutes=60, confirm_min_horizon=4,
+                                                               short_hold_minutes=0))   # off by default
+
+
+
+def test_by_default_a_short_call_waits_one_poll(tmp_path, monkeypatch):
+    """The shipped default (docs §5y): a T+1h call is held to the next poll."""
+    st = _quiet_station()
+    st["hourly"][0].update(severity_code=3, p_mod=0.6)
+    sweep = {"age_seconds": 60, "station_count": 1, "stations": {"08057000": st}}
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: sweep)
+    monkeypatch.setattr(d, "enrich", lambda sid: {"station_name": "Trinity Rv at Dallas", "hourly": st["hourly"]})
+    monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "state.json"),
+                                     "--audit-log", str(tmp_path / "alerts.jsonl")])
+    d.main()
+    state = d.load_state(tmp_path / "state.json")
+    assert "08057000" not in state["episodes"] and "08057000" in state.get("pending", {})

@@ -449,7 +449,10 @@ function ModelBadge({ health }) {
                 `\nMeasured by: ${a.method}` +
                 (live ? `\nLive operation (readings ~${live.data_age_min ?? Math.round(60 * (live.delay_h.central - 0.5))} min old when it decides): ` +
                         `${pct(live.central.warned_1h_before)} paged ≥ 1 h ahead, ${pct(live.central.warned_before_onset)} ` +
-                        `before onset, median lead ${live.central.median_lead_h} h` : '')
+                        `before onset, median lead ${live.central.median_lead_h} h` +
+                        (Array.isArray(live.false_alarm_rate_estimate)
+                          ? `, ${pct(live.false_alarm_rate_estimate[0])}–${pct(live.false_alarm_rate_estimate[1])} of pages false (estimate)`
+                          : '') : '')
               : '')
       }
       style={{

@@ -536,6 +536,24 @@ def confirmed(pending: dict | None, sev_code: int, horizon: int, now: datetime,
     return now - first >= timedelta(minutes=confirm_minutes)
 
 
+def held_long_enough(pending: dict | None, c: dict, horizon: int, now: datetime, args) -> bool:
+    """
+    confirmed() for a NEW call, plus the optional short hold: with
+    --short-hold-minutes, a forecast call under --confirm-min-horizon must
+    also still be there that long after it was first seen. Measured on the
+    live code (scripts/80, docs §5y): at a gauge sitting near its stage the
+    chance of moderate flooding can cross 20% for a single 15-min poll —
+    a page the hourly backtest never sees. Upstream waves, CRITICAL and a
+    river already flooding (horizon 0) are never held.
+    """
+    if not confirmed(pending, c["peak_code"], horizon, now, args.confirm_minutes, args.confirm_min_horizon):
+        return False
+    short = getattr(args, "short_hold_minutes", 0) or 0
+    if short <= 0 or c.get("upstream_wave") or horizon < 1 or horizon >= args.confirm_min_horizon:
+        return True
+    return confirmed(pending, c["peak_code"], horizon, now, short, 1)
+
+
 def was_checked(episode: dict, polled_counties: set | None) -> bool:
     """
     Whether this episode's gauge was actually looked at this cycle.
@@ -731,6 +749,18 @@ def main():
                          "(docs §5p)")
     ap.add_argument("--confirm-min-horizon", type=int, default=4,
                     help="calls at horizons below this are never delayed")
+    # On since 2026-10-16 (docs §5y, scripts/80): live, polling every 15 min
+    # on raw readings, a gauge near its stage can cross a 20% chance for one
+    # poll and page; the hourly backtest never sees it. Holding forecast calls
+    # under 4 h to the next poll cut the live false alarm rate from an
+    # estimated 57-69% to 46-53% for 2 points of floods paged before onset.
+    # 10 min = "still there at the next 15-min poll", robust to poll jitter.
+    ap.add_argument("--short-hold-minutes", type=float, default=10.0,
+                    help="hold forecast calls under --confirm-min-horizon this long "
+                         "before they page — by default, to the next 15-min poll "
+                         "(0 = page on first sight, the pre-2026-10-16 behaviour). "
+                         "Never holds an upstream wave, a CRITICAL or a river "
+                         "already flooding (docs §5y)")
     ap.add_argument("--clear-polls", type=int, default=2,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
@@ -887,8 +917,7 @@ def main():
 
         seen.add(sid)
         ep = episodes.get(sid)
-        if ep is None and not confirmed(pending.get(sid), c["peak_code"], horizon, now,
-                                        args.confirm_minutes, args.confirm_min_horizon):
+        if ep is None and not held_long_enough(pending.get(sid), c, horizon, now, args):
             pending.setdefault(sid, {"first_seen_utc": iso(now), "county": c.get("county", "")})
             print(f"    .. {sid} {severity} at T+{horizon}h held for confirmation "
                   f"(since {pending[sid]['first_seen_utc']}, needs "
