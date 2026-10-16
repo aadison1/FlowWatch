@@ -655,3 +655,13 @@ def test_by_default_a_short_call_waits_one_poll(tmp_path, monkeypatch):
     d.main()
     state = d.load_state(tmp_path / "state.json")
     assert "08057000" not in state["episodes"] and "08057000" in state.get("pending", {})
+
+
+def test_a_page_carries_nws_river_forecast_when_there_is_one():
+    ev = {"kind": "NEW", "severity": "HIGH", "station_name": "Pease Rv nr Vernon", "station_id": "07308200",
+          "message": "m", "issued_utc": "2026-10-16T11:00:00Z",
+          "nws_river_forecast": {"crest_ft": 17.0, "crest_utc": "2026-10-16T18:00:00Z",
+                                 "crest_category": "moderate", "url": "https://water.noaa.gov/gauges/VERT2"}}
+    t = d.human_text(ev)
+    assert "NWS river forecast: crest 17.0 ft" in t and "(moderate)" in t and "VERT2" in t
+    assert "NWS river forecast" not in d.human_text({**ev, "nws_river_forecast": None})

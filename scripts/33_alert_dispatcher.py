@@ -349,6 +349,12 @@ def human_text(event: dict) -> str:
     rel = (event.get("horizon_reliability") or {}).get("summary")
     if rel:
         lines.append(rel)
+    nws = event.get("nws_river_forecast")
+    if nws and not test:
+        when = local_time(nws.get("crest_utc", "")) or nws.get("crest_utc", "")
+        lines.append(f"NWS river forecast: crest {nws['crest_ft']:.1f} ft at {when}"
+                     f"{' (' + nws['crest_category'] + ')' if nws.get('crest_category') else ''}"
+                     f" — NWS forecasts take precedence. {nws.get('url', '')}".rstrip())
     base = os.environ.get("FLOODWATCH_PUBLIC_URL", "").rstrip("/")
     if base:
         lines.append(f"Dashboard: {base}/app/" if test else
@@ -680,6 +686,9 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
         "horizon_reliability": reliability or {},
         "message": msgs[kind],
         "low_confidence": bool(low_confidence),
+        # NWS's own river forecast for this gauge, when it is an NWS forecast
+        # point with a current forecast (API nws_river_forecast, scripts/81)
+        "nws_river_forecast": (detail or {}).get("nws_river_forecast"),
         "payload": (detail or {}).get("emergency_services_payload", {}),
     }
 
