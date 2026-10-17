@@ -115,6 +115,13 @@ a bill — that is Aadi's call, not something to set up silently.
   `FLOODWATCH_COUNTY_CACHE_S`; 0 disables). The statewide sweep and
   `/severity/current` were already cached.
 
+- **NWS's river forecast beside ours** (`/live` → `nws_river_forecast`, the
+  gauge panel, and pages) comes from NOAA's National Water Prediction
+  Service API (`api.water.noaa.gov/nwps`) at the 347 gauges that are NWS
+  forecast points (`data/raw/nws_forecast_points.csv`, scripts/81, optional
+  in the bundle). It is cached 10 min with a 6 s timeout, and if NWPS is slow
+  or down the field is simply absent — nothing else waits on it. Re-run
+  scripts/81 if NWS adds forecast points.
 - **USGS is retiring the feed this system was built on.** The legacy
   WaterServices endpoint (`waterservices.usgs.gov/nwis/iv`) goes in Q1 2027
   — USGS's WaterServices test tool says 22 Feb 2027 — inside a first pilot

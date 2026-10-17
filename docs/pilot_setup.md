@@ -27,6 +27,10 @@ Times count from the gauge's latest reading, which reaches USGS about 40
 minutes after it is taken — so the clock time in the page is the one to act
 on, not "in 3 h".
 
+Where the gauge is also an NWS river forecast point with a current forecast,
+the page adds NWS's own forecast crest and a link to it — the two can
+disagree, in either direction, and NWS's forecast takes precedence.
+
 ## How much, and how good
 
 Dallas County's five official-stage gauges, replayed over Nov 2023 – Jul 2026
