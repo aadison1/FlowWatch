@@ -65,12 +65,16 @@ SHIPPED_SHORT_HOLD_MIN = 15  # scripts/33 --short-hold-minutes (10 = the next 15
 LOOKAHEAD_H = 6          # scripts/47: an alert this long before onset is a warning for it
 
 
-def backtest_streams():
+def backtest_streams(screen_tau=None):
     """
     Per official gauge on unseen time, the shipped paging stream as the
     backtest computes it (prob20 within the reliable horizon + raw upstream
     wave, scripts/47/70/77): yields (sid, stages, t0, hours, current, obs, fire).
-    Needs the drive. Shared by the events phase here and scripts/79.
+    Needs the drive. Shared by the events phase here and scripts/79/82.
+    With `screen_tau`, also yields a screen: hours where the backtest's
+    chance of moderate flooding reached screen_tau at any paging horizon, or
+    an official upstream gauge was at moderate and up >= 6 ft in 3 h —
+    where a live page could plausibly come (scripts/82).
     """
     import joblib
     import pandas as pd
@@ -106,14 +110,22 @@ def backtest_streams():
         q0 = np.zeros((len(df), 5))
         mh = max_h.get(sid)
         fire = obs >= HIGH
+        screen = np.zeros(len(df), dtype=bool)
         for h in gs.ALL_HORIZONS:
             if mh is not None and h > mh:
                 continue
             hp = tuple(ep.train_mod.predict_height(bundle, k, h, X, cur, extra=xe) for k in ("reg", "q10", "q90"))
             f20 = gs.rule_severity_and_confidence("prob20", q0, *hp, cur, st, None)[0] >= HIGH
             fire |= gs.persisted(f20, hours, 2 if h >= 4 else 1)
+            if screen_tau is not None:
+                screen |= gs.rule_severity_and_confidence(
+                    f"prob{int(round(screen_tau * 100))}", q0, *hp, cur, st, None)[0] >= HIGH
         fire |= raw_wave_mod.raw_wave(df, sid, layout, stages, all_files, cutoff, cache, 10.0)
-        yield sid, st, t0, hours, cur, obs, fire
+        if screen_tau is None:
+            yield sid, st, t0, hours, cur, obs, fire
+        else:
+            screen |= raw_wave_mod.raw_wave(df, sid, layout, stages, all_files, cutoff, cache, 6.0)
+            yield sid, st, t0, hours, cur, obs, fire, screen
 
 
 def cmd_events(args):
@@ -190,6 +202,27 @@ class LivePath:
                 time.sleep(5)
         return raw
 
+    def _prepare(self, raw):
+        """Parse each series' times once (rep.truncated re-parsed every
+        timestamp at every step — quadratic on a weeks-long window)."""
+        out = {}
+        for s, ts in raw.items():
+            times = [self.api._parse_usgs_dt(v.get("dateTime")) for v in ts["values"][0]["value"]]
+            ok = all(t is not None for t in times) and all(a <= b for a, b in zip(times, times[1:]))
+            out[s] = times if ok else None
+        return out
+
+    def _window(self, ts, times, t_end, window_h=48):
+        """Exactly rep.truncated(ts, t_end): readings in [t_end - 48 h, t_end]."""
+        if times is None:
+            return self.rep.truncated(ts, t_end, window_h)
+        import bisect
+        lo = bisect.bisect_left(times, t_end - timedelta(hours=window_h))
+        hi = bisect.bisect_right(times, t_end)
+        out = dict(ts)
+        out["values"] = [{"value": ts["values"][0]["value"][lo:hi]}]
+        return out
+
     def episodes(self, raw, sid, t_from, t_to, delay_min, clear_polls=2, short_hold_min=SHIPPED_SHORT_HOLD_MIN):
         """
         Live paging episodes [{start, end, by}] for `sid` over [t_from, t_to],
@@ -203,13 +236,14 @@ class LivePath:
         api, disp, rep = self.api, self.disp, self.rep
         high = disp.SEV_CODE["HIGH"]
         pending, cur_ep, eps, quiet = None, None, [], 0
+        prepared = self._prepare(raw)
         t = t_from
         while t <= t_to:
             cutoff = t - timedelta(minutes=delay_min)
             api._utcnow = (lambda now=t: now)
             self.view.clear()
             for s, ts in raw.items():
-                cut = rep.truncated(ts, cutoff)
+                cut = self._window(ts, prepared[s], cutoff)
                 if cut["values"][0]["value"]:
                     p = api._parse_usgs_timeseries(cut)
                     if p is not None:

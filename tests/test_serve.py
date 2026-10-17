@@ -162,7 +162,8 @@ def test_live_path_harness_lets_a_held_call_mature(monkeypatch):
     def live(sid, model):
         calls["n"] += 1
         return fc
-    lp.api = types.SimpleNamespace(_parse_usgs_timeseries=lambda ts: {"x": 1}, _live_forecast_uncached=live)
+    lp.api = types.SimpleNamespace(_parse_usgs_timeseries=lambda ts: {"x": 1}, _live_forecast_uncached=live,
+                                   _parse_usgs_dt=lambda v: None)
     monkeypatch.setattr(disp, "ALERT_TAU", 0.20)
     raw = {"S": {"values": [{"value": [1]}]}}
     t0 = datetime(2026, 1, 1)
