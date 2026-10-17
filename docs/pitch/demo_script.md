@@ -102,6 +102,14 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 
 ## Know before you demo
 
+- **NWS river forecast block.** At gauges that are NWS forecast points, the
+  panel shows NWS's own forecast crest when NWS has a current one (on a quiet
+  day, usually none — the block is simply absent). If one shows: "That's
+  NWS's forecast, beside ours. They can disagree — on 16 October NWS forecast
+  the Pease River near Vernon to reach moderate flooding and we didn't; the
+  river reached minor. Where we have no upstream gauge, NWS will usually know
+  more. Theirs takes precedence."
+
 - **Alligator Ck at TX 105, Conroe (08067656)** runs on estimated stages packed
   into a 1.6 ft band (action 167.1, major 168.7 ft). Under the old severity rule
   it produced 83 of the 110 statewide alerts raised on rivers that never left
