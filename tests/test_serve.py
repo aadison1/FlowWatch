@@ -155,7 +155,7 @@ def test_live_path_harness_lets_a_held_call_mature(monkeypatch):
     lp.disp = disp
     lp.pargs = types.SimpleNamespace(alert_on="probability", reliable_horizon_gate=False, max_horizon=6,
                                      upstream_wave=False)
-    lp.rep = types.SimpleNamespace(truncated=lambda ts, cut: ts)
+    lp.rep = types.SimpleNamespace(truncated=lambda ts, cut, window_h=48: ts)
     fc = {"current_severity": "NONE", "hourly_forecast": [
         {"horizon_hours": 5, "severity_code": 3, "flood_probability": {"moderate": 0.5, "major": 0.0}}]}
 
@@ -165,7 +165,7 @@ def test_live_path_harness_lets_a_held_call_mature(monkeypatch):
     lp.api = types.SimpleNamespace(_parse_usgs_timeseries=lambda ts: {"x": 1}, _live_forecast_uncached=live,
                                    _parse_usgs_dt=lambda v: None)
     monkeypatch.setattr(disp, "ALERT_TAU", 0.20)
-    raw = {"S": {"values": [{"value": [1]}]}}
+    raw = {"S": {"values": [{"value": [{"value": "1"}]}]}}
     t0 = datetime(2026, 1, 1)
     eps = lp.episodes(raw, "S", t0, t0 + timedelta(hours=2), 0)
     # a T+5h call is held 60 min, then pages
