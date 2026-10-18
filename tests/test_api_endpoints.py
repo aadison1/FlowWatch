@@ -856,3 +856,16 @@ def test_live_carries_the_nws_forecast_at_top_level_and_inside_the_em_payload(ap
     out = api_module._live_forecast_uncached(sid, "xgboost")
     assert out["nws_river_forecast"] == nws
     assert out["emergency_services_payload"]["nws_river_forecast"] == nws
+
+
+def test_a_dark_upstream_gauge_cannot_raise_a_wave(api_module, monkeypatch):
+    """Kerr 2025 rehearsal: Hunt went dark at its 37.5 ft crest and its frozen
+    readings kept 'paging' Kerrville for 30 h after the river fell."""
+    up = "09999999"
+    monkeypatch.setitem(api_module.STAGES, up, {"source": "nws", "moderate_stage": 12.0, "station_name": "Up"})
+    monkeypatch.setattr(api_module, "UPSTREAM_LAYOUT",
+                        {api_module._norm_sid("00000001"): [{"upstream_id": up, "travel_h": 7.0, "fallback": False}]})
+    feats = {"up1_has_data": 1.0, "up1_height": 30.0, "up1_rate_3h": 15.0,
+             "_up1_raw_height": 37.5, "_up1_raw_rise_3h": 20.0}
+    assert api_module.upstream_wave("00000001", {**feats, "_up1_age_min": 40})
+    assert api_module.upstream_wave("00000001", {**feats, "_up1_age_min": 240}) is None

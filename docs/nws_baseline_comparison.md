@@ -2280,6 +2280,38 @@ pages were forecast calls; one gauge (08067100) produced 16 of them.
 `data/live_far_full.json` (per-page list), `data/live_path_operation.json`
 (what `/health` and the badge quote).
 
+## 5z′. Dress rehearsal: Kerr County 2025 through the whole paging loop (2026-10-18)
+
+Every replay above ran the forecast and the paging *rule*; none ran
+`scripts/33` itself — its state file, episodes, rechecks and delivery.
+`scripts/83` does: the real dispatcher, unmodified, every 15 minutes through
+4–5 July 2025, fed what the API would have served at each moment (archived
+readings 42 min old, through the live code), its webhook pointed at a local
+receiver. 169 polls, every dispatch exit 0, every page delivered and
+audited. It found two defects no earlier test could:
+
+- **An all-clear 15 minutes before the flood.** Comfort's upstream-wave page
+  (12:00) was cleared at 14:30: Kerrville had crested, so the wave rule (≥ 10
+  ft rise in 3 h) stopped firing while the water was still on its way;
+  Comfort reached moderate at 14:45. Fix: `--wave-clear-hold-hours 6` — an
+  episode a wave opened is not cleared until 6 h after the wave was last
+  seen. It can only delay an all-clear, never add a page.
+- **A dark gauge paging a receded river for 30 hours.** Hunt's gauge went
+  dark at its 37.5 ft crest; its frozen readings kept satisfying the wave
+  rule, and Kerrville got "Still HIGH" reminders every 6 h with its river
+  back at 3 ft. Fix: an upstream gauge whose latest reading is over 3 h old
+  cannot raise a wave.
+
+After both: Hunt paged at 09:00 and escalated at 09:30; Kerrville paged by
+the wave at 09:45 (onset 11:00) and escalated at 12:00; Comfort paged by the
+wave at 12:00 (onset 14:45) and escalated to CRITICAL at 15:15; 17 pages in
+42 hours instead of 20. Hunt's 6-hourly reminders continue, correctly, each
+carrying the dark-gauge warning. Remaining noise: Comfort's receding river
+hovered just under its moderate stage and drew one more page and clear
+overnight. The statewide live figures (§5x–§5z) were measured before these
+two changes; both can only remove or merge pages, so 47.5% stands as an
+upper bound. `logs/dress_rehearsal_kerr2025.json`.
+
 ---
 
 ## 6. What this means for the pitch

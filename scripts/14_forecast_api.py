@@ -490,6 +490,13 @@ def upstream_wave(station_id: str, feats: dict) -> Optional[Dict[str, Any]]:
         mod = st.get("moderate_stage")
         if st.get("source") not in ("nws", "nws_spatial") or mod is None or pd_isna(mod):
             continue
+        age = feats.get(f"_up{k}_age_min")
+        # A dark upstream gauge says nothing about a wave now. Cut at the
+        # "degraded" boundary (3 h), not "fresh" (90 min): readings normally
+        # arrive up to ~an hour late, and a real wave must not be dropped for
+        # one late report — a gauge frozen at its crest for a day is the case.
+        if age is not None and age > _DEGRADED_MAX_MIN:
+            continue
         raw_h, raw_rise = feats.get(f"_up{k}_raw_height"), feats.get(f"_up{k}_raw_rise_3h")
         if raw_h is not None and raw_rise is not None:
             h, rise, need, basis = raw_h, raw_rise, UPSTREAM_WAVE_RAW_RISE_FT, "latest readings"
@@ -3123,6 +3130,11 @@ def _live_precip_and_upstream_features(
             feats[f"{prefix}_max_24h"]  = float(np.nanmax(up_h[-24:])) if len(up_h) >= 24 else float(np.nanmax(up_h))
             # For upstream_wave() only — underscore keys are never model inputs
             # (X is built from feature_cols by name).
+            # how old the upstream reading is: a gauge that went dark at its
+            # crest freezes there, and must not keep raising a wave (scripts/83)
+            up_t = _parse_usgs_dt((up_live.get("timestamp") or "").replace("Z", "+00:00"))
+            if up_t is not None:
+                feats[f"_{prefix}_age_min"] = (_utcnow().replace(tzinfo=None) - up_t).total_seconds() / 60
             recent = up_live.get("recent_heights") or []
             if len(recent) >= 2 and len(up_h) >= 4:
                 feats[f"_{prefix}_raw_height"]  = float(min(recent[-2:]))

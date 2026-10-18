@@ -694,3 +694,15 @@ def test_email_tls_modes_match_office_relays(monkeypatch):
         names = [c[0] if isinstance(c, tuple) and c[0] != "to" else c for c in calls if c != ("to", to)]
         assert names == expect, (mode, calls)
         assert ("to", to) in calls                                  # both recipients, one message
+
+
+def test_an_upstream_wave_all_clear_waits_for_the_water():
+    """Kerr 2025 rehearsal: the wave rule stopped at Kerrville's crest and
+    Comfort was cleared 15 minutes before it flooded."""
+    from datetime import timedelta
+    ep = {"wave_seen_utc": "2026-01-01T12:00:00Z"}
+    t = d.datetime(2026, 1, 1, 12, 0, tzinfo=d.timezone.utc)
+    assert d.wave_still_travelling(ep, t + timedelta(hours=2, minutes=30), 6)
+    assert not d.wave_still_travelling(ep, t + timedelta(hours=6, minutes=15), 6)
+    assert not d.wave_still_travelling({"wave_seen_utc": None}, t, 6)          # forecast-only episode
+    assert not d.wave_still_travelling(ep, t + timedelta(hours=1), 0)           # switched off

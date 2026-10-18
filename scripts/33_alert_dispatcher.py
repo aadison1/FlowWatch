@@ -565,6 +565,25 @@ def held_long_enough(pending: dict | None, c: dict, horizon: int, now: datetime,
     return confirmed(pending, c["peak_code"], horizon, now, short, 1)
 
 
+def wave_still_travelling(episode: dict, now: datetime, hold_hours: float) -> bool:
+    """
+    An episode opened or kept open by an upstream flood wave is not cleared
+    until hold_hours after the wave was last seen. The wave rule stops firing
+    when the upstream gauge stops RISING — at its crest — while the water is
+    still on its way: replaying Kerr County 2025 through the dispatcher
+    (scripts/83), Comfort got an ALL_CLEAR at 14:30 and flooded at 14:45.
+    Holding can only delay an all-clear, never add a page.
+    """
+    seen = episode.get("wave_seen_utc")
+    if not seen or hold_hours <= 0:
+        return False
+    try:
+        t = datetime.strptime(seen, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return now - t < timedelta(hours=hold_hours)
+
+
 def was_checked(episode: dict, polled_counties: set | None) -> bool:
     """
     Whether this episode's gauge was actually looked at this cycle.
@@ -775,6 +794,9 @@ def main():
                          "(0 = page on first sight, the pre-2026-10-16 behaviour). "
                          "Never holds an upstream wave, a CRITICAL or a river "
                          "already flooding (docs §5y)")
+    ap.add_argument("--wave-clear-hold-hours", type=float, default=6.0,
+                    help="after an upstream wave was last seen, hold the gauge's all-clear "
+                         "this long — the water is still travelling (docs §5z+, scripts/83)")
     ap.add_argument("--clear-polls", type=int, default=2,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
@@ -943,6 +965,8 @@ def main():
         if ep is not None:
             ep["last_seen_utc"] = iso(now)
             ep["quiet_polls"] = 0
+            if c.get("upstream_wave"):
+                ep["wave_seen_utc"] = iso(now)
         if kind == "SILENT":
             continue
         delivered, recorded = dispatch(
@@ -965,6 +989,7 @@ def main():
                 "started_utc": iso(now), "last_seen_utc": iso(now),
                 "last_notified_utc": iso(now), "notify_count": 1,
                 "quiet_polls": 0,
+                "wave_seen_utc": iso(now) if c.get("upstream_wave") else None,
             }
         else:
             ep["severity"] = severity
@@ -994,6 +1019,10 @@ def main():
             continue
         ep["quiet_polls"] = ep.get("quiet_polls", 0) + 1
         if not decide_clear(ep, args.clear_polls):
+            continue
+        if wave_still_travelling(ep, now, getattr(args, "wave_clear_hold_hours", 0)):
+            print(f"    .. {sid} quiet, but its upstream wave was seen at {ep['wave_seen_utc']}; "
+                  f"holding the all-clear while the water travels")
             continue
         started = ep.get("started_utc", "?")
         extra = f" Episode ran from {started}, peak {ep.get('peak_severity')}."
