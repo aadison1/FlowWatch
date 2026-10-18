@@ -1102,7 +1102,7 @@ def main():
     # official gauge whose last reading was at/above action stage and with no
     # flood episode open (an open one's reminders already carry the warning).
     # Not a flood claim — "we cannot see this river while it is high". Quiet
-    # days, 3.9 days of live snapshots: 9 official outages, none at action.
+    # days, 3.9 days of live snapshots: 11 official outages, none at action.
     dark = state.setdefault("dark", {})
     if getattr(args, "dark_gauge_notice", True):
         for st in seen_stations:

@@ -2351,7 +2351,7 @@ Houston, TX went quiet at or above its action stage, last reading 27.9 ft
 23:15, 7½ h before the 41.9 ft page. It fires when the gauge turns STALE
 (3 h after the last reading), not sooner: readings 1–3 h old are routine.
 Its cost on ordinary days, from 3.9 days of live snapshots: official gauges
-went dark 9 times at 7 gauges, none at or above action stage — so zero
+went dark 11 times at 7 gauges (335 snapshots, 14–18 Oct), none at or above action stage — so zero
 notices. It is an operational notice, not a flood call, and counts in no
 false alarm rate. `logs/dress_rehearsal_harvey2017.json`.
 
