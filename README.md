@@ -80,8 +80,9 @@ support the horizon. Details in
   Q1 2027. The API already reads the replacement and fails over to it
   per request, each gauge pinned to the same sensor (`scripts/75`).
 - **Not hosted yet.** It runs on a laptop today, and a sleeping laptop warns
-  nobody. The image is ready, with a heartbeat hook for an outside monitor
-  (`docs/deploy.md`).
+  nobody. Going live on a ~$6/month Ubuntu server is one command
+  (`deploy/push_to_server.sh`), tested on a fresh Ubuntu 24.04 machine in CI
+  on every push; the checklist is `docs/go_live.md`.
 
 ## Validation
 

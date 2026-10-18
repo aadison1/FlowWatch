@@ -137,9 +137,11 @@ jobs:
             | python3 -c "import json,sys; json.dump(json.load(sys.stdin)['payload'], open('/tmp/ex.json','w'))"
           curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/ex.json localhost:8001/forecast \
             | python3 -c "import json,sys; assert len(json.load(sys.stdin)['hourly_forecast']) == 6"
-          rc=0; sudo -u flowwatch /opt/flowwatch/venv/bin/python /opt/flowwatch/scripts/33_alert_dispatcher.py \
-            --test-page --audit-log /tmp/a.jsonl || rc=$?
+          rc=0; sudo flowwatch-test-page || rc=$?
           [ "$rc" = 5 ] || { echo "test page exit $rc, expected 5 (no sink configured)"; exit 1; }
+          echo 'FLOODWATCH_WEBHOOK=http://127.0.0.1:9/dead' | sudo tee -a /etc/flowwatch.env
+          rc=0; sudo flowwatch-test-page || rc=$?
+          [ "$rc" = 4 ] || { echo "test page exit $rc, expected 4 (webhook unreachable)"; exit 1; }
           sudo systemctl kill -s SIGKILL flowwatch
           ok=0
           for i in $(seq 1 60); do

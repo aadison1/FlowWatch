@@ -1,5 +1,9 @@
 # Running FlowWatch for real
 
+> **To put it on a server, follow `docs/go_live.md`** — six steps, one
+> command to deploy (`deploy/push_to_server.sh`), tested on Ubuntu 24.04 in
+> CI. This page is the reference behind it.
+
 One process runs everything: the forecast API, the dashboard (at `/app/`),
 and the alert dispatcher every 15 minutes, restarting the API if it dies.
 It reads only a **runtime bundle** — never the external drive.

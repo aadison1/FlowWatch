@@ -28,6 +28,22 @@ mkdir -p "$APP/logs" "$APP/bundle/var"
 chown -R flowwatch: "$APP"
 [ -f /etc/flowwatch.env ] || install -m 600 "$APP/deploy/flowwatch.env.example" /etc/flowwatch.env
 
+# flowwatch-test-page: one labelled TEST page through whatever /etc/flowwatch.env
+# configures. Exit 0 delivered, 4 a sink failed, 5 nothing configured.
+cat > /usr/local/bin/flowwatch-test-page <<WRAP
+#!/bin/sh
+# KEY=value lines as systemd reads them (values may contain spaces, unquoted)
+if [ -r /etc/flowwatch.env ]; then
+  while IFS= read -r line; do
+    case "\$line" in ''|\#*) continue ;; esac
+    export "\${line%%=*}=\${line#*=}"
+  done < /etc/flowwatch.env
+fi
+exec runuser -u flowwatch -- $APP/venv/bin/python $APP/scripts/33_alert_dispatcher.py \\
+  --test-page --audit-log $APP/bundle/var/alerts.jsonl "\$@"
+WRAP
+chmod 755 /usr/local/bin/flowwatch-test-page
+
 cat > /etc/systemd/system/flowwatch.service <<UNIT
 [Unit]
 Description=FlowWatch flood forecasts, dashboard and paging
