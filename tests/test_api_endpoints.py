@@ -869,3 +869,19 @@ def test_a_dark_upstream_gauge_cannot_raise_a_wave(api_module, monkeypatch):
              "_up1_raw_height": 37.5, "_up1_raw_rise_3h": 20.0}
     assert api_module.upstream_wave("00000001", {**feats, "_up1_age_min": 40})
     assert api_module.upstream_wave("00000001", {**feats, "_up1_age_min": 240}) is None
+
+
+def test_an_nws_forecast_issued_after_the_clock_is_not_shown(api_module, monkeypatch):
+    from datetime import datetime
+    sid = next(iter(api_module.STAGES))
+    monkeypatch.setattr(api_module, "NWS_POINTS", {sid: {"lid": "TEST2", "name": "Test"}})
+    monkeypatch.setattr(api_module, "_NWS_CACHE", {})
+    monkeypatch.setattr(api_module, "_utcnow", lambda: datetime(2025, 7, 4, 12, 0))   # a replay of 2025
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"issuedTime": "2026-10-16T07:49:00Z",
+                                "data": [{"validTime": "2026-10-16T18:00:00Z", "primary": 17.0}]}
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: R())
+    assert api_module.nws_river_forecast(sid) is None

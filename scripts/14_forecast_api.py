@@ -3577,8 +3577,10 @@ def nws_river_forecast(station_id: str) -> Optional[Dict[str, Any]]:
         pts = [(_parse_usgs_dt(x.get("validTime")), x.get("primary")) for x in d.get("data") or []]
         pts = [(t, float(v)) for t, v in pts if t is not None and v is not None and float(v) > -900]
         clock = _utcnow().replace(tzinfo=None)
-        if issued and pts and (clock - issued).total_seconds() / 3600 <= NWS_FORECAST_MAX_AGE_H \
-                and pts[-1][0] >= clock:
+        age_h = (clock - issued).total_seconds() / 3600 if issued else None
+        # issued in the future relative to the clock = not a forecast for now
+        # (a replay of a past flood, or a clock fault): never shown
+        if issued and pts and -1 <= age_h <= NWS_FORECAST_MAX_AGE_H and pts[-1][0] >= clock:
             ahead = [(t, v) for t, v in pts if t >= clock - timedelta(hours=6)]
             t_c, v_c = max(ahead, key=lambda p: p[1])
             result = {"lid": pt["lid"], "name": pt["name"],

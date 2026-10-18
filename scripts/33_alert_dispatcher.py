@@ -344,8 +344,9 @@ def human_text(event: dict) -> str:
     is set; nothing points at localhost.
     """
     test = event.get("kind") == "TEST"
+    word = {"HIGH": " (moderate flood)", "CRITICAL": " (major flood)"}.get(event.get("severity"), "")
     lines = [f"[TEST] {event['station_name']}" if test else
-             f"[{event['kind']}] {event['severity']} — {event['station_name']} ({event['station_id']})",
+             f"[{event['kind']}] {event['severity']}{word} — {event['station_name']} ({event['station_id']})",
              event["message"]]
     if event.get("flood_probability_pct") is not None:
         lines.append(f"Chance of flooding at the stage named: {event['flood_probability_pct']:.0f}%")
@@ -667,6 +668,9 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
                 low_confidence=False, probability=None, upstream=None):
     name = (detail or {}).get("station_name") or sid
     lead = "now" if horizon == 0 else f"in {horizon}h"
+    cat = "major" if severity == "CRITICAL" else "moderate"          # NWS's words for HIGH / CRITICAL
+    now_ft = (detail or {}).get("current_height_ft")
+    stage_ft = (detail or {}).get("major_stage_ft" if cat == "major" else "moderate_stage_ft")
     # T+h counts from the newest reading, which reaches USGS about an hour
     # after it is taken (scripts/73) — so say WHEN, not just "in 3h", or the
     # reader adds the delay twice. The forecast's own valid time carries it.
@@ -709,6 +713,29 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
             "NEW":        f"{probability:.0f}% chance of {stage} flooding {lead} at {name}.{caveat}",
             "ESCALATION": f"Now {probability:.0f}% chance of {stage} flooding {lead} at {name}.{caveat}",
         }
+    elif horizon == 0 and isinstance(now_ft, (int, float)) and stage_ft is not None and now_ft >= stage_ft:
+        # Already flooding at the level named: say what the gauge reads against
+        # the official stage, not "HIGH flooding forecast now (96% confidence)".
+        msgs = {
+            "NEW":        f"{name} is in {cat} flooding now: {now_ft:.1f} ft "
+                          f"({cat} stage {stage_ft:.1f} ft).{caveat}",
+            "ESCALATION": f"{name} is now in {cat} flooding: {now_ft:.1f} ft "
+                          f"({cat} stage {stage_ft:.1f} ft).{caveat}",
+        }
+    elif horizon == 0 and isinstance(now_ft, (int, float)) and stage_ft is not None:
+        # The river is flooding, but the level named comes from the forecast
+        # (Hunt 2025: in moderate flooding at 18.4 ft, forecast to pass its
+        # 22 ft major stage) — never say it is there already.
+        now_cat = {"CRITICAL": "major", "HIGH": "moderate", "MODERATE": "minor"}.get(
+            (detail or {}).get("current_severity") or "", "")
+        where = f"in {now_cat} flooding at {now_ft:.1f} ft" if now_cat else f"at {now_ft:.1f} ft"
+        chance = f": {probability:.0f}% chance" if probability is not None else ""
+        msgs = {
+            "NEW":        f"{name} is {where} and forecast to reach {cat} flooding "
+                          f"({cat} stage {stage_ft:.1f} ft){chance}.{caveat}",
+            "ESCALATION": f"{name} is {where} and now forecast to reach {cat} flooding "
+                          f"({cat} stage {stage_ft:.1f} ft){chance}.{caveat}",
+        }
     else:
         msgs = {
             "NEW":        f"{severity} flooding forecast {lead} at {name} ({conf_txt}).{caveat}",
@@ -726,9 +753,15 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
                           f"has not caught it; expect rising water within hours.{caveat}",
             "ESCALATION": f"FLOOD WAVE UPSTREAM of {name}: {up}.{caveat}",
         }
+    reading = (f" The gauge reads {now_ft:.1f} ft"
+               + (f" ({cat} stage {stage_ft:.1f} ft)." if stage_ft is not None else ".")
+               if isinstance(now_ft, (int, float)) else "")
+    minor_ft = (detail or {}).get("minor_stage_ft")
+    back = (f" It reads {now_ft:.1f} ft, below its minor flood stage ({minor_ft:.1f} ft)."
+            if isinstance(now_ft, (int, float)) and isinstance(minor_ft, (int, float)) else "")
     msgs.update({
-        "REMINDER":   f"Still {severity} at {name} ({conf_txt}) — episode ongoing.{caveat}",
-        "ALL_CLEAR":  f"{name} has dropped below alert threshold.{extra}",
+        "REMINDER":   f"Still a {cat}-flood alert at {name} — episode ongoing.{reading}{caveat}",
+        "ALL_CLEAR":  f"All clear at {name}: the forecast has dropped below the alert threshold.{back}{extra}",
     })
     return {
         "kind": kind,

@@ -624,7 +624,7 @@ def test_chat_webhooks_get_readable_text_and_cad_gets_the_full_event(monkeypatch
     e = d.build_event("NEW", "08057200", {"station_name": "White Rk Ck"}, 3, "HIGH", None, {}, probability=34.0)
     monkeypatch.setenv("FLOODWATCH_PUBLIC_URL", "https://flowwatch.example/")
     text = _j.loads(d.webhook_body(e, "text"))["text"]
-    assert text.startswith("[NEW] HIGH — White Rk Ck (08057200)")
+    assert text.startswith("[NEW] HIGH (moderate flood) — White Rk Ck (08057200)")
     assert "34%" in text and "https://flowwatch.example/app/" in text and "localhost" not in text
     assert _j.loads(d.webhook_body(e, "json"))["kind"] == "NEW"
 
@@ -745,3 +745,24 @@ def test_reminders_go_daily_after_the_first_day():
     assert d.decide(ep, HIGH, day2, 6.0) == "SILENT"           # 7 h since the last: not yet, after day 1
     ep["last_notified_utc"] = d.iso(day2 - timedelta(hours=24))
     assert d.decide(ep, HIGH, day2, 6.0) == "REMINDER"
+
+
+def test_pages_about_a_river_already_in_flood_say_what_it_reads():
+    det = {"station_name": "Guadalupe Rv at Hunt, TX", "current_height_ft": 13.03,
+           "moderate_stage_ft": 12.0, "major_stage_ft": 20.0, "minor_stage_ft": 10.0}
+    e = d.build_event("NEW", "08165500", det, 0, "HIGH", 96.0, {})
+    assert e["message"] == "Guadalupe Rv at Hunt, TX is in moderate flooding now: 13.0 ft (moderate stage 12.0 ft)."
+    e = d.build_event("ESCALATION", "08165500", {**det, "current_height_ft": 21.4}, 0, "CRITICAL", 50.0, {})
+    assert "now in major flooding: 21.4 ft (major stage 20.0 ft)" in e["message"]
+    e = d.build_event("REMINDER", "08165500", det, 0, "HIGH", 96.0, {})
+    assert e["message"].startswith("Still a moderate-flood alert at Guadalupe Rv at Hunt, TX") and "13.0 ft" in e["message"]
+    e = d.build_event("ALL_CLEAR", "08165500", {**det, "current_height_ft": 8.2}, 0, "HIGH", None, {})
+    assert "below its minor flood stage (10.0 ft)" in e["message"]
+
+
+def test_a_page_never_says_a_river_is_in_major_flooding_before_it_is():
+    det = {"station_name": "Hunt", "current_height_ft": 18.4, "current_severity": "HIGH",
+           "moderate_stage_ft": 12.0, "major_stage_ft": 22.0}
+    m = d.build_event("ESCALATION", "x", det, 0, "CRITICAL", 50.0, {}, probability=50.0)["message"]
+    assert "now in major flooding" not in m
+    assert m == "Hunt is in moderate flooding at 18.4 ft and now forecast to reach major flooding (major stage 22.0 ft): 50% chance."

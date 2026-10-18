@@ -82,6 +82,7 @@ def main() -> int:
     start, end = datetime.fromisoformat(args.start), datetime.fromisoformat(args.end)
     lp = lpf.LivePath()
     api, disp = lp.api, lp.disp
+    api.nws_river_forecast = lambda sid: None      # NWS's archive is not replayed; never today's forecast
     raw = {}
     for sid in targets:
         raw.update(lp.fetch(sid, start - timedelta(hours=50), end + timedelta(hours=1)))

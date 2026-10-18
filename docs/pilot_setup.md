@@ -19,7 +19,7 @@ official NWS flood stages — not one per forecast run. An episode can produce:
 
 A real page reads:
 
-> [NEW] HIGH — White Rk Ck at Greenville Ave, Dallas, TX (08057200)
+> [NEW] HIGH (moderate flood) — White Rk Ck at Greenville Ave, Dallas, TX (08057200)
 > 34% chance of moderate flooding by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading) at White Rk Ck at Greenville Ave, Dallas, TX.
 > Chance of flooding at the stage named: 34%
 
