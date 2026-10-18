@@ -110,8 +110,15 @@ and uses forecast rainfall; this model does neither at a gauge with no
 upstream input (below). First seen live on 16 Oct 2026 at the Pease River
 near Vernon: NWS forecast a 17.0 ft (moderate) crest, this model a flat
 14.7 ft; the river crested at 15.07 ft, minor flooding, and NWS revised to
-15.4 ft. One event: NWS was high this time, and it will be right where this
-model is blind — the reason to show both.
+15.4 ft. Beaver Ck near Electra, the same day: NWS warned of minor
+flooding Saturday to Monday; the creek crested at 23.58 ft on Friday
+evening, 0.4 ft under its 24.0 ft minor stage, and fell. Over the two
+days logged (every 15 min, `logs/live_event_20261016.jsonl`) this model's
+6-hour forecasts were off by 0.33 ft at Beaver Ck and 0.36 ft at the Pease
+on average, against 1.26 and 0.92 ft for "the river stays where it is";
+at 18:00 UTC it put Beaver Ck's crest at 23.6–23.7 ft. Two rivers, one
+weather system: NWS was high both times here, and it will be right where
+this model is blind — the reason to show both.
 
 **44% of official gauges see no upstream gauge.** 161 of the 366
 official-stage gauges have no upstream gauge in the training layout
