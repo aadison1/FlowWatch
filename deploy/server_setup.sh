@@ -20,6 +20,13 @@ apt-get install -yq python3 python3-venv libgomp1 tzdata curl >/dev/null
 python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" || {
   echo "Python $(python3 -V) is too old: the pinned numpy/scikit-learn need 3.11+ (use Ubuntu 24.04)"; exit 1; }
 
+# 1 GB droplets ship with no swap; the service peaks at ~560 MB, so a sweep
+# plus an apt run could OOM-kill it. A 1 GB swapfile is cheap insurance.
+if [ "$(swapon --show --noheadings | wc -l)" -eq 0 ] && [ ! -e /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile \
+    && echo '/swapfile none swap sw 0 0' >> /etc/fstab && echo "added a 1 GB swapfile"
+fi
+
 id flowwatch >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /usr/sbin/nologin flowwatch
 [ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
