@@ -155,3 +155,10 @@ jobs:
           [ "$ok" = 1 ] || { echo "did not come back after a kill"; exit 1; }
           sudo sh /opt/flowwatch/deploy/server_setup.sh   # re-run (an update) is idempotent
 
+      - name: The HTTPS path (Caddy; 'localhost' gets Caddy's local CA, no DNS needed)
+        run: |
+          sudo FLOWWATCH_DOMAIN=localhost sh /opt/flowwatch/deploy/server_setup.sh
+          for i in $(seq 1 30); do curl -ksf https://localhost/health >/dev/null && break; sleep 2; done
+          curl -ksf https://localhost/health \
+            | python3 -c "import json,sys; assert json.load(sys.stdin)['model_loaded']"
+
