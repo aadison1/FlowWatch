@@ -82,7 +82,9 @@ support the horizon. Details in
   (`scripts/83`). It found and fixed an all-clear 15 minutes before Comfort
   flooded, a dark gauge paging a dry river for a day, the reliable-horizon
   gate off in county mode, and 232 pages in 24 days on one slow flood (now
-  68). `docs/nws_baseline_comparison.md` §5z′.
+  68). Harvey also showed a gauge going dark at a high river paged nobody;
+  it now sends one "gauge not reporting" notice (Buffalo Bayou: 7½ h before
+  it reported again at 41.9 ft). `docs/nws_baseline_comparison.md` §5z′.
 - **Ready for USGS's feed change:** the legacy gauge feed is retired in
   Q1 2027. The API already reads the replacement and fails over to it
   per request, each gauge pinned to the same sensor (`scripts/75`).

@@ -2337,14 +2337,23 @@ alarm rate). **232 → 68**, first pages unchanged.
 
 **Hurricane Harvey, Buffalo and Brays Bayous, 25 Aug – 2 Sep 2017**
 (in-sample; a test of the paging loop, not of the forecast): 46 pages in 8
-days at five gauges. It shows a limitation, not fixed: **a gauge that goes
-dark while no episode is open pages nothing.** Buffalo Bayou at Houston was
-cleared at 20:30 UTC on the 27th (27.7 ft, below minor, reading 45 min old),
-went dark half an hour later, and rose to 41.9 ft unseen; the next page was
-"in major flooding now" when it reported again at 06:00. Paging on outages
-would catch it, but gauges go dark often for equipment reasons and its false
-alarm cost is unmeasured; the dashboard marks such a gauge OUTAGE. Added the
-same day: no all-clear is ever issued from a STALE or OUTAGE gauge.
+days at five gauges. It showed a limitation: **a gauge that goes dark while
+no episode is open paged nothing.** Buffalo Bayou at Houston was cleared at
+20:30 UTC on the 27th (27.7 ft, below minor, reading 45 min old), went dark
+half an hour later, and rose to 41.9 ft unseen; the next page was "in major
+flooding now" when it reported again at 06:00. Added the same day: no
+all-clear is ever issued from a STALE or OUTAGE gauge, and a **`GAUGE_DARK`
+notice** — once per outage, at an official gauge whose last reading was at
+or above action stage, with no episode open. Re-run: one extra message,
+every other page identical — *"GAUGE NOT REPORTING: Buffalo Bayou at
+Houston, TX went quiet at or above its action stage, last reading 27.9 ft
+195 min ago. FlowWatch cannot see this river until it reports again"* at
+23:15, 7½ h before the 41.9 ft page. It fires when the gauge turns STALE
+(3 h after the last reading), not sooner: readings 1–3 h old are routine.
+Its cost on ordinary days, from 3.9 days of live snapshots: official gauges
+went dark 9 times at 7 gauges, none at or above action stage — so zero
+notices. It is an operational notice, not a flood call, and counts in no
+false alarm rate. `logs/dress_rehearsal_harvey2017.json`.
 
 With all the fixes: Kerr 13 pages in 42 h (one episode per gauge,
 escalations as the water arrived, all-clears as each river left flood),

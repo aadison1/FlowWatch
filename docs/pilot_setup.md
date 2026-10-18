@@ -15,6 +15,7 @@ official NWS flood stages — not one per forecast run. An episode can produce:
 | `ESCALATION` | the same episode gets worse than it has been so far (HIGH → CRITICAL) |
 | `REMINDER` | still ongoing: every 6 hours for the first day, then once a day |
 | `ALL_CLEAR` | the forecast has been below threshold for 2 hours **and** the river reads below its minor flood stage — and, if an upstream flood wave triggered the page, at least 6 h after the wave was last seen |
+| `GAUGE_DARK` | an official gauge stopped reporting while the river was at or above action stage, with no flood alert open there: "GAUGE NOT REPORTING … FlowWatch cannot see this river until it reports again." Once per outage. Not a flood forecast — check NWS and local observers |
 | `TEST` | only when someone sends a test page (below) |
 
 A real page reads:

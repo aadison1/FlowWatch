@@ -233,7 +233,7 @@ def candidates(sweep: dict, args, min_code: int) -> list:
     return out
 
 
-def collect_direct(args, min_code: int) -> list:
+def collect_direct(args, min_code: int, everything: list | None = None) -> list:
     """
     Per-county live forecasts, computed on demand.
 
@@ -261,6 +261,8 @@ def collect_direct(args, min_code: int) -> list:
             sid = st.get("station_id")
             if not sid:
                 continue
+            if everything is not None:
+                everything.append({**st, "county_code": st.get("county_code") or fips})
             if args.official_only and st.get("threshold_confidence") != "official":
                 continue
             # paging_horizon, as the statewide path uses: until 2026-10-18 this
@@ -346,6 +348,8 @@ def human_text(event: dict) -> str:
     test = event.get("kind") == "TEST"
     word = {"HIGH": " (moderate flood)", "CRITICAL": " (major flood)"}.get(event.get("severity"), "")
     lines = [f"[TEST] {event['station_name']}" if test else
+             f"[GAUGE NOT REPORTING] {event['station_name']} ({event['station_id']})"
+             if event.get("kind") == "GAUGE_DARK" else
              f"[{event['kind']}] {event['severity']}{word} — {event['station_name']} ({event['station_id']})",
              event["message"]]
     if event.get("flood_probability_pct") is not None:
@@ -405,7 +409,8 @@ def sink_email(event: dict, to_addr: str) -> bool:
     sender = os.environ.get("FLOODWATCH_SMTP_FROM", user or "flowwatch@localhost")
 
     m = EmailMessage()
-    m["Subject"] = f"[{event['kind']}] {event['severity']} — {event['station_name']}"
+    m["Subject"] = (f"[GAUGE NOT REPORTING] {event['station_name']}" if event["kind"] == "GAUGE_DARK"
+                    else f"[{event['kind']}] {event['severity']} — {event['station_name']}")
     m["From"], m["To"] = sender, to_addr
     m.set_content(human_text(event) + "\n\n--- machine-readable payload (TX-FloodForecast-1.0) ---\n"
                   + json.dumps(event["payload"], indent=2))
@@ -759,6 +764,16 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
     minor_ft = (detail or {}).get("minor_stage_ft")
     back = (f" It reads {now_ft:.1f} ft, below its minor flood stage ({minor_ft:.1f} ft)."
             if isinstance(now_ft, (int, float)) and isinstance(minor_ft, (int, float)) else "")
+    level = {"LOW": "at or above its action stage", "MODERATE": "in minor flooding",
+             "HIGH": "in moderate flooding", "CRITICAL": "in major flooding"}.get(severity, "high")
+    dq_age = ((detail or {}).get("data_quality") or {}).get("reading_age_minutes")
+    rising = (" and rising" if ((detail or {}).get("data_quality") or {}).get("gauge_dark_while_rising")
+              or (detail or {}).get("gauge_dark_while_rising") else "")
+    msgs["GAUGE_DARK"] = (
+        f"GAUGE NOT REPORTING: {name} went quiet {level}{rising}"
+        + (f", last reading {now_ft:.1f} ft" if isinstance(now_ft, (int, float)) else "")
+        + (f" {dq_age:.0f} min ago" if isinstance(dq_age, (int, float)) else "")
+        + ". FlowWatch cannot see this river until it reports again — check NWS and local observers.")
     msgs.update({
         "REMINDER":   f"Still a {cat}-flood alert at {name} — episode ongoing.{reading}{caveat}",
         "ALL_CLEAR":  f"All clear at {name}: the forecast has dropped below the alert threshold.{back}{extra}",
@@ -868,6 +883,9 @@ def main():
     # unseen time (scripts/80 --clear-polls, §5y): no change to warning or
     # false alarm rate, fewer messages; the lower Trinity rehearsal showed what
     # the fewer messages were — NEW / ALL_CLEAR pairs every hour or two.
+    ap.add_argument("--no-dark-gauge-notice", dest="dark_gauge_notice", action="store_false", default=True,
+                    help="do not send GAUGE_DARK when an official gauge stops reporting at/above "
+                         "action stage with no episode open (docs §5z')")
     ap.add_argument("--clear-polls", type=int, default=8,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
@@ -923,8 +941,9 @@ def main():
         return 5
 
     polled_counties, failed_counties = None, set()
+    seen_stations: list = []                 # every gauge looked at this cycle (dark-gauge notices)
     if direct:
-        cands, polled_counties, failed_counties = collect_direct(args, min_code)
+        cands, polled_counties, failed_counties = collect_direct(args, min_code, seen_stations)
         print(f"  {len(polled_counties)}/{len(args.counties)} county(ies) polled "
               f"live, {len(cands)} station(s) at/above {args.min_severity}\n")
     else:
@@ -964,6 +983,7 @@ def main():
                 return 4
 
         cands = candidates(sweep, args, min_code)
+        seen_stations = [{"station_id": k, **v} for k, v in (sweep.get("stations") or {}).items()]
         print(f"  {sweep.get('station_count', 0)} stations scanned, "
               f"{len(cands)} at/above {args.min_severity}\n")
 
@@ -1074,6 +1094,40 @@ def main():
     for sid in list(pending):
         if sid not in seen and was_checked(pending[sid], polled_counties):
             del pending[sid]
+
+    # ── a gauge gone dark while the river is up ───────────────
+    # Harvey dress rehearsal (scripts/83): Buffalo Bayou at Houston went dark
+    # with no episode open and rose from 27.7 to 41.9 ft unseen; the first
+    # page came when it reported again. One notice per outage, only at an
+    # official gauge whose last reading was at/above action stage and with no
+    # flood episode open (an open one's reminders already carry the warning).
+    # Not a flood claim — "we cannot see this river while it is high". Quiet
+    # days, 3.9 days of live snapshots: 9 official outages, none at action.
+    dark = state.setdefault("dark", {})
+    if getattr(args, "dark_gauge_notice", True):
+        for st in seen_stations:
+            sid = st.get("station_id")
+            if not sid or (args.official_only and st.get("threshold_confidence") != "official"):
+                continue
+            if args.counties and (st.get("county_code") or "") not in args.counties:
+                continue
+            status = st.get("data_status") or (st.get("data_quality") or {}).get("status")
+            if status not in ("STALE", "OUTAGE"):
+                dark.pop(sid, None)                  # reporting again: forget the outage
+                continue
+            if sid in dark or sid in episodes:
+                continue
+            if SEV_CODE.get(st.get("current_severity") or "NONE", 0) < SEV_CODE["LOW"]:
+                continue
+            detail = enrich(sid) or st
+            delivered, recorded = dispatch(
+                build_event("GAUGE_DARK", sid, detail, 0, st.get("current_severity") or "LOW",
+                            None, {}), args)
+            undelivered += not delivered
+            unrecorded += not recorded
+            if delivered:
+                dark[sid] = iso(now)
+                fired += 1
 
     # ── clears ────────────────────────────────────────────────
     for sid in list(episodes):

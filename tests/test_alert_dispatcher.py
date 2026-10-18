@@ -851,3 +851,84 @@ def test_no_all_clear_from_a_dark_gauge(tmp_path, monkeypatch):
         sent.clear()
         assert d.main() == 0
         assert [e["kind"] for e in sent] == expect, status
+
+
+def _dark_run(tmp_path, monkeypatch, stations, t, extra=(), detail=None):
+    sent = []
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
+
+    def fake(path, timeout=None):
+        if path.startswith("/forecast/statewide"):
+            return {"age_seconds": 60, "station_count": len(stations), "stations": stations}
+        if path.startswith("/counties/"):
+            return {"stations": [{"station_id": k, **v} for k, v in stations.items()]}
+        sid = path.split("/")[2].split("?")[0]
+        return detail or {**stations[sid], "station_id": sid, "station_name": "Buffalo Bayou at Houston"}
+    monkeypatch.setattr(d, "get_json", fake)
+    monkeypatch.setattr(d, "utcnow", lambda: t)
+    monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"),
+                                     "--audit-log", str(tmp_path / "a.jsonl"), *extra])
+    assert d.main() == 0
+    return [e["kind"] for e in sent], sent
+
+
+def test_gauge_dark_at_action_stage_notifies_once_per_outage(tmp_path, monkeypatch):
+    """Harvey rehearsal: Buffalo Bayou went dark with no episode open and rose unseen."""
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2017, 8, 27, tzinfo=timezone.utc)
+    quiet = [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]
+    st = {"threshold_confidence": "official", "county_code": "48201", "current_severity": "LOW",
+          "current_height_ft": 27.7, "hourly": quiet}
+    dark = {"08074000": {**st, "data_status": "OUTAGE"}}
+    back = {"08074000": {**st, "data_status": "OK"}}
+    kinds, sent = _dark_run(tmp_path, monkeypatch, dark, t0)
+    assert kinds == ["GAUGE_DARK"]
+    assert "27.7 ft" in sent[0]["message"] and "cannot see this river" in sent[0]["message"]
+    assert d.human_text(sent[0]).startswith("[GAUGE NOT REPORTING] Buffalo Bayou")
+    assert _dark_run(tmp_path, monkeypatch, dark, t0 + timedelta(minutes=15))[0] == []      # once per outage
+    assert _dark_run(tmp_path, monkeypatch, back, t0 + timedelta(minutes=30))[0] == []      # back: silent
+    assert _dark_run(tmp_path, monkeypatch, dark, t0 + timedelta(minutes=45))[0] == ["GAUGE_DARK"]  # new outage
+
+
+def test_gauge_dark_is_narrow(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2017, 8, 27, tzinfo=timezone.utc)
+    quiet = [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]
+    base = {"threshold_confidence": "official", "county_code": "48201", "current_severity": "LOW",
+            "current_height_ft": 27.7, "hourly": quiet, "data_status": "STALE"}
+    cases = {
+        "below action": {**base, "current_severity": "NONE"},
+        "estimated stage": {**base, "threshold_confidence": "estimated"},
+        "reporting": {**base, "data_status": "DEGRADED"},
+    }
+    for label, st in cases.items():
+        (tmp_path / "s.json").unlink(missing_ok=True)
+        assert _dark_run(tmp_path, monkeypatch, {"08074000": st}, t0)[0] == [], label
+    (tmp_path / "s.json").unlink(missing_ok=True)
+    assert _dark_run(tmp_path, monkeypatch, {"08074000": base}, t0, ["--no-dark-gauge-notice"])[0] == []
+
+
+def test_gauge_dark_not_sent_while_an_episode_is_open(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2017, 8, 27, tzinfo=timezone.utc)
+    ep = {"severity": "HIGH", "peak_severity": "HIGH", "started_utc": d.iso(t0), "last_seen_utc": d.iso(t0),
+          "last_notified_utc": d.iso(t0), "notify_count": 1, "quiet_polls": 0, "county": "48201"}
+    d.save_state(tmp_path / "s.json", {"episodes": {"08074000": ep}, "pending": {}})
+    st = {"threshold_confidence": "official", "county_code": "48201", "current_severity": "HIGH",
+          "current_height_ft": 38.0, "data_status": "OUTAGE",
+          "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08074000": st}, t0)
+    assert "GAUGE_DARK" not in kinds
+
+
+def test_gauge_dark_in_county_mode(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2017, 8, 27, tzinfo=timezone.utc)
+    st = {"threshold_confidence": "official", "county_code": "48201", "current_severity": "MODERATE",
+          "current_height_ft": 30.1, "data_quality": {"status": "OUTAGE"},
+          "hourly_forecast": [{"horizon_hours": 1, "severity_code": 0,
+                               "flood_probability": {"moderate": 0.0, "major": 0.0}}]}
+    kinds, sent = _dark_run(tmp_path, monkeypatch, {"08074000": st}, t0, ["--counties", "48201"])
+    assert kinds == ["GAUGE_DARK"] and "in minor flooding" in sent[0]["message"]
+    (tmp_path / "s.json").unlink()
+    assert _dark_run(tmp_path, monkeypatch, {"08074000": st}, t0, ["--counties", "48113"])[0] == []
