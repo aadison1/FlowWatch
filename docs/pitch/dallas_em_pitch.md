@@ -240,7 +240,7 @@ The threshold is a dial you set, not a model result: live, raising it from 20% t
 |---|---|---|
 | Median 3 h of warning live against NWS's 11.8 h; gauge data is already ~40 min old when it arrives. | Wimberley and Hunt get no warning, and a rainfall forecast was tested and doesn't change that. | 13 of Dallas's 18 gauges have no NWS stage. They are marked "estimated" and never page. |
 | **Never paged a real EM** | **No SMS or escalation** | **Not hosted yet** |
-| No official gauge has reached moderate flooding while it has been running. | Pages go to email or a webhook today. | It runs on a laptop. A pilot needs a $5–7/month server; the container builds and boots in CI. |
+| No official gauge has reached moderate flooding while it has been running. | Pages go to email or a webhook today. | It runs on a laptop. A pilot needs a ~$6/month server; deploying to one is a single command, tested on a fresh server in CI. |
 
 > *Footer:* A student project, built and tested since July 2026. Every number here is reproducible from the code.
 
