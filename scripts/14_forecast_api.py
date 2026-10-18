@@ -3609,7 +3609,7 @@ def _live_forecast_uncached(station_id: str, model: str):
     try:
         fc = run_forecast(reading, prebuilt_feats=prebuilt_feats, model_choice=model,
                           data_quality=assess_live_reading(live))
-        return {
+        out = {
             "data_source": "USGS NWIS Live",
             "fetched_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
             **fc.model_dump(),
@@ -3617,6 +3617,11 @@ def _live_forecast_uncached(station_id: str, model: str):
             # point and one is current; None otherwise (scripts/81)
             "nws_river_forecast": nws_river_forecast(station_id),
         }
+        # and inside the EM payload, which is all a CAD/EOC system ingests —
+        # only here, on /live, so a statewide sweep never calls NWPS 347 times
+        if isinstance(out.get("emergency_services_payload"), dict):
+            out["emergency_services_payload"]["nws_river_forecast"] = out["nws_river_forecast"]
+        return out
     except HTTPException:
         # A deliberate status (e.g. the 422 for a gauge outside the model's
         # trained range) must not be relabelled as an internal error by the

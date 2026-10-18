@@ -837,3 +837,22 @@ def test_nws_river_forecast_is_shown_only_when_current(api_module, monkeypatch):
     monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("down")))
     assert api_module.nws_river_forecast(sid) is None
     assert api_module.nws_river_forecast("not-a-forecast-point") is None
+
+
+
+def test_live_carries_the_nws_forecast_at_top_level_and_inside_the_em_payload(api_module, monkeypatch):
+    from datetime import datetime, timedelta
+    sid = next(iter(api_module.STAGES))
+    t0 = datetime(2026, 10, 16, 11, 0)
+    vals = [{"value": str(5.0 + i / 1000), "dateTime": (t0 - timedelta(minutes=15 * (191 - i))).strftime(
+        "%Y-%m-%dT%H:%M:%S.000+00:00")} for i in range(192)]
+    parsed = api_module._parse_usgs_timeseries({"values": [{"value": vals}], "sourceInfo": {
+        "geoLocation": {"geogLocation": {"latitude": 32.8, "longitude": -96.8}}}})
+    monkeypatch.setattr(api_module, "fetch_live_usgs", lambda s: {"station_id": s, **parsed})
+    monkeypatch.setattr(api_module, "fetch_live_usgs_batch_cached", lambda ids: {})
+    monkeypatch.setattr(api_module, "_utcnow", lambda: t0 + timedelta(minutes=20))
+    nws = {"lid": "TEST2", "crest_ft": 17.0, "crest_utc": "2026-10-16T18:00:00Z"}
+    monkeypatch.setattr(api_module, "nws_river_forecast", lambda s: nws)
+    out = api_module._live_forecast_uncached(sid, "xgboost")
+    assert out["nws_river_forecast"] == nws
+    assert out["emergency_services_payload"]["nws_river_forecast"] == nws

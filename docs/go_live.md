@@ -24,7 +24,7 @@ deploy/push_to_server.sh root@SERVER_IP                         # http://SERVER_
 deploy/push_to_server.sh root@SERVER_IP flowwatch.example.org   # https://flowwatch.example.org/app/
 ```
 
-Without a domain, open port 8001 in the provider's firewall. The same
+A sudo user (e.g. `ubuntu@SERVER_IP`) works as well as root. Without a domain, open port 8001 in the provider's firewall. The same
 command updates a running server later; alert state and logs are kept.
 
 ## 3. Say where pages go (5 min)
