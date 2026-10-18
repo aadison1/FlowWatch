@@ -14,7 +14,7 @@ official NWS flood stages — not one per forecast run. An episode can produce:
 | `NEW` | a gauge's forecast reaches a 20% chance of moderate flooding (major: CRITICAL), or an official gauge upstream is in moderate flooding and rising fast |
 | `ESCALATION` | the same episode gets worse (HIGH → CRITICAL) |
 | `REMINDER` | still ongoing after 6 hours |
-| `ALL_CLEAR` | below threshold for two consecutive 15-minute checks |
+| `ALL_CLEAR` | the forecast has been below threshold for two consecutive 15-minute checks **and** the river reads below its minor flood stage — and, if an upstream flood wave triggered the page, at least 6 h after the wave was last seen |
 | `TEST` | only when someone sends a test page (below) |
 
 A real page reads:
