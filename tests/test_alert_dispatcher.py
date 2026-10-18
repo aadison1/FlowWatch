@@ -706,3 +706,26 @@ def test_an_upstream_wave_all_clear_waits_for_the_water():
     assert not d.wave_still_travelling(ep, t + timedelta(hours=6, minutes=15), 6)
     assert not d.wave_still_travelling({"wave_seen_utc": None}, t, 6)          # forecast-only episode
     assert not d.wave_still_travelling(ep, t + timedelta(hours=1), 0)           # switched off
+
+
+def test_county_mode_applies_the_reliable_horizon_gate_too(monkeypatch):
+    """--counties (the Dallas pilot setup) once bypassed the gate the statewide path applies."""
+    st = _quiet_station()
+    st["hourly"][5].update(severity_code=3, p_mod=0.6)          # only T+6h trips
+    st["max_reliable_horizon_h"] = 4                             # this gauge is reliable to +4 h
+    st["station_id"] = "08057000"
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: {"stations": [st]})
+    monkeypatch.setattr(d, "ALERT_TAU", 0.20)
+    a = _args(counties={"48113"}, timeout_s=5, alert_on="probability", reliable_horizon_gate=True)
+    out, polled, failed = d.collect_direct(a, d.SEV_CODE["HIGH"])
+    assert out == [] and polled == {"48113"}
+    out, _, _ = d.collect_direct(_args(counties={"48113"}, timeout_s=5, alert_on="probability",
+                                       reliable_horizon_gate=False), d.SEV_CODE["HIGH"])
+    assert len(out) == 1                                          # without the gate it would page
+
+
+def test_no_all_clear_while_the_river_is_still_out_of_its_banks():
+    assert d.still_out_of_banks({"current_severity": "MODERATE"})       # minor flooding
+    assert d.still_out_of_banks({"current_severity": "HIGH"})
+    assert not d.still_out_of_banks({"current_severity": "LOW"})        # action stage: may clear
+    assert not d.still_out_of_banks({})                                 # unknown: do not hold

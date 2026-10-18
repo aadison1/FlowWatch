@@ -2308,9 +2308,29 @@ wave at 12:00 (onset 14:45) and escalated to CRITICAL at 15:15; 17 pages in
 42 hours instead of 20. Hunt's 6-hourly reminders continue, correctly, each
 carrying the dark-gauge warning. Remaining noise: Comfort's receding river
 hovered just under its moderate stage and drew one more page and clear
-overnight. The statewide live figures (§5x–§5z) were measured before these
-two changes; both can only remove or merge pages, so 47.5% stands as an
-upper bound. `logs/dress_rehearsal_kerr2025.json`.
+overnight.
+
+**Dallas County, 27 May – 1 June 2024** (`--name dallas2024`, the five
+official gauges, `--counties 48113` as the pilot would run): Elm Fork near
+Carrollton paged 5.5 h before its flood, White Rock Ck 1¼ h before one and
+15 min after the other's onset. It found two more defects:
+
+- **With `--counties`, the reliable-horizon gate was off.** County mode
+  passed the 6-hour maximum where the statewide path applies each gauge's
+  reliable horizon (§5t) — the recommended Dallas configuration would have
+  paged the three Trinity false alarms the gate exists to remove. Fixed.
+- **All-clears while the creek was still out of its banks.** White Rock got
+  an ALL_CLEAR at 87.9 ft, 0.1 ft under its moderate stage, and a NEW page
+  15 minutes later. An episode is now held open until the gauge reads below
+  its minor stage.
+
+With all four fixes: Kerr 15 pages in 42 h (one episode per gauge,
+escalations as the water arrived, all-clears as each river left flood),
+Dallas 11 in five days, no page/clear flapping in either. The statewide live
+figures (§5x–§5z) were measured before these changes; the three dispatcher
+changes can only remove or merge pages, and the county-mode fix applies the
+gate those figures already assumed — so 47.5% stands as an upper bound.
+`logs/dress_rehearsal_kerr2025.json`, `logs/dress_rehearsal_dallas2024.json`.
 
 ---
 

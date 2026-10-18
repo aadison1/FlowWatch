@@ -263,7 +263,10 @@ def collect_direct(args, min_code: int) -> list:
                 continue
             if args.official_only and st.get("threshold_confidence") != "official":
                 continue
-            h, peak = triggering_horizon(st, min_code, args.max_horizon)
+            # paging_horizon, as the statewide path uses: until 2026-10-18 this
+            # passed args.max_horizon, so the reliable-horizon gate (§5t) was
+            # silently off in county mode — the recommended pilot setup
+            h, peak = triggering_horizon(st, min_code, paging_horizon(st, args))
             h, peak, wave = upstream_trigger(st, args, h, peak)
             if h is None:
                 continue
@@ -563,6 +566,17 @@ def held_long_enough(pending: dict | None, c: dict, horizon: int, now: datetime,
     if short <= 0 or c.get("upstream_wave") or horizon < 1 or horizon >= args.confirm_min_horizon:
         return True
     return confirmed(pending, c["peak_code"], horizon, now, short, 1)
+
+
+def still_out_of_banks(detail: dict) -> bool:
+    """
+    True while the gauge's current reading is at or above its minor flood
+    stage (current severity MODERATE or worse in this system's classes).
+    An all-clear is held until then: it can only delay an all-clear or fold a
+    re-page into the open episode, never add a page. Unknown state (no
+    detail) does not hold.
+    """
+    return SEV_CODE.get((detail or {}).get("current_severity") or "NONE", 0) >= SEV_CODE["MODERATE"]
 
 
 def wave_still_travelling(episode: dict, now: datetime, hold_hours: float) -> bool:
@@ -1024,9 +1038,18 @@ def main():
             print(f"    .. {sid} quiet, but its upstream wave was seen at {ep['wave_seen_utc']}; "
                   f"holding the all-clear while the water travels")
             continue
+        detail = enrich(sid) or {}
+        if still_out_of_banks(detail):
+            # Dress rehearsal, Dallas May 2024 (scripts/83): White Rock Ck got
+            # an ALL_CLEAR at 87.9 ft, 0.1 ft under its moderate stage, then a
+            # NEW page 15 minutes later. The forecast had dropped below the
+            # paging threshold; the river had not left its banks.
+            print(f"    .. {sid} quiet, but the river is still at "
+                  f"{detail.get('current_height_ft')} ft ({detail.get('current_severity')}); "
+                  f"holding the all-clear until it drops below minor flood stage")
+            continue
         started = ep.get("started_utc", "?")
         extra = f" Episode ran from {started}, peak {ep.get('peak_severity')}."
-        detail = enrich(sid) or {}
         delivered, recorded = dispatch(
             build_event("ALL_CLEAR", sid, detail, 0,
                         ep.get("peak_severity", "NONE"), None, {}, extra), args)

@@ -21,11 +21,15 @@ Not simulated: the network to USGS (archive instead of live) and rainfall
 rendering and its HTTP delivery are the shipped code.
 
 Usage (bundle + network):
-  python3 scripts/83_dress_rehearsal.py
+  python3 scripts/83_dress_rehearsal.py                       # Kerr County, 4-5 July 2025
+  python3 scripts/83_dress_rehearsal.py --name dallas2024 \
+      --gauges 08057000,08057200,08055500,08061540,08057410 \
+      --start 2024-05-27T00:00 --end 2024-06-01T00:00
 Output:
-  data/dress_rehearsal_kerr2025.json   (falls back to logs/ if data/ is absent)
+  data/dress_rehearsal_<name>.json   (falls back to logs/ if data/ is absent)
 """
 
+import argparse
 import importlib
 import json
 import sys
@@ -67,11 +71,20 @@ def snapshot_entry(api, live: dict) -> dict:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--name", default="kerr2025")
+    ap.add_argument("--gauges", default=",".join(TARGETS))
+    ap.add_argument("--start", default=START.isoformat())
+    ap.add_argument("--end", default=END.isoformat())
+    ap.add_argument("--dispatch-args", default="", help="extra scripts/33 flags, e.g. --counties 48113")
+    args = ap.parse_args()
+    targets = [g.strip() for g in args.gauges.split(",") if g.strip()]
+    start, end = datetime.fromisoformat(args.start), datetime.fromisoformat(args.end)
     lp = lpf.LivePath()
     api, disp = lp.api, lp.disp
     raw = {}
-    for sid in TARGETS:
-        raw.update(lp.fetch(sid, START - timedelta(hours=50), END + timedelta(hours=1)))
+    for sid in targets:
+        raw.update(lp.fetch(sid, start - timedelta(hours=50), end + timedelta(hours=1)))
     prepared = lp._prepare(raw)
     print(f"archive: {len(raw)} gauges ({', '.join(sorted(raw))})", flush=True)
 
@@ -96,6 +109,10 @@ def main() -> int:
     def fake_get_json(path, timeout=None):
         if path.startswith("/forecast/statewide"):
             return served["statewide"]
+        if path.startswith("/counties/") and path.endswith("/forecast"):
+            fips = path.split("/")[2]
+            return {"stations": [v for s, v in served["live"].items()
+                                 if (api.STAGES.get(s) or {}).get("county_code") == fips]}
         if path.startswith("/live/"):
             sid = path.split("/")[2].split("?")[0]
             if sid in served["live"]:
@@ -103,8 +120,8 @@ def main() -> int:
         raise urllib.error.URLError(f"rehearsal: no {path}")
     disp.get_json = fake_get_json
 
-    steps, t, river = [], START, {}
-    while t <= END:
+    steps, t, river = [], start, {}
+    while t <= end:
         cutoff = t - timedelta(minutes=DELAY_MIN)
         api._utcnow = (lambda now=t: now)
         lp.view.clear()
@@ -115,7 +132,7 @@ def main() -> int:
                 if p is not None:
                     lp.view[s] = p
         served["live"] = {}
-        for sid in TARGETS:
+        for sid in targets:
             if sid in lp.view:
                 try:
                     served["live"][sid] = api._live_forecast_uncached(sid, "xgboost")
@@ -128,7 +145,7 @@ def main() -> int:
         disp.utcnow = (lambda now=t: now.replace(tzinfo=timezone.utc))
         before = len(received)
         sys.argv = ["33", "--state", str(work / "state.json"), "--audit-log", str(work / "alerts.jsonl"),
-                    "--webhook", hook, "--webhook-format", "json"]
+                    "--webhook", hook, "--webhook-format", "json"] + args.dispatch_args.split()
         try:
             rc = disp.main()
         except SystemExit as e:
@@ -143,7 +160,7 @@ def main() -> int:
     srv.shutdown()
 
     out_dir = Path("data") if Path("data").is_dir() else Path("logs")
-    out = out_dir / "dress_rehearsal_kerr2025.json"
+    out = out_dir / f"dress_rehearsal_{args.name}.json"
     audit = [json.loads(l) for l in (work / "alerts.jsonl").read_text().splitlines() if l.strip()] \
         if (work / "alerts.jsonl").exists() else []
     out.write_text(json.dumps({"pages_received": received, "audit_log_lines": len(audit),
