@@ -729,3 +729,19 @@ def test_no_all_clear_while_the_river_is_still_out_of_its_banks():
     assert d.still_out_of_banks({"current_severity": "HIGH"})
     assert not d.still_out_of_banks({"current_severity": "LOW"})        # action stage: may clear
     assert not d.still_out_of_banks({})                                 # unknown: do not hold
+
+
+def test_a_river_flipping_at_the_major_stage_escalates_once():
+    """Lower Trinity May 2024 rehearsal: 8 ESCALATIONs a gauge from HIGH <-> CRITICAL flips."""
+    ep = episode("CRITICAL")
+    ep["severity"] = "HIGH"                      # a reminder at HIGH reset the latest level
+    assert d.decide(ep, CRIT, T0 + timedelta(minutes=15), 6.0) == "SILENT"
+
+
+def test_reminders_go_daily_after_the_first_day():
+    ep = episode()
+    day2 = T0 + timedelta(hours=30)
+    ep["last_notified_utc"] = d.iso(day2 - timedelta(hours=7))
+    assert d.decide(ep, HIGH, day2, 6.0) == "SILENT"           # 7 h since the last: not yet, after day 1
+    ep["last_notified_utc"] = d.iso(day2 - timedelta(hours=24))
+    assert d.decide(ep, HIGH, day2, 6.0) == "REMINDER"

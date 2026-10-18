@@ -506,16 +506,36 @@ def decide(episode: dict | None, sev_code: int, now: datetime,
     """
     if episode is None:
         return "NEW"
-    if sev_code > SEV_CODE.get(episode.get("severity", "NONE"), 0):
+    # Escalate past the episode's PEAK, not its latest level: a slow river
+    # hovering at the major stage flips HIGH <-> CRITICAL, and comparing with
+    # the latest level paged a fresh ESCALATION on every flip (lower Trinity,
+    # May 2024 dress rehearsal: 8 a gauge).
+    peak = max(SEV_CODE.get(episode.get("peak_severity") or "NONE", 0),
+               SEV_CODE.get(episode.get("severity") or "NONE", 0))
+    if sev_code > peak:
         return "ESCALATION"
     try:
         last = datetime.strptime(
             episode["last_notified_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (KeyError, ValueError):
         return "REMINDER"     # unparseable timestamp: remind rather than go quiet
-    if now - last >= timedelta(hours=renotify_hours):
+    if now - last >= timedelta(hours=reminder_interval_h(episode, now, renotify_hours)):
         return "REMINDER"
     return "SILENT"
+
+
+def reminder_interval_h(episode: dict, now: datetime, renotify_hours: float) -> float:
+    """
+    Every renotify_hours for an episode's first day, then daily. A weeks-long
+    lowland flood reminded every 6 h is noise: 95 reminders for one gauge in
+    the lower Trinity May 2024 dress rehearsal (scripts/83).
+    """
+    try:
+        started = datetime.strptime(
+            episode["started_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, ValueError):
+        return renotify_hours
+    return renotify_hours if now - started < timedelta(hours=24) else max(renotify_hours, 24.0)
 
 
 def confirmed(pending: dict | None, sev_code: int, horizon: int, now: datetime,
@@ -811,7 +831,11 @@ def main():
     ap.add_argument("--wave-clear-hold-hours", type=float, default=6.0,
                     help="after an upstream wave was last seen, hold the gauge's all-clear "
                          "this long — the water is still travelling (docs §5z+, scripts/83)")
-    ap.add_argument("--clear-polls", type=int, default=2,
+    # 8 polls = 2 h of quiet (was 2 = 30 min, to 2026-10-18). Measured on
+    # unseen time (scripts/80 --clear-polls, §5y): no change to warning or
+    # false alarm rate, fewer messages; the lower Trinity rehearsal showed what
+    # the fewer messages were — NEW / ALL_CLEAR pairs every hour or two.
+    ap.add_argument("--clear-polls", type=int, default=8,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
     ap.add_argument("--webhook-format", choices=["json", "text"],

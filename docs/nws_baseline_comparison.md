@@ -2324,10 +2324,21 @@ Carrollton paged 5.5 h before its flood, White Rock Ck 1¼ h before one and
   15 minutes later. An episode is now held open until the gauge reads below
   its minor stage.
 
-With all four fixes: Kerr 15 pages in 42 h (one episode per gauge,
+**A slow lowland flood, the lower Trinity, 1–25 May 2024** (Romayor,
+Liberty, Moss Bluff — the last the gauge with the most live-only false
+pages, §5z): **232 pages in 24 days**, 180 of them 6-hourly reminders of a
+flood everyone knew about, plus an ESCALATION each time a river hovering at
+its major stage flipped HIGH → CRITICAL (the episode compared with its latest
+level, which a HIGH reminder had reset), plus NEW / ALL_CLEAR pairs every
+hour or two at Romayor. Fixed: escalate only past the episode's peak;
+reminders every 6 h for the first day, then daily; an all-clear after 2 h of
+quiet (`--clear-polls 8`; measured in §5y: no change to warning or false
+alarm rate). **232 → 68**, first pages unchanged.
+
+With all the fixes: Kerr 13 pages in 42 h (one episode per gauge,
 escalations as the water arrived, all-clears as each river left flood),
-Dallas 11 in five days, no page/clear flapping in either. The statewide live
-figures (§5x–§5z) were measured before these changes; the three dispatcher
+Dallas 11 in five days, lower Trinity 68 in 24 days; no flapping. The statewide live
+figures (§5x–§5z) were measured before these changes; the dispatcher
 changes can only remove or merge pages, and the county-mode fix applies the
 gate those figures already assumed — so 47.5% stands as an upper bound.
 `logs/dress_rehearsal_kerr2025.json`, `logs/dress_rehearsal_dallas2024.json`.
