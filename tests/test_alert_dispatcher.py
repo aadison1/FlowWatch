@@ -829,3 +829,25 @@ def test_a_whole_flood_through_main_pages_like_the_rehearsals(tmp_path, monkeypa
     # the all-clear waits for it, then goes at once (the 2 h of quiet are done)
     assert clear["issued_utc"] == (t0 + timedelta(hours=64)).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert 3 <= kinds.count("REMINDER") <= 7                  # 6-hourly on day 1, then daily
+
+
+def test_no_all_clear_from_a_dark_gauge(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    sent = []
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
+    ep = {"severity": "HIGH", "peak_severity": "HIGH", "started_utc": d.iso(t0), "last_seen_utc": d.iso(t0),
+          "last_notified_utc": d.iso(t0), "notify_count": 1, "quiet_polls": 20, "county": "48113"}
+    d.save_state(tmp_path / "s.json", {"episodes": {"08074000": ep}, "pending": {}})
+    quiet = {"station_id": "08074000", "threshold_confidence": "official", "county_code": "48113",
+             "current_severity": "LOW", "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    for status, expect in (("OUTAGE", []), ("OK", ["ALL_CLEAR"])):
+        detail = {**quiet, "station_name": "Buffalo Bayou", "data_quality": {"status": status}}
+        monkeypatch.setattr(d, "get_json", lambda path, timeout=None: (
+            {"age_seconds": 60, "station_count": 1, "stations": {"08074000": quiet}}
+            if path.startswith("/forecast/statewide") else detail))
+        monkeypatch.setattr(d, "utcnow", lambda: t0 + timedelta(hours=6))
+        monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"), "--audit-log", str(tmp_path / "a.jsonl")])
+        sent.clear()
+        assert d.main() == 0
+        assert [e["kind"] for e in sent] == expect, status

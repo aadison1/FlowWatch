@@ -1096,6 +1096,12 @@ def main():
                   f"holding the all-clear while the water travels")
             continue
         detail = enrich(sid) or {}
+        dq_status = ((detail.get("data_quality") or {}).get("status") or "")
+        if dq_status in ("STALE", "OUTAGE"):
+            # A gauge that is not reporting cannot certify the river went down
+            # — the Harvey failure was a dark gauge with the water rising.
+            print(f"    .. {sid} quiet, but its gauge is {dq_status}; no all-clear from a dark gauge")
+            continue
         if still_out_of_banks(detail):
             # Dress rehearsal, Dallas May 2024 (scripts/83): White Rock Ck got
             # an ALL_CLEAR at 87.9 ft, 0.1 ft under its moderate stage, then a

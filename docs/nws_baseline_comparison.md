@@ -2335,6 +2335,17 @@ reminders every 6 h for the first day, then daily; an all-clear after 2 h of
 quiet (`--clear-polls 8`; measured in §5y: no change to warning or false
 alarm rate). **232 → 68**, first pages unchanged.
 
+**Hurricane Harvey, Buffalo and Brays Bayous, 25 Aug – 2 Sep 2017**
+(in-sample; a test of the paging loop, not of the forecast): 46 pages in 8
+days at five gauges. It shows a limitation, not fixed: **a gauge that goes
+dark while no episode is open pages nothing.** Buffalo Bayou at Houston was
+cleared at 20:30 UTC on the 27th (27.7 ft, below minor, reading 45 min old),
+went dark half an hour later, and rose to 41.9 ft unseen; the next page was
+"in major flooding now" when it reported again at 06:00. Paging on outages
+would catch it, but gauges go dark often for equipment reasons and its false
+alarm cost is unmeasured; the dashboard marks such a gauge OUTAGE. Added the
+same day: no all-clear is ever issued from a STALE or OUTAGE gauge.
+
 With all the fixes: Kerr 13 pages in 42 h (one episode per gauge,
 escalations as the water arrived, all-clears as each river left flood),
 Dallas 11 in five days, lower Trinity 68 in 24 days; no flapping. The statewide live
