@@ -766,3 +766,66 @@ def test_a_page_never_says_a_river_is_in_major_flooding_before_it_is():
     m = d.build_event("ESCALATION", "x", det, 0, "CRITICAL", 50.0, {}, probability=50.0)["message"]
     assert "now in major flooding" not in m
     assert m == "Hunt is in moderate flooding at 18.4 ft and now forecast to reach major flooding (major stage 22.0 ft): 50% chance."
+
+
+def test_a_whole_flood_through_main_pages_like_the_rehearsals(tmp_path, monkeypatch):
+    """
+    The real main() over a scripted three-day flood, every 15 min: a rise, a
+    river flipping at its major stage, a long plateau, a recession that sits
+    in minor flooding, then quiet. Pins the dress-rehearsal fixes (scripts/83):
+    one escalation, daily reminders after day 1, no all-clear while out of
+    banks, the all-clear after 2 h of quiet.
+    """
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 5, 1, 0, 0, tzinfo=timezone.utc)
+    sent = []
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
+    state = {"t": t0}
+
+    def scene(t):
+        h = (t - t0).total_seconds() / 3600
+        if h < 2:
+            return "NONE", 0.0, 0.0, 5.0
+        if h < 4:
+            return "LOW", 0.6, 0.0, 9.0           # forecast: moderate likely
+        if h < 60:                                 # in flood; major chance flips every hour
+            return "HIGH", 0.9, (0.6 if int(h) % 2 else 0.1), 14.0
+        if h < 64:
+            return "MODERATE", 0.05, 0.0, 11.0    # receding, still in minor flooding
+        return "NONE", 0.0, 0.0, 6.0
+
+    def station(t):
+        cur, p_mod, p_maj, ft = scene(t)
+        return {"station_id": "08057000", "station_name": "Test Rv", "threshold_confidence": "official",
+                "county_code": "48113", "current_severity": cur, "current_height_ft": ft,
+                "moderate_stage_ft": 12.0, "major_stage_ft": 16.0, "minor_stage_ft": 10.0,
+                "max_reliable_horizon_h": 6, "upstream_wave": None,
+                "hourly": [{"h": k, "severity_code": 0, "p_mod": p_mod, "p_maj": p_maj} for k in range(1, 7)],
+                "hourly_forecast": [{"horizon_hours": k, "severity_code": 0,
+                                     "flood_probability": {"moderate": p_mod, "major": p_maj},
+                                     "valid_time": (t + timedelta(hours=k)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+                                    for k in range(1, 7)]}
+
+    def get_json(path, timeout=None):
+        st = station(state["t"])
+        if path.startswith("/forecast/statewide"):
+            return {"age_seconds": 60, "station_count": 1, "stations": {"08057000": st}}
+        return st
+    monkeypatch.setattr(d, "get_json", get_json)
+    t = t0
+    while t <= t0 + timedelta(hours=70):
+        state["t"] = t
+        monkeypatch.setattr(d, "utcnow", lambda now=t: now)
+        monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"),
+                                         "--audit-log", str(tmp_path / "a.jsonl")])
+        assert d.main() == 0
+        t += timedelta(minutes=15)
+    kinds = [e["kind"] for e in sent]
+    assert kinds[0] == "NEW" and kinds.count("NEW") == 1
+    assert kinds.count("ESCALATION") == 1                     # not one per HIGH<->CRITICAL flip
+    assert kinds.count("ALL_CLEAR") == 1 and kinds[-1] == "ALL_CLEAR"
+    clear = next(e for e in sent if e["kind"] == "ALL_CLEAR")
+    # quiet since hour 60, but the river sat in minor flooding until hour 64:
+    # the all-clear waits for it, then goes at once (the 2 h of quiet are done)
+    assert clear["issued_utc"] == (t0 + timedelta(hours=64)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert 3 <= kinds.count("REMINDER") <= 7                  # 6-hourly on day 1, then daily
