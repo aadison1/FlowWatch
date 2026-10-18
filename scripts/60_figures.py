@@ -94,6 +94,8 @@ def fig_warning_vs_false_alarms():
     if live:
         lx, ly = 100 * dial[0][1]["far"], 100 * live["central"]["warned_1h_before"]
         est = live.get("false_alarm_rate_estimate")        # live false pages (scripts/79-80)
+        if isinstance(live.get("false_alarm_rate"), (int, float)):    # measured (scripts/82)
+            lx, est = 100 * live["false_alarm_rate"], None
         if est:
             lx = 50 * (est[0] + est[1])
             ax.errorbar([lx], [ly], xerr=[[lx - 100 * est[0]], [100 * est[1] - lx]], color=S1,

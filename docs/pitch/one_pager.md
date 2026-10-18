@@ -46,7 +46,7 @@ pages from about 13 to 6, and paged 1 flood ahead instead of 2. **Where to set t
 
 **Statewide** (336 official gauges, the same 304 floods NWS was scored on),
 live: **87%** of floods paged before onset (79% an hour ahead), median
-**3 h**, **about half** false (46–53%, estimated). NWS river Flood Warnings: **67%** before onset,
+**3 h**, **47.5%** false. NWS river Flood Warnings: **67%** before onset,
 median **11.8 h**, **27%** false.
 
 **Not yet:** never paged a real EM through a flood, no SMS, not hosted (it

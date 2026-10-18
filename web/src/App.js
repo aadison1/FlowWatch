@@ -450,9 +450,11 @@ function ModelBadge({ health }) {
                 (live ? `\nLive operation (readings ~${live.data_age_min ?? Math.round(60 * (live.delay_h.central - 0.5))} min old when it decides): ` +
                         `${pct(live.central.warned_1h_before)} paged ≥ 1 h ahead, ${pct(live.central.warned_before_onset)} ` +
                         `before onset, median lead ${live.central.median_lead_h} h` +
-                        (Array.isArray(live.false_alarm_rate_estimate)
-                          ? `, ${pct(live.false_alarm_rate_estimate[0])}–${pct(live.false_alarm_rate_estimate[1])} of pages false (estimate)`
-                          : '') : '')
+                        (typeof live.false_alarm_rate === 'number'
+                          ? `, ${(100 * live.false_alarm_rate).toFixed(1)}% of pages false`
+                          : Array.isArray(live.false_alarm_rate_estimate)
+                            ? `, ${pct(live.false_alarm_rate_estimate[0])}–${pct(live.false_alarm_rate_estimate[1])} of pages false (estimate)`
+                            : '') : '')
               : '')
       }
       style={{
@@ -474,9 +476,11 @@ function ModelBadge({ health }) {
           {live
             ? <>{pct(live.central.warned_1h_before)} of floods paged ≥1 h ahead live ({pct(a.warned_1h_before)} with instant data)</>
             : <>{pct(a.warned_1h_before)} of floods paged ≥1 h ahead</>}
-          {' · '}{live && Array.isArray(live.false_alarm_rate_estimate)
-            ? <>{pct(live.false_alarm_rate_estimate[0])}–{pct(live.false_alarm_rate_estimate[1])} false</>
-            : <>{pct(a.false_alarm_rate)} false</>}
+          {' · '}{live && typeof live.false_alarm_rate === 'number'
+            ? <>{(100 * live.false_alarm_rate).toFixed(1)}% false</>
+            : live && Array.isArray(live.false_alarm_rate_estimate)
+              ? <>{pct(live.false_alarm_rate_estimate[0])}–{pct(live.false_alarm_rate_estimate[1])} false</>
+              : <>{pct(a.false_alarm_rate)} false</>}
           <span style={{ opacity: 0.7 }}> · unseen time</span>
         </span>
       )}

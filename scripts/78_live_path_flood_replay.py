@@ -358,8 +358,17 @@ def stream_stats(done, d):
             "median_lead_h": float(np.nanmedian(L)) if np.isfinite(L).any() else None}
 
 
-def _live_far() -> dict:
-    """The live false alarm estimate for the shipped hold (scripts/80), if run."""
+def _live_far(far_path: Path = Path("data/live_far_full.json")) -> dict:
+    """
+    The live false alarm rate: measured by scripts/82 (every plausible hour
+    replayed) when it has been run, else scripts/80's sampled estimate.
+    """
+    try:
+        f = json.loads(Path(far_path).read_text())["summary"]
+        return {"false_alarm_rate": f["live_far"],
+                "false_pages": f["live_false_pages_total"], "true_pages": f["live_true_pages"]}
+    except (OSError, KeyError, ValueError):
+        pass
     try:
         r = json.loads(Path("data/live_paging_hold.json").read_text())["results"][str(SHIPPED_SHORT_HOLD_MIN)]
         e = r["estimated_live_far"]
@@ -369,7 +378,7 @@ def _live_far() -> dict:
 
 
 def cmd_publish(args):
-    res = json.loads(OUT.read_text())
+    res = json.loads(Path(args.replay).read_text())
     done = [r for r in res["floods"] if "leads" in r]
     c = stream_stats(done, CENTRAL_MIN)
     lo, hi = stream_stats(done, RANGE_MIN[1]), stream_stats(done, RANGE_MIN[0])
@@ -378,20 +387,23 @@ def cmd_publish(args):
           "central": {k: round(v, 3) for k, v in c.items()},
           "range": {k: [round(lo[k], 3), round(hi[k], 3)] for k in c},
           "floods": len(done),
-          **_live_far(),
+          **_live_far(Path(args.far)),
           "method": ("measured: each unseen flood's archived USGS readings run through the live code "
                      "and paging rule every 15 min (scripts/78), with the newest reading as old as it "
                      "is today (median 42 min, IQR 27-57; scripts/73)")}
-    OPERATION.write_text(json.dumps(op, indent=1))
+    Path(args.out).write_text(json.dumps(op, indent=1))
     print(json.dumps(op, indent=1))
-    print(f"✓ {OPERATION}")
+    print(f"✓ {args.out}")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("events")
-    sub.add_parser("publish")
+    pb = sub.add_parser("publish")
+    pb.add_argument("--replay", default=str(OUT))
+    pb.add_argument("--far", default="data/live_far_full.json")
+    pb.add_argument("--out", default=str(OPERATION))
     r = sub.add_parser("replay")
     r.add_argument("--limit", type=int, default=None)
     r.add_argument("--out", default=str(OUT))

@@ -2202,7 +2202,7 @@ floods, false windows and quiet sample:
 | live, data 42 min old | before onset | ≥ 1 h | median lead | live false alarm rate (est.) |
 |---|---|---|---|---|
 | no short hold (to 2026-10-16) | 88.8% | 79.5% | 3.1 h | 57–69% |
-| **hold to the next poll (shipped)** | **86.8%** | **78.9%** | **3.0 h** | **46–53%** |
+| **hold to the next poll (shipped)** | **86.8%** | **78.9%** | **3.0 h** | **46–53% (measured: 47.5%, §5z)** |
 | hold two polls | 85.1% | 75.6% | 2.75 h | 43–48% |
 
 The one-poll hold removes 73% of the quiet-stretch pages (44 → 12 in the
@@ -2214,8 +2214,8 @@ choice among three, made in the open, not a model fit.
 
 **Quote (shipped, live, every unseen flood replayed through the live code,
 data 42 min old): 87% of floods paged before onset (86–89%) against NWS's
-67%; 79% at least an hour ahead (75–83%); median 3 h (2¾–3¼); about 46–53%
-of pages false (estimate) against NWS's 26.7%.** Dallas County: **2 of 9
+67%; 79% at least an hour ahead (75–83%); median 3 h (2¾–3¼); 47.5% of
+pages false (measured, §5z) against NWS's 26.7%.** Dallas County: **2 of 9
 floods paged before onset, both at least an hour ahead (Trinity at Dallas
 5.5 h, White Rock Ck 1¼ h); 5 more within 15 minutes of onset; about 13
 false pages live against the backtest's 14** (every quiet stretch
@@ -2226,7 +2226,7 @@ replayed). Kerr County is unchanged: its pages are upstream waves.
 
 | threshold | before onset | ≥ 1 h | median lead | false (live est.) | backtest: ≥ 1 h / false | Dallas live: ahead / false pages |
 |---|---|---|---|---|---|---|
-| 20% (shipped) | 86.8% | 78.9% | 3.0 h | 46–53% | 92.4% / 47.3% | 2 of 9 / 13 |
+| 20% (shipped) | 86.8% | 78.9% | 3.0 h | 47.5% (measured) | 92.4% / 47.3% | 2 of 9 / 13 |
 | 30% | 84.8% | 73.6% | 2.5 h | 37–40% | 89.8% / 37.9% | 2 of 9 / 12 |
 | 50% | 75.6% | 63.0% | 1.7 h | 21–22% | 85.9% / 22.4% | 1 of 9 / 6 |
 
@@ -2248,6 +2248,38 @@ model a 15-minute hold; they stand as what they measure.
 `data/live_path_false_alarms.json`, `data/live_paging_hold.json`,
 `data/live_path_operation.json`.
 
+## 5z. The live false alarm rate, measured (2026-10-17)
+
+§5y's 46–53% was an estimate: the backtest's false alarms replayed in full,
+but quiet stretches sampled (200 of 952, capped at 48 h) and scaled two
+ways, and the rest of the record assumed quiet. `scripts/82` replaces the
+sample with a complete pass over every hour at NWS's 336 gauges on unseen
+time where a live page could plausibly come and that no other replay
+covered: the backtest's chance of moderate flooding reached 5% at a paging
+horizon, an official gauge upstream was at moderate and up ≥ 6 ft in 3 h,
+or the river was at or above minor stage — 1,305 windows, 74,819 hours,
+each replayed in full through the live code with the shipped policy (one-
+poll hold, data 42 min old). The screen was checked first: it contains all
+44 of the live-only pages `scripts/79`'s sample found.
+
+| live, shipped policy | pages |
+|---|---|
+| false, at the backtest's own false alarms (`scripts/80`) | 251 |
+| false, everywhere else a live page could come (`scripts/82`) | 76 |
+| true — warned for a flood (`scripts/80`) | 362 |
+| **false alarm rate** | **47.5%** (327 of 689) |
+
+**Quote 47.5%** — the backtest's 47.3% held up live, once the one-poll hold
+was in. That is 0.79 pages per official gauge per year, 0.37 of them false.
+Dallas County: 13 false and 10 true pages over 2.6 years (11 at the
+backtest's false alarms, 2 elsewhere), 57% live against the backtest's 61%.
+The remaining assumption: no live page where the backtest's hourly chance
+of moderate flooding stayed under 5%, the river was below minor and no
+upstream wave was building — the screen check supports it. All 76 extra
+pages were forecast calls; one gauge (08067100) produced 16 of them.
+`data/live_far_full.json` (per-page list), `data/live_path_operation.json`
+(what `/health` and the badge quote).
+
 ---
 
 ## 6. What this means for the pitch
@@ -2263,7 +2295,7 @@ the §5q upstream-wave watch) warns 92% of floods at least an hour before
 onset with instant data — **live, replayed through the live code with
 today's data delay and the paging hold (§5x–§5y), 87% before onset against
 NWS's 67% and 79% at least an hour ahead, median 3 h** — at a false
-alarm rate of 47.3% in the backtest, an estimated 46–53% live (NWS: 26.7%). At a stricter 50% probability threshold
+alarm rate of 47.3% in the backtest and 47.5% live, measured (§5z; NWS: 26.7%). At a stricter 50% probability threshold
 it is 86% at 22.4% in the backtest. NWS warns far earlier when it does
 warn (median 11.8 h vs 4 h); say so. And a page from this system can say
 how likely the flood is: "34% chance of reaching moderate flood stage in
