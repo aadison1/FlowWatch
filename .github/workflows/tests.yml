@@ -120,15 +120,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Lay out /opt/flowwatch as push_to_server.sh would
-        run: |
-          sudo mkdir -p /opt/flowwatch
-          sudo cp -r scripts requirements.txt deploy /opt/flowwatch/
-          python3 tests/fixtures/make_ci_bundle.py /tmp/bundle
-          sudo cp -r /tmp/bundle /opt/flowwatch/bundle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
-      - name: Run the server setup
-        run: sudo sh /opt/flowwatch/deploy/server_setup.sh
+      - name: Build the dashboard as the Mac would
+        run: |
+          (cd web && npm ci --legacy-peer-deps --no-audit --no-fund)
+          python3 -c "import sys; sys.path.insert(0, 'scripts'); import importlib; sys.exit(0 if importlib.import_module('48_serve').build_web(True) else 1)"
+
+      - name: SSH to this machine, as a pilot server would be reached
+        run: |
+          sudo apt-get install -yq openssh-server >/dev/null
+          sudo systemctl start ssh
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+          ssh-keyscan -H localhost >> ~/.ssh/known_hosts 2>/dev/null
+          ssh localhost true
+
+      - name: deploy/push_to_server.sh, exactly as docs/go_live.md says
+        run: |
+          python3 tests/fixtures/make_ci_bundle.py /tmp/bundle
+          FLOWWATCH_BUNDLE=/tmp/bundle deploy/push_to_server.sh "$(id -un)@localhost"
+          curl -fsS localhost:8001/app/ | grep -q '<div id="root">'
 
       - name: It serves, pages, and comes back when killed
         run: |
