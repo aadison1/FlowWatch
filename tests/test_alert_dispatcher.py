@@ -665,3 +665,32 @@ def test_a_page_carries_nws_river_forecast_when_there_is_one():
     t = d.human_text(ev)
     assert "NWS river forecast: crest 17.0 ft" in t and "(moderate)" in t and "VERT2" in t
     assert "NWS river forecast" not in d.human_text({**ev, "nws_river_forecast": None})
+
+
+def test_email_tls_modes_match_office_relays(monkeypatch):
+    import smtplib
+    calls = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None): calls.append((type(self).__name__, host, port))
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def starttls(self): calls.append("starttls")
+        def login(self, u, p): calls.append("login")
+        def send_message(self, m): calls.append(("to", m["To"]))
+
+    class FakeSSL(FakeSMTP):
+        pass
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSSL)
+    monkeypatch.setenv("FLOODWATCH_SMTP_HOST", "relay.example.gov")
+    ev = {"kind": "TEST", "severity": "TEST", "station_name": "FlowWatch test page", "station_id": "TEST",
+          "message": "m", "issued_utc": "x", "payload": {}}
+    to = "a@example.gov, b@example.gov"
+    for mode, expect in (("starttls", ["FakeSMTP", "starttls"]), ("ssl", ["FakeSSL"]), ("none", ["FakeSMTP"])):
+        calls.clear()
+        monkeypatch.setenv("FLOODWATCH_SMTP_TLS", mode)
+        assert d.sink_email(ev, to)
+        names = [c[0] if isinstance(c, tuple) and c[0] != "to" else c for c in calls if c != ("to", to)]
+        assert names == expect, (mode, calls)
+        assert ("to", to) in calls                                  # both recipients, one message

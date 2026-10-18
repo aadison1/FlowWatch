@@ -57,8 +57,9 @@ Pick one or more; nothing is sent until one is configured.
 - **A CAD / EOC system**: the same webhook with the default JSON format; each
   page carries the `TX-FloodForecast-1.0` payload (forecast by hour, flood
   chance, data quality, "gauge went dark while rising").
-- **Email**: `FLOODWATCH_ALERT_EMAIL=<address>` plus the office's SMTP relay
-  in `FLOODWATCH_SMTP_HOST` / `_PORT` / `_USER` / `_PASS` / `_FROM`.
+- **Email**: `FLOODWATCH_ALERT_EMAIL=<address>[, <address>…]` plus the office's
+  SMTP relay in `FLOODWATCH_SMTP_HOST` / `_PORT` / `_USER` / `_PASS` / `_FROM`;
+  `FLOODWATCH_SMTP_TLS=ssl` for port 465, `none` for an internal relay on 25.
 - **County scope**: `--dispatch-args "--counties 48113"` pages Dallas County
   gauges only.
 

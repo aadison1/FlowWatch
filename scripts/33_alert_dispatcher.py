@@ -405,9 +405,14 @@ def sink_email(event: dict, to_addr: str) -> bool:
     m["From"], m["To"] = sender, to_addr
     m.set_content(human_text(event) + "\n\n--- machine-readable payload (TX-FloodForecast-1.0) ---\n"
                   + json.dumps(event["payload"], indent=2))
+    # Office relays differ: STARTTLS on 587 (default), implicit TLS on 465
+    # (FLOODWATCH_SMTP_TLS=ssl), or a plain internal relay on 25 (=none).
+    tls = os.environ.get("FLOODWATCH_SMTP_TLS", "starttls").strip().lower()
     try:
-        with smtplib.SMTP(host, port, timeout=TIMEOUT_S) as s:
-            s.starttls()
+        smtp_cls = smtplib.SMTP_SSL if tls == "ssl" else smtplib.SMTP
+        with smtp_cls(host, port, timeout=TIMEOUT_S) as s:
+            if tls == "starttls":
+                s.starttls()
             if user and pw:
                 s.login(user, pw)
             s.send_message(m)
