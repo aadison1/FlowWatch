@@ -76,6 +76,13 @@ support the horizon. Details in
   were being fed inputs 20 minutes apart, and the live score, split by
   gauge, showed it had cost them their edge; fixed 2026-10-15
   (`docs/nws_baseline_comparison.md` §5v).
+- **Rehearsed end to end:** Kerr County 2025, Dallas May 2024, the lower
+  Trinity's three-week flood and Harvey were replayed through the real
+  dispatcher every 15 minutes, pages delivered to a webhook
+  (`scripts/83`). It found and fixed an all-clear 15 minutes before Comfort
+  flooded, a dark gauge paging a dry river for a day, the reliable-horizon
+  gate off in county mode, and 232 pages in 24 days on one slow flood (now
+  68). `docs/nws_baseline_comparison.md` §5z′.
 - **Ready for USGS's feed change:** the legacy gauge feed is retired in
   Q1 2027. The API already reads the replacement and fails over to it
   per request, each gauge pinned to the same sensor (`scripts/75`).
