@@ -224,12 +224,16 @@ def candidates(sweep: dict, args, min_code: int) -> list:
             continue
         if args.counties and (st.get("county_code") or "") not in args.counties:
             continue
+        if st.get("threshold_confidence") == "unrated":
+            continue                 # a stage ladder too narrow to mean anything never pages
         h, peak = triggering_horizon(st, min_code, paging_horizon(st, args))
         h, peak, wave = upstream_trigger(st, args, h, peak)
         if h is None:
             continue
+        # The county goes into the episode, so a deployment later switched to
+        # --counties can still tell its episodes were polled (review 2026-10-18).
         out.append({"station_id": sid, "horizon": h, "peak_code": peak, "summary": st,
-                    "upstream_wave": wave})
+                    "upstream_wave": wave, "county": st.get("county_code") or ""})
     return out
 
 
@@ -249,8 +253,11 @@ def collect_direct(args, min_code: int, everything: list | None = None) -> list:
     for fips in sorted(args.counties):
         try:
             resp = get_json(f"/counties/{fips}/forecast", timeout=args.timeout_s)
-        except (urllib.error.URLError, urllib.error.HTTPError,
-                json.JSONDecodeError, OSError) as e:
+            if not (resp.get("stations") or []):
+                # The API leaves out every gauge with no live data, so a USGS
+                # outage comes back as an empty county, not an error.
+                raise ValueError("no gauges in the response (USGS outage?)")
+        except Exception as e:      # IncompleteRead, BadStatusLine... are not OSError
             # A county we could not poll is NOT a quiet county. Recorded so the
             # caller can refuse to clear its episodes and can exit non-zero.
             print(f"  ! county {fips}: {e}", file=sys.stderr)
@@ -264,6 +271,8 @@ def collect_direct(args, min_code: int, everything: list | None = None) -> list:
             if everything is not None:
                 everything.append({**st, "county_code": st.get("county_code") or fips})
             if args.official_only and st.get("threshold_confidence") != "official":
+                continue
+            if st.get("threshold_confidence") == "unrated":
                 continue
             # paging_horizon, as the statewide path uses: until 2026-10-18 this
             # passed args.max_horizon, so the reliable-horizon gate (§5t) was
@@ -281,7 +290,7 @@ def enrich(sid: str) -> dict | None:
     """Full forecast for a tripped station: confidence, reliability, EM payload."""
     try:
         return get_json(f"/live/{sid}?include_shap=false")
-    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError, OSError) as e:
+    except Exception as e:          # any failure is "no detail", never a crash mid-cycle
         print(f"  ! {sid}: could not fetch detail ({e})", file=sys.stderr)
         return None
 
@@ -383,13 +392,13 @@ def webhook_body(event: dict, fmt: str) -> bytes:
 
 
 def sink_webhook(event: dict, url: str, fmt: str = "json") -> bool:
-    body = webhook_body(event, fmt)
-    req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST")
     try:
+        body = webhook_body(event, fmt)
+        req = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
             return 200 <= r.status < 300
-    except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
+    except Exception as e:          # IncompleteRead, a bad URL...: a failed page, not a crashed cycle
         print(f"  ! webhook failed: {e}", file=sys.stderr)
         return False
 
@@ -426,7 +435,7 @@ def sink_email(event: dict, to_addr: str) -> bool:
                 s.login(user, pw)
             s.send_message(m)
         return True
-    except (smtplib.SMTPException, OSError) as e:
+    except Exception as e:
         print(f"  ! email failed: {e}", file=sys.stderr)
         return False
 
@@ -523,7 +532,7 @@ def decide(episode: dict | None, sev_code: int, now: datetime,
     try:
         last = datetime.strptime(
             episode["last_notified_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         return "REMINDER"     # unparseable timestamp: remind rather than go quiet
     if now - last >= timedelta(hours=reminder_interval_h(episode, now, renotify_hours)):
         return "REMINDER"
@@ -539,7 +548,7 @@ def reminder_interval_h(episode: dict, now: datetime, renotify_hours: float) -> 
     try:
         started = datetime.strptime(
             episode["started_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         return renotify_hours
     return renotify_hours if now - started < timedelta(hours=24) else max(renotify_hours, 24.0)
 
@@ -571,7 +580,7 @@ def confirmed(pending: dict | None, sev_code: int, horizon: int, now: datetime,
     try:
         first = datetime.strptime(pending["first_seen_utc"],
                                   "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, TypeError):
         return True           # unreadable: page rather than go quiet
     return now - first >= timedelta(minutes=confirm_minutes)
 
@@ -672,7 +681,7 @@ def local_time(utc_iso: str) -> str:
 def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="",
                 low_confidence=False, probability=None, upstream=None):
     name = (detail or {}).get("station_name") or sid
-    lead = "now" if horizon == 0 else f"in {horizon}h"
+    lead = "now" if horizon == 0 else f"{horizon} h after the latest reading"
     cat = "major" if severity == "CRITICAL" else "moderate"          # NWS's words for HIGH / CRITICAL
     now_ft = (detail or {}).get("current_height_ft")
     stage_ft = (detail or {}).get("major_stage_ft" if cat == "major" else "moderate_stage_ft")
@@ -918,6 +927,10 @@ def main():
     global ALERT_TAU
     ALERT_TAU = args.min_probability if args.alert_on == "probability" else None
 
+    if args.webhook and not args.webhook.lower().startswith(("http://", "https://")):
+        print(f"FATAL: --webhook {args.webhook!r} is not an http(s) URL; no page could be "
+              f"delivered to it.", file=sys.stderr)
+        return 5
     if args.test_page:
         return send_test_page(args)
 
@@ -982,6 +995,10 @@ def main():
                       f"silent, not safe.", file=sys.stderr)
                 return 4
 
+        if not (sweep.get("stations") or {}):
+            print("FATAL: the statewide sweep holds no gauges (a USGS outage publishes an "
+                  "empty sweep). Refusing to run: this would be silent, not safe.", file=sys.stderr)
+            return 3
         cands = candidates(sweep, args, min_code)
         seen_stations = [{"station_id": k, **v} for k, v in (sweep.get("stations") or {}).items()]
         print(f"  {sweep.get('station_count', 0)} stations scanned, "
@@ -991,6 +1008,7 @@ def main():
     episodes = state["episodes"]
     pending = state.setdefault("pending", {})
     seen = set()
+    present_ids = {st.get("station_id") for st in seen_stations}
     fired = undelivered = unrecorded = 0
 
     for c in cands:
@@ -1050,7 +1068,8 @@ def main():
                   f"(since {pending[sid]['first_seen_utc']}, needs "
                   f"{args.confirm_minutes:.0f} min)")
             continue
-        pending.pop(sid, None)
+        if ep is not None:
+            pending.pop(sid, None)
         kind = decide(ep, c["peak_code"], now, args.renotify_hours)
 
         if ep is not None:
@@ -1073,6 +1092,9 @@ def main():
                   file=sys.stderr)
             continue
         fired += 1
+        # Only now: popped before delivery, a failed NEW restarted its
+        # confirmation hold and paged up to 75 min late (review 2026-10-18).
+        pending.pop(sid, None)
         if ep is None:
             episodes[sid] = {
                 "county": c.get("county", ""),
@@ -1092,7 +1114,7 @@ def main():
     # A held call that is no longer at threshold was a flicker: forget it —
     # but only if its gauge was actually looked at this cycle.
     for sid in list(pending):
-        if sid not in seen and was_checked(pending[sid], polled_counties):
+        if sid not in seen and (was_checked(pending[sid], polled_counties) or sid in present_ids):
             del pending[sid]
 
     # ── a gauge gone dark while the river is up ───────────────
@@ -1113,16 +1135,20 @@ def main():
                 continue
             status = st.get("data_status") or (st.get("data_quality") or {}).get("status")
             if status not in ("STALE", "OUTAGE"):
-                dark.pop(sid, None)                  # reporting again: forget the outage
-                continue
+                if status == "OK":
+                    dark.pop(sid, None)              # reporting again: forget the outage
+                continue                             # DEGRADED <-> STALE flapping is one outage
             if sid in dark or sid in episodes:
                 continue
             if SEV_CODE.get(st.get("current_severity") or "NONE", 0) < SEV_CODE["LOW"]:
                 continue
             detail = enrich(sid) or st
-            delivered, recorded = dispatch(
-                build_event("GAUGE_DARK", sid, detail, 0, st.get("current_severity") or "LOW",
-                            None, {}), args)
+            event = build_event("GAUGE_DARK", sid, detail, 0, st.get("current_severity") or "LOW",
+                                None, {})
+            # severity NONE: a CAD keying on severity must not read this as a
+            # flood call; the gauge's last class rides alongside
+            event["gauge_severity"], event["severity"] = event["severity"], "NONE"
+            delivered, recorded = dispatch(event, args)
             undelivered += not delivered
             unrecorded += not recorded
             if delivered:
@@ -1138,9 +1164,15 @@ def main():
         # Without this, one slow county poll starts counting an active flood
         # toward ALL_CLEAR, and two in a row declare it over -- a flood called
         # off by a network timeout. Absence of evidence, etc.
-        if not was_checked(ep, polled_counties):
+        if not (was_checked(ep, polled_counties) or sid in present_ids):
             print(f"    .. {sid} not polled this cycle (county "
                   f"{ep.get('county') or '?'}); holding episode open")
+            continue
+        if sid not in present_ids:
+            # The API leaves out a gauge with no live data. Absent is not
+            # quiet: without this a USGS outage cleared open floods after
+            # 2 h, exit 0 (review 2026-10-18).
+            print(f"    .. {sid} missing from this cycle's forecasts; holding episode open")
             continue
         ep["quiet_polls"] = ep.get("quiet_polls", 0) + 1
         if not decide_clear(ep, args.clear_polls):
@@ -1149,7 +1181,14 @@ def main():
             print(f"    .. {sid} quiet, but its upstream wave was seen at {ep['wave_seen_utc']}; "
                   f"holding the all-clear while the water travels")
             continue
-        detail = enrich(sid) or {}
+        detail = enrich(sid)
+        if detail is None:
+            print(f"    .. {sid} quiet, but its fresh forecast could not be fetched; "
+                  f"no all-clear without one")
+            continue
+        if triggering_horizon(detail, min_code, paging_horizon(detail, args))[0] is not None:
+            print(f"    .. {sid} quiet in the sweep, but its fresh forecast still trips; holding")
+            continue
         dq_status = ((detail.get("data_quality") or {}).get("status") or "")
         if dq_status in ("STALE", "OUTAGE"):
             # A gauge that is not reporting cannot certify the river went down

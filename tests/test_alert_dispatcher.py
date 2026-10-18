@@ -350,7 +350,7 @@ def test_severity_mode_ignores_probabilities(monkeypatch):
 def test_a_probability_page_leads_with_the_probability():
     e = d.build_event("NEW", "08041788", {"station_name": "Bairds Bayou"}, 6, "HIGH",
                       40.0, {}, probability=34.0)
-    assert e["message"].startswith("34% chance of moderate flooding in 6h at Bairds Bayou")
+    assert e["message"].startswith("34% chance of moderate flooding 6 h after the latest reading at Bairds Bayou")
     assert e["flood_probability_pct"] == 34.0
     crit = d.build_event("NEW", "x", {"station_name": "X"}, 3, "CRITICAL", 40.0, {}, probability=22.0)
     assert "major flooding" in crit["message"]
@@ -527,7 +527,7 @@ def test_the_fresh_forecast_decides_and_the_page_never_quotes_below_threshold(tm
     assert rc == 0 and sent == []                        # receded since the snapshot
     rc, sent = _main_with(tmp_path, monkeypatch, _fresh([0, 0, 0, 0.3, 0.4, 0.4], [0] * 6))
     assert len(sent) == 1 and sent[0]["flood_probability_pct"] == 30.0
-    assert "in 4h" in sent[0]["message"]                 # the fresh trip hour
+    assert "4 h after the latest reading" in sent[0]["message"]   # the fresh trip hour
 
 
 def test_a_failed_detail_fetch_pages_from_the_snapshot_rather_than_dropping(tmp_path, monkeypatch):
@@ -853,7 +853,7 @@ def test_no_all_clear_from_a_dark_gauge(tmp_path, monkeypatch):
         assert [e["kind"] for e in sent] == expect, status
 
 
-def _dark_run(tmp_path, monkeypatch, stations, t, extra=(), detail=None):
+def _dark_run(tmp_path, monkeypatch, stations, t, extra=(), detail=None, rc=0):
     sent = []
     monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
 
@@ -868,7 +868,7 @@ def _dark_run(tmp_path, monkeypatch, stations, t, extra=(), detail=None):
     monkeypatch.setattr(d, "utcnow", lambda: t)
     monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"),
                                      "--audit-log", str(tmp_path / "a.jsonl"), *extra])
-    assert d.main() == 0
+    assert d.main() == rc
     return [e["kind"] for e in sent], sent
 
 
@@ -932,3 +932,121 @@ def test_gauge_dark_in_county_mode(tmp_path, monkeypatch):
     assert kinds == ["GAUGE_DARK"] and "in minor flooding" in sent[0]["message"]
     (tmp_path / "s.json").unlink()
     assert _dark_run(tmp_path, monkeypatch, {"08074000": st}, t0, ["--counties", "48113"])[0] == []
+
+
+# ── review fixes, 2026-10-18 ──────────────────────────────────
+
+def _ep(t, county="48113", **kw):
+    return {"severity": "HIGH", "peak_severity": "HIGH", "started_utc": d.iso(t), "last_seen_utc": d.iso(t),
+            "last_notified_utc": d.iso(t), "notify_count": 1, "quiet_polls": 20, "county": county, **kw}
+
+
+def test_no_all_clear_for_a_gauge_missing_from_the_feed(tmp_path, monkeypatch):
+    """A USGS outage drops gauges from the API's response; absent is not quiet."""
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    d.save_state(tmp_path / "s.json", {"episodes": {"08057000": _ep(t0)}, "pending": {}})
+    other = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "NONE",
+             "data_status": "OK", "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08057200": other}, t0, detail={})
+    assert kinds == [] and "08057000" in d.load_state(tmp_path / "s.json")["episodes"]
+
+
+def test_no_all_clear_without_a_fresh_forecast(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    d.save_state(tmp_path / "s.json", {"episodes": {"08057000": _ep(t0)}, "pending": {}})
+    quiet = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "NONE",
+             "data_status": "OK", "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    monkeypatch.setattr(d, "enrich", lambda sid: None)
+    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08057000": quiet}, t0)
+    assert kinds == []
+
+
+def test_empty_county_or_sweep_is_a_failure_not_a_quiet_night(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    d.save_state(tmp_path / "s.json", {"episodes": {"08057000": _ep(t0)}, "pending": {}})
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: None)
+    monkeypatch.setattr(d, "utcnow", lambda: t0)
+    for mode, rc in ((["--counties", "48113"], 6), ([], 3)):
+        monkeypatch.setattr(d, "get_json", lambda path, timeout=None: (
+            {"stations": []} if path.startswith("/counties/") else
+            {"age_seconds": 60, "station_count": 0, "stations": {}}))
+        monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"),
+                                         "--audit-log", str(tmp_path / "a.jsonl"), *mode])
+        assert d.main() == rc, mode
+        assert "08057000" in d.load_state(tmp_path / "s.json")["episodes"]
+
+
+def test_a_failed_new_page_is_retried_without_restarting_its_hold(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    st = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "LOW",
+          "station_name": "Elm Fk", "data_status": "OK",
+          "hourly": [{"h": 5, "severity_code": 3, "p_mod": 0.6, "p_maj": 0.0}]}
+    ok = {"v": False}
+    monkeypatch.setattr(d, "dispatch", lambda e, a: (ok["v"], True))
+    for minutes, deliver in ((0, False), (60, False), (75, True)):
+        ok["v"] = deliver
+        _dark_run(tmp_path, monkeypatch, {"08055500": st}, t0 + timedelta(minutes=minutes),
+                  rc=0 if deliver or minutes == 0 else 7)
+        eps = d.load_state(tmp_path / "s.json")["episodes"]
+        assert ("08055500" in eps) == deliver, minutes      # paged at the first good delivery
+    assert d.load_state(tmp_path / "s.json")["pending"] == {}
+
+
+def test_statewide_episode_clears_after_switching_to_county_mode(tmp_path, monkeypatch):
+    """Episodes opened statewide carried county "" and never cleared in --counties mode."""
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    d.save_state(tmp_path / "s.json", {"episodes": {"08057000": _ep(t0, county="")}, "pending": {}})
+    quiet = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "NONE",
+             "station_name": "Trinity Rv at Dallas", "data_quality": {"status": "OK"},
+             "hourly_forecast": [{"horizon_hours": 1, "severity_code": 0,
+                                  "flood_probability": {"moderate": 0.0, "major": 0.0}}]}
+    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08057000": quiet}, t0, ["--counties", "48113"])
+    assert kinds == ["ALL_CLEAR"]
+
+
+def test_statewide_candidates_record_their_county():
+    import argparse
+    args = argparse.Namespace(official_only=True, counties=set(), max_horizon=6, reliable_horizon_gate=True,
+                              upstream_wave=False, alert_on="probability", min_probability=0.2)
+    sweep = {"stations": {"08057000": {"threshold_confidence": "official", "county_code": "48113",
+                                       "hourly": [{"h": 1, "severity_code": 3, "p_mod": 0.9, "p_maj": 0.0}]},
+                          "08000001": {"threshold_confidence": "unrated", "county_code": "48113",
+                                       "hourly": [{"h": 1, "severity_code": 4, "p_mod": 1.0, "p_maj": 1.0}]}}}
+    args.official_only = False
+    out = d.candidates(sweep, args, d.SEV_CODE["HIGH"])
+    assert [c["station_id"] for c in out] == ["08057000"] and out[0]["county"] == "48113"
+
+
+def test_gauge_dark_flapping_between_degraded_and_stale_is_one_outage(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    st = {"threshold_confidence": "official", "county_code": "48201", "current_severity": "LOW",
+          "current_height_ft": 27.7, "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    sent = []
+    for i, status in enumerate(["STALE", "DEGRADED", "STALE", "DEGRADED", "STALE", "OK", "STALE"]):
+        k, ev = _dark_run(tmp_path, monkeypatch, {"08074000": {**st, "data_status": status}},
+                          t0 + timedelta(minutes=15 * i))
+        sent += ev
+    assert [e["kind"] for e in sent] == ["GAUGE_DARK", "GAUGE_DARK"]       # first outage, and after OK
+    assert all(e["severity"] == "NONE" and e["gauge_severity"] == "LOW" for e in sent)
+
+
+def test_network_oddities_do_not_crash_a_cycle(tmp_path, monkeypatch):
+    import http.client
+    monkeypatch.setattr(d, "get_json", lambda *a, **k: (_ for _ in ()).throw(http.client.IncompleteRead(b"")))
+    assert d.enrich("08057000") is None
+    assert d.sink_webhook({"kind": "NEW"}, "http://[bad") is False
+    monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"), "--webhook", "hooks.example.com/x"])
+    assert d.main() == 5
+
+
+def test_null_timestamps_in_state_do_not_crash():
+    from datetime import datetime, timezone
+    now = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    ep = {"severity": "HIGH", "peak_severity": "HIGH", "last_notified_utc": None, "started_utc": None}
+    assert d.decide(ep, d.SEV_CODE["HIGH"], now, 6) == "REMINDER"
