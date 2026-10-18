@@ -244,7 +244,9 @@ def main() -> int:
     ap.add_argument("--bundle", default="~/flowwatch-runtime")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8001)))
     ap.add_argument("--dispatch-every", type=float, default=15.0, help="minutes")
-    ap.add_argument("--dispatch-args", default="", help="extra flags for scripts/33")
+    ap.add_argument("--dispatch-args", default=os.environ.get("FLOODWATCH_DISPATCH_ARGS", ""),
+                    help="extra flags for scripts/33 (default: $FLOODWATCH_DISPATCH_ARGS, so a "
+                         "server's environment file can set e.g. --counties 48113)")
     ap.add_argument("--no-dispatch", action="store_true")
     ap.add_argument("--rebuild-web", action="store_true")
     ap.add_argument("--state-dir", default=None,

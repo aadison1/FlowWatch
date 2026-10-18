@@ -111,3 +111,45 @@ jobs:
           rc=0; docker exec fw python3 scripts/33_alert_dispatcher.py --test-page --audit-log /tmp/a.jsonl || rc=$?
           [ "$rc" = 5 ] || { echo "test page exit $rc, expected 5 (no sink configured)"; exit 1; }
           docker inspect --format '{{.State.Health.Status}}' fw
+
+  # The no-Docker path a pilot server takes (deploy/server_setup.sh): the
+  # system Python of a fresh Ubuntu 24.04, a venv, a systemd service. Proves
+  # the script, the pins on that Python, and that systemd brings it back.
+  server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lay out /opt/flowwatch as push_to_server.sh would
+        run: |
+          sudo mkdir -p /opt/flowwatch
+          sudo cp -r scripts requirements.txt deploy /opt/flowwatch/
+          python3 tests/fixtures/make_ci_bundle.py /tmp/bundle
+          sudo cp -r /tmp/bundle /opt/flowwatch/bundle
+
+      - name: Run the server setup
+        run: sudo sh /opt/flowwatch/deploy/server_setup.sh
+
+      - name: It serves, pages, and comes back when killed
+        run: |
+          systemctl is-active flowwatch
+          curl -fsS localhost:8001/example \
+            | python3 -c "import json,sys; json.dump(json.load(sys.stdin)['payload'], open('/tmp/ex.json','w'))"
+          curl -fsS -X POST -H 'Content-Type: application/json' -d @/tmp/ex.json localhost:8001/forecast \
+            | python3 -c "import json,sys; assert len(json.load(sys.stdin)['hourly_forecast']) == 6"
+          rc=0; sudo -u flowwatch /opt/flowwatch/venv/bin/python /opt/flowwatch/scripts/33_alert_dispatcher.py \
+            --test-page --audit-log /tmp/a.jsonl || rc=$?
+          [ "$rc" = 5 ] || { echo "test page exit $rc, expected 5 (no sink configured)"; exit 1; }
+          sudo systemctl kill -s SIGKILL flowwatch
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS localhost:8001/health 2>/dev/null \
+               | python3 -c "import json,sys; sys.exit(0 if json.load(sys.stdin).get('model_loaded') else 1)" 2>/dev/null; then
+              ok=1; break
+            fi
+            sleep 5
+          done
+          sudo journalctl -u flowwatch -n 30 --no-pager
+          [ "$ok" = 1 ] || { echo "did not come back after a kill"; exit 1; }
+          sudo sh /opt/flowwatch/deploy/server_setup.sh   # re-run (an update) is idempotent
+
