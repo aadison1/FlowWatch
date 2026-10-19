@@ -241,3 +241,18 @@ def test_a_site_legacy_leaves_out_is_asked_of_the_new_api(api_module, usgs, monk
     assert "A" in out and out["SILENT"]["current_height_ft"] == 7.08
     st = api_module.usgs_source_status()["sources"]
     assert st["nwis"]["requests_ok"] >= 1 and st["waterdata"]["requests_ok"] >= 1
+
+
+def test_a_reading_usgs_deleted_does_not_survive_the_merge(api_module):
+    """Review 2026-10-18: a 25 ft provisional spike USGS later removed stayed as max_height_24h."""
+    old = _ts("X", NOW - timedelta(hours=10), 40)
+    spike_t = NOW - timedelta(hours=1)
+    for v in old["values"][0]["value"]:
+        if v["dateTime"] == spike_t.strftime("%Y-%m-%dT%H:%M:%S.000+00:00"):
+            v["value"] = "25.0"
+    new = _ts("X", NOW - timedelta(hours=2), 8)          # the revised 2 h, spike gone
+    new["values"][0]["value"] = [v for v in new["values"][0]["value"]
+                                 if v["dateTime"] != spike_t.strftime("%Y-%m-%dT%H:%M:%S.000+00:00")]
+    merged = api_module._merge_timeseries(old, new, NOW)
+    vals = [float(v["value"]) for v in merged["values"][0]["value"]]
+    assert max(vals) < 10 and len(vals) == 39             # older readings kept, spike gone

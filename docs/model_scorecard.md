@@ -300,11 +300,6 @@ one; 5 gauges exist only in the old feed. §5v.
   rising while this one does not move) and has not been built or measured.
   Found in the 2026-10-18 review; the NWS forecast shown beside ours at 347
   forecast points is the cross-check.
-- **A provisional spike USGS later deletes stays in the recent-history
-  inputs** (its 12–48 h maxima) until it leaves the 48 h window, because
-  incremental fetches merge rather than replace. It does not touch the
-  upstream-wave rule, which reads only the two newest readings. Same review;
-  not fixed, not measured.
 
 - **Out-of-sample performance on the three named events.** They predate the
   cutoff, so those lead times are optimistic. The genuinely unseen numbers

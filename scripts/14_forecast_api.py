@@ -2425,12 +2425,21 @@ def _merge_timeseries(old: Optional[dict], new: dict, now: datetime) -> dict:
     """
     by_time: Dict[datetime, dict] = {}
     future = 0
+    new_times = [t for t in (_parse_usgs_dt(v.get("dateTime")) for v in _ts_points(new))
+                 if t is not None and not _is_future(t, now)]
+    span = (min(new_times), max(new_times)) if new_times else None
     for src in (old, new):
         for v in _ts_points(src or {}):
             t = _parse_usgs_dt(v.get("dateTime"))
             if _is_future(t, now):
                 future += 1
             elif t is not None:
+                # Inside the span the new answer covers it is authoritative:
+                # a provisional spike USGS has since deleted must not live on
+                # in the 12-48 h maxima (review 2026-10-18). Only inside the
+                # span, so a truncated answer cannot erase older readings.
+                if src is old and span and span[0] <= t <= span[1]:
+                    continue
                 by_time[t] = v
     if future:
         site = ((new.get("sourceInfo") or {}).get("siteCode") or [{}])[0].get("value", "?")
