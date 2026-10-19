@@ -102,6 +102,23 @@ than gauges it clears, having never seen a post-cutoff flood.
 
 ## What is weak, and by how much
 
+**"Beats persistence" is an average, not every river.** Live, over 3.6
+days (15–19 Oct 2026, 296 snapshots of the running system, each forecast
+scored against the reading h hours later), the forecast beats "the river
+stays where it is" statewide at every horizon — on moving rivers, 0.42 vs
+0.54 ft at T+1h and 0.55 vs 0.81 ft at T+6h. Gauge by gauge it does not:
+of the gauges that moved (persistence error ≥ 0.1 ft), it was worse than
+persistence at **8 of 55 at T+1h (3 official), 16 of 97 at T+3h (6
+official) and 33 of 127 at T+6h (16 official)** — about one in four at six
+hours. The worst are slow, broad rivers on long recessions or flat crests
+(Rio Grande in Big Bend, Clear Fork Brazos, West Fork Trinity near Boyd,
+Red River near Burkburnett), where the model forecasts changes the river
+does not make. A dry week, mostly recessions: not a flood test, and short.
+Paging is not affected the same way — it rests on the chance of reaching
+a stage, calibrated separately (§5p) — but a six-hour height on a slow
+river deserves the confidence band beside it, not more.
+
+
 **Where NWS knows more, the dashboard shows it.** At the 347 gauges that
 are NWS river forecast points (`scripts/81`; 306 official), the gauge panel
 and `/live` (`nws_river_forecast`) carry NWS's current forecast crest beside
