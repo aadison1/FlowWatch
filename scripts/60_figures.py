@@ -134,7 +134,7 @@ def fig_warning_vs_false_alarms():
     ax.set_xlim(0, 70)
     ax.set_ylim(55, 100)
     fig.text(0.01, 0.01, "Unseen time (2023-11-17 → 2026-07), 336 official gauges, "
-             "the same 304 floods for both. scripts/47 --combined; live: scripts/78-80; NWS: scripts/44.",
+             "the same 304 floods for both. scripts/47 --combined; live: scripts/78-80, false alarms measured by scripts/82; NWS: scripts/44.",
              fontsize=7, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "warning_vs_false_alarms.png")
@@ -144,7 +144,9 @@ def fig_warning_vs_false_alarms():
                "median_lead_h"],
               [[f"page at {k}% chance" + ({"rhupf6": " + upstream wave, reliable-horizon gate", "upf6": " + upstream wave"}.get(sfx, "")), round(r["far"], 4), round(r["warned_1h_before"], 4),
                 ">= 1 h before onset", r["median_lead_h"]] for k, r in dial]
-              + ([["page at 20% chance, live (after USGS data delay)", round(dial[0][1]["far"], 4),
+              # the live point's false alarm rate as plotted (measured, scripts/82),
+              # not the backtest's — the CSV said 47.31% beside a 47.5% point
+              + ([["page at 20% chance, live (after USGS data delay)", round(lx / 100, 4),
                    round(live["central"]["warned_1h_before"], 4), ">= 1 h before onset, live",
                    live["central"]["median_lead_h"]]] if live else [])
               + [["old rule (severity)", round(old["far"], 4), round(old["warned_1h_before"], 4),
