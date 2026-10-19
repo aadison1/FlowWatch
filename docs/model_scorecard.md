@@ -297,7 +297,10 @@ one; 5 gauges exist only in the old feed. §5v.
   (a buried orifice line, a frozen transducer) reports on time, so its data
   quality is OK and its forecast is flat; nothing here detects a flatline.
   Telling one from a calm pool needs the neighbours (an upstream gauge
-  rising while this one does not move) and has not been built or measured.
+  rising while this one does not move) and has not been built. A flatline
+  alone cannot be the test: on 18 Oct 2026, a dry day, 21 of 750 live
+  gauges (9 official) read the identical value for 48 h, and 109 (35
+  official) for 6 h — dry creeks and pools, not broken sensors.
   Found in the 2026-10-18 review; the NWS forecast shown beside ours at 347
   forecast points is the cross-check.
 
