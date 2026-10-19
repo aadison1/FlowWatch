@@ -828,6 +828,9 @@ def _rate_ok(key: str, heavy: bool, now: float) -> bool:
 @app.middleware("http")
 async def _rate_limit(request, call_next):
     key = _client_key(request)
+    path = request.url.path
+    if path.startswith("/app") or path in ("/favicon.ico", "/robots.txt"):
+        key = None             # the dashboard's own files: cheap, and an office shares one address
     if key and RATE_LIMIT_PER_MIN > 0 and not _rate_ok(
             key, _is_heavy(request.url.path, request.method), time.time()):
         from fastapi.responses import JSONResponse

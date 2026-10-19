@@ -937,3 +937,12 @@ def test_remote_clients_are_rate_limited_and_local_ones_are_not(client, api_modu
     assert client.get("/health", headers=remote).status_code == 200        # light paths still fine
     assert all(client.get("/live/99999999").status_code == 404 for _ in range(5))   # this machine
     api_module._RATE.clear()
+
+
+def test_dashboard_files_do_not_count_against_the_rate_limit(client, api_module, monkeypatch):
+    monkeypatch.setattr(api_module, "RATE_LIMIT_PER_MIN", 2)
+    api_module._RATE.clear()
+    remote = {"X-Forwarded-For": "203.0.113.10"}
+    assert all(client.get("/app/", headers=remote).status_code != 429 for _ in range(5))
+    assert [client.get("/health", headers=remote).status_code for _ in range(3)] == [200, 200, 429]
+    api_module._RATE.clear()
