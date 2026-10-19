@@ -182,7 +182,7 @@ For comparison, NWS's own false river warnings are near-misses too — a median 
 
 The case for FlowWatch is specificity. NWS tells you flooding is happening somewhere in a polygon, or issues a river warning at a forecast point. FlowWatch tells you: this gauge, this height in three hours, with an 80% range, and a 34% chance of reaching moderate flood stage.
 
-Those numbers mean what they say. Height error on unseen time is 0.017 feet one hour out and 0.096 feet six hours out, better than "the river stays where it is" at every horizon. A stated 25% chance of moderate flooding comes true 26 to 28% of the time. Every gauge carries its own reliable horizon, and confidence is capped automatically when a gauge goes stale or the horizon is beyond what that gauge supports. If a gauge goes dark while rising — the Harvey failure — the forecast says so.
+Those numbers mean what they say. Height error on unseen time is 0.017 feet one hour out and 0.096 feet six hours out, better on average than "the river stays where it is" at every horizon — though not on every river: live, at about one gauge in four that moved, six-hour heights did worse, mostly slow rivers on long recessions. A stated 25% chance of moderate flooding comes true 26 to 28% of the time. Every gauge carries its own reliable horizon, and confidence is capped automatically when a gauge goes stale or the horizon is beyond what that gauge supports. If a gauge goes dark while rising — the Harvey failure — the forecast says so.
 
 Say it plainly: NWS warns earlier when it warns. This is a second pair of eyes at gauge level, not a race.
 
@@ -299,7 +299,7 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | NWS river forecast shown beside FlowWatch's at 347 gauges (306 official) that are NWS forecast points; Pease Rv nr Vernon 16 Oct 2026: NWS forecast crest 17.0 ft, FlowWatch flat 14.7 ft; observed 15.07 ft (minor), NWS revised to 15.4 ft | `scripts/81` → `data/raw/nws_forecast_points.csv`; NWS NWPS API; `logs/live_event_20261016.jsonl` |
 | USGS retires the legacy gauge feed in Q1 2027 (test tool: 22 Feb 2027); failover to the replacement API, each gauge pinned to the same sensor (722 of 753 identical inputs, 24 newer, 0 different) | USGS Water Data APIs page and WaterServices test tool; `scripts/75` → `data/raw/usgs_series_map.csv`; `docs/nws_baseline_comparison.md` §5v |
 | NWS: 67% before onset, median 11.8 h, 26.7% FAR; false warnings a median 1.52 ft short | `logs/44_nws_far.log`; `data/nws_false_alarm_rate.json` (`false_warning_near_miss`); §5l |
-| Height error 0.017 ft (T+1h), 0.096 ft (T+6h); beats persistence at every horizon | `docs/model_scorecard.md` (`scripts/56`, `scripts/54`) |
+| Height error 0.017 ft (T+1h), 0.096 ft (T+6h); beats persistence on average at every horizon; live, worse than persistence at 33 of 127 moving gauges at T+6h (15–19 Oct 2026) | `docs/model_scorecard.md` (`scripts/56`, `scripts/54`; live: `var/live_verification`, scorecard "What is weak") |
 | Probability calibration: stated 25% → observed 26–28% | `docs/figures/probability_calibration.csv` (`scripts/58`, `scripts/60`) |
 | Estimated stages: F1 0.46 against real NWS stages | `scripts/40` leave-one-out; `docs/model_scorecard.md` |
 | Coverage 747 of 800; 44 elevation-datum gauges, 7 official with no post-cutoff moderate flood | `logs/49_final_20261012.log`; `scripts/65` → `data/datum_offset_eval.json`; `docs/test_plan.md` |
