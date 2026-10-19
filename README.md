@@ -85,6 +85,13 @@ support the horizon. Details in
   68). Harvey also showed a gauge going dark at a high river paged nobody;
   it now sends one "gauge not reporting" notice (Buffalo Bayou: 7½ h before
   it reported again at 41.9 ft). `docs/nws_baseline_comparison.md` §5z′.
+- **Reviewed for silent failures:** the paging code, the server, the
+  deployment scripts and the dashboard were each reviewed independently
+  (2026-10-18), then the day's fixes were reviewed again. What was found —
+  an all-clear possible during a USGS outage, a county-panel forecast that
+  was not live, a deploy that left port 8001 open beside HTTPS, among others
+  — is fixed and listed in `docs/model_scorecard.md`; what was not fixed
+  (a frozen sensor reads as healthy) is listed there too.
 - **Ready for USGS's feed change:** the legacy gauge feed is retired in
   Q1 2027. The API already reads the replacement and fails over to it
   per request, each gauge pinned to the same sensor (`scripts/75`).
