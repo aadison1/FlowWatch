@@ -4039,7 +4039,8 @@ STATEWIDE_REFRESH_INTERVAL_S = 900
 #   4 — added horizon_profile_source (own vs borrowed from neighbours)
 #   5 — added per-hour p_mod / p_maj (flood probability; the dispatcher pages on it)
 #   6 — added upstream_wave (an official upstream gauge flooding and rising, §5q)
-STATEWIDE_SNAPSHOT_SCHEMA = 6
+#   7 — added reading_utc (the reading each gauge's forecast hours count from)
+STATEWIDE_SNAPSHOT_SCHEMA = 7
 
 _STATEWIDE_CACHE: Optional[dict] = None
 _STATEWIDE_CACHE_LOCK = threading.Lock()
@@ -4130,6 +4131,9 @@ def run_statewide_forecast_refresh() -> None:
                 # than drawing it in confident green.
                 "data_status": dq.get("status"),
                 "gauge_dark_while_rising": dq.get("gauge_dark_while_rising", False),
+                # the reading the forecast hours count from (schema 7): the map
+                # can then say "by 9:15 PM", not only "T+2h" (dashboard review)
+                "reading_utc": dq.get("last_reading_utc"),
                 "upstream_wave": fc.upstream_wave,
                 "hourly": [
                     {

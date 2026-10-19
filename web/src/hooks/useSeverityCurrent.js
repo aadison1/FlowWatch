@@ -13,10 +13,13 @@ export function useSeverityCurrent(apiBase) {
     let cancelled = false;
 
     function load() {
+      // An error answer (a 429, a 500) used to replace good data with
+      // {detail}: the whole map went grey "not reporting". Keep the last good
+      // data; its own timestamp says how old it is (dashboard review).
       fetch(`${apiBase}/severity/current`)
-        .then(r => r.json())
+        .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
         .then(json => {
-          if (!cancelled) {
+          if (!cancelled && json && json.stations) {
             setData(json);
             setLoading(false);
           }

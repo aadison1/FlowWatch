@@ -2,8 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { isOnWatch, maxFloodChance } from '../utils/floodWatch';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { NO_DATA_COLOR, UNRATED_COLOR } from '../constants/severity';
-import { getInterpolatedStationState } from '../utils/interpolateSeverity';
+import { NO_DATA_COLOR, UNRATED_COLOR, NWS_CATEGORY } from '../constants/severity';
+import { getInterpolatedStationState, gaugeDarkness } from '../utils/interpolateSeverity';
 
 const WATCH_RING = '#F59E0B';   // amber, the dashboard's --warn
 
@@ -147,6 +147,14 @@ export default function TexasMap({
   function resolve(stationId) {
     if (!stationId) return null;
     const { activeHour: hour, severityData: sevData, statewideData: sw } = latestRef.current;
+    const dark = gaugeDarkness(stationId, sevData, sw);
+    if (dark) {
+      // never a flood colour from a gauge that is not reporting, or that has
+      // no forecast: grey, with what is known (utils/interpolateSeverity.js)
+      return { dark, color: NO_DATA_COLOR, intensity: 0.15, severity: dark.reason,
+               height: dark.height, isInterpolated: false,
+               stationName: sevData?.stations?.[stationId]?.station_name };
+    }
     const entry = getInterpolatedStationState(stationId, hour, sevData, sw, stagesByIdRef.current);
     // An estimated stage ladder narrower than any NWS ladder in Texas cannot
     // carry a flood rating (API threshold_confidence "unrated"): a resaca
@@ -190,11 +198,23 @@ export default function TexasMap({
     };
   }
 
+  function darkLine(entry) {
+    const d = entry.dark;
+    const h = typeof d.height === 'number' ? ` at ${d.height.toFixed(2)} ft` : '';
+    if (d.reason === 'not reporting') {
+      const age = typeof d.ageMin === 'number'
+        ? (d.ageMin < 90 ? `${Math.round(d.ageMin)} min` : `${(d.ageMin / 60).toFixed(1)} h`) : null;
+      return `Not reporting (${d.status})${age ? ` — last reading ${age} ago${h}` : h}`;
+    }
+    return `Reporting${h}, but no forecast at this gauge${d.detail ? ` (${d.detail})` : ''}`;
+  }
+
   function zoneTooltip(feature) {
     const entry = resolve(feature.properties.station_id);
     const stationId = feature.properties.station_id;
     const name = entry?.stationName || stationsByIdRef.current[stationId]?.station_name || stationId;
-    if (!entry) return `<div style="font-size:12px;color:#9ca3af">No nearby gauge</div>`;
+    if (!entry) return `<div style="font-size:12px;color:#9ca3af">${stationsByIdRef.current[stationId] ? `${name}<br/>Not currently reporting` : 'No nearby gauge'}</div>`;
+    if (entry.dark) return `<div style="font-size:12px;color:#9ca3af">${name}<br/>${darkLine(entry)}</div>`;
     const hourLabel = formatHourLabel(latestRef.current.activeHour);
     const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
     return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}</div>`;
@@ -204,7 +224,8 @@ export default function TexasMap({
     const entry = resolve(feature.properties.station_id);
     const stationId = feature.properties.station_id;
     const name = entry?.stationName || stationsByIdRef.current[stationId]?.station_name || '';
-    if (!entry) return `<div style="font-size:12px;color:#9ca3af">${feature.properties.GNIS_NAME || 'Stream'} — no nearby gauge</div>`;
+    if (!entry) return `<div style="font-size:12px;color:#9ca3af">${feature.properties.GNIS_NAME || 'Stream'} — ${stationsByIdRef.current[stationId] ? 'gauge not currently reporting' : 'no nearby gauge'}</div>`;
+    if (entry.dark) return `<div style="font-size:12px;color:#9ca3af">${feature.properties.GNIS_NAME || ''}<br/>${name}<br/>${darkLine(entry)}</div>`;
     const hourLabel = formatHourLabel(latestRef.current.activeHour);
     const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
     return `<div style="font-size:12px">${feature.properties.GNIS_NAME || ''}<br/>${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}</div>`;
@@ -241,13 +262,23 @@ export default function TexasMap({
     const entry = resolve(stationId);
     const name = entry?.stationName || stationsByIdRef.current[stationId]?.station_name || stationId;
     if (!entry) return `<div style="font-size:12px;color:#9ca3af">${name}<br/>Not currently reporting</div>`;
+    if (entry.dark) return `<div style="font-size:12px;color:#9ca3af">${name}<br/>${darkLine(entry)}</div>`;
     const hourLabel = formatHourLabel(latestRef.current.activeHour);
     const note = entry.isInterpolated ? ' <span style="color:#6b7280">(interpolated)</span>' : '';
-    const chance = maxFloodChance(latestRef.current.statewideData?.stations?.[stationId]);
-    const watchLine = chance !== null && chance >= 0.005
-      ? `<br/><span style="color:${chance >= 0.2 ? WATCH_RING : '#9ca3af'}">${Math.round(chance * 100)}% chance of moderate flooding within 6h</span>`
+    const snap = latestRef.current.statewideData?.stations?.[stationId];
+    const chance = maxFloodChance(snap);
+    const official = snap?.threshold_confidence === 'official';
+    const within = typeof snap?.max_reliable_horizon_h === 'number' ? `${snap.max_reliable_horizon_h}h` : '6h';
+    const wave = snap?.upstream_wave;
+    const waveLine = wave && official
+      ? `<br/><span style="color:${WATCH_RING}">Flood wave upstream: ${wave.upstream_name || wave.upstream_id} `
+        + `rose ${Number(wave.rise_3h_ft).toFixed(1)} ft in 3 h — pages</span>`
       : '';
-    return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b> · ${entry.height.toFixed(2)}ft${note}${watchLine}</div>`;
+    const watchLine = chance !== null && chance >= 0.005
+      ? `<br/><span style="color:${official && chance >= 0.2 ? WATCH_RING : '#9ca3af'}">${Math.round(chance * 100)}% chance of NWS moderate flooding within ${within}`
+        + `${official ? '' : ' (estimated stages — not paged)'}</span>`
+      : '';
+    return `<div style="font-size:12px">${name}<br/>${hourLabel}: <b>${entry.severity}</b>${NWS_CATEGORY[entry.severity] ? ` (${NWS_CATEGORY[entry.severity]})` : ''} · ${entry.height.toFixed(2)}ft${note}${watchLine}${waveLine}</div>`;
   }
 
   function applyRestyle() {

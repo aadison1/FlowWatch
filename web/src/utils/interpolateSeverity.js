@@ -123,3 +123,30 @@ export function getInterpolatedStationState(stationId, hourFloat, severityData, 
     stationName: nowEntry?.station_name,
   };
 }
+
+/**
+ * Whether a gauge's dot must not show a flood class at all.
+ *
+ * The map used to check only `reporting`, so a gauge whose last reading was
+ * 29 hours old was painted green "now: NONE", and an elevation gauge dark for
+ * 43 h at 982 ft (against a 12 ft major stage) was the biggest purple dot in
+ * Texas (dashboard review 2026-10-18). A STALE / OUTAGE gauge is shown as not
+ * reporting, with its last reading's age; a gauge the forecast sweep holds no
+ * forecast for (refused, or failed: snapshot `not_forecast`) is shown as no
+ * forecast. Returns null for a healthy gauge.
+ */
+export function gaugeDarkness(stationId, severityData, statewideData) {
+  const now = severityData?.stations?.[stationId];
+  const snap = statewideData?.stations?.[stationId];
+  const status = now?.data_status || snap?.data_status;
+  if (status === 'STALE' || status === 'OUTAGE') {
+    return { reason: 'not reporting', status, ageMin: now?.reading_age_minutes ?? null,
+             height: now?.current_height_ft ?? snap?.current_height_ft ?? null };
+  }
+  if (statewideData?.stations && now?.reporting && !snap) {
+    const nf = (statewideData.not_forecast || []).find((e) => e.station_id === stationId);
+    return { reason: 'no forecast', status: 'NOT_FORECAST', ageMin: null,
+             height: now.current_height_ft ?? null, detail: nf?.reason || null };
+  }
+  return null;
+}

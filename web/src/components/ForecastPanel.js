@@ -1,6 +1,6 @@
 import React from 'react';
 import StageGauge from './StageGauge';
-import { SEVERITY_COLORS, ALERT_STYLES, UNRATED_COLOR } from '../constants/severity';
+import { SEVERITY_COLORS, ALERT_STYLES, UNRATED_COLOR, NWS_CATEGORY, displaySeverity } from '../constants/severity';
 import { centralDayTime, centralTime } from '../utils/localTime';
 
 /**
@@ -14,17 +14,27 @@ import { centralDayTime, centralTime } from '../utils/localTime';
  * standalone "stage thresholds" list — it carries the same information in
  * one instrument instead of three stacked cards saying overlapping things.
  */
-export default function ForecastPanel({ forecast, loading, error, selected, hour }) {
+export default function ForecastPanel({ forecast, loading, error, selected, hour, fetchedAt, onRetry }) {
   if (!selected) return <Empty />;
-  if (loading) return <Centered><Spinner /></Centered>;
-  if (error) return <ErrorCard error={error} station={selected?.station_id} />;
+  if (loading && !forecast) return <Centered><Spinner /></Centered>;
+  if (error && !forecast) return <ErrorCard error={error} station={selected?.station_id} onRetry={onRetry} />;
   if (!forecast) return null;
 
   const alert = ALERT_STYLES[forecast.alert_level] || ALERT_STYLES.NORMAL;
 
   return (
     <div style={{ padding: '0 0 var(--s5)' }}>
-      <StationHeader forecast={forecast} />
+      <StationHeader forecast={forecast} fetchedAt={fetchedAt} />
+      {error && (
+        // a refresh failed: keep the last forecast, but say how old it is
+        <Section>
+          <div role="status" style={{ fontSize: 12, color: 'var(--warn)', lineHeight: 1.5 }}>
+            Could not refresh this forecast ({error.message}) — showing the one from{' '}
+            {fetchedAt ? centralTime(fetchedAt) : 'earlier'}.{' '}
+            {onRetry && <button onClick={onRetry} style={retryBtn}>Retry</button>}
+          </div>
+        </Section>
+      )}
 
       <Section>
         <div style={{
@@ -44,14 +54,17 @@ export default function ForecastPanel({ forecast, loading, error, selected, hour
             </div>
             <div style={{ fontSize: 12, color: 'var(--silt)', marginTop: 2 }}>
               Peaks at <span className="num">{forecast.peak_height_ft}</span> ft
-              {' '}in <span className="num">{forecast.peak_hour}</span> h
-              {forecast.alert_level === 'NOT_RATED' ? ' · no flood rating at this gauge' : <>{' · '}{forecast.peak_severity}</>}
+              {' '}<span className="num">{forecast.peak_hour}</span> h after the latest reading
+              {forecast.alert_level === 'NOT_RATED' ? ' · no flood rating at this gauge'
+                : <>{' · '}{forecast.peak_severity}{NWS_CATEGORY[forecast.peak_severity]
+                    ? ` (${NWS_CATEGORY[forecast.peak_severity]})` : ''}</>}
             </div>
           </div>
         </div>
       </Section>
 
       <DataQualityNotice dq={forecast.data_quality} />
+      <UpstreamWave forecast={forecast} />
       <NwsRiverForecast forecast={forecast} />
 
       <Section label="Stage gauge">
@@ -61,7 +74,10 @@ export default function ForecastPanel({ forecast, loading, error, selected, hour
       <Section label="Next six hours">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--s1)' }}>
           {forecast.hourly_forecast?.map((h) => (
-            <HourRow key={h.horizon_hours} hour={h} />
+            <HourRow key={h.horizon_hours} hour={h}
+                     thresholdConfidence={forecast.threshold_confidence}
+                     hasAction={forecast.action_stage_ft != null}
+                     withDay={(forecast.data_quality || {}).status !== 'OK'} />
           ))}
         </div>
       </Section>
@@ -93,7 +109,7 @@ function Section({ label, children }) {
   );
 }
 
-function StationHeader({ forecast }) {
+function StationHeader({ forecast, fetchedAt }) {
   const unrated = forecast.threshold_confidence === 'unrated';
   const color = unrated ? UNRATED_COLOR : (SEVERITY_COLORS[forecast.current_severity] || 'var(--silt)');
   return (
@@ -136,6 +152,14 @@ function StationHeader({ forecast }) {
       <div style={{ fontSize: 13, color: 'var(--silt)', marginTop: 3 }}>
         {forecast.station_name || 'Texas stream gauge'}
       </div>
+      {/* As of when: the reading the forecast starts from, and when this
+          panel fetched it (it refreshes every 90 s while open). */}
+      <div className="num" style={{ fontSize: 11, color: 'var(--silt-dim)', marginTop: 3 }}>
+        {forecast.data_quality?.last_reading_utc && (
+          <>Reading {centralDayTime(forecast.data_quality.last_reading_utc)}</>
+        )}
+        {fetchedAt && <> · updated {centralTime(fetchedAt)}</>}
+      </div>
     </header>
   );
 }
@@ -171,6 +195,40 @@ export function NwsRiverForecast({ forecast }) {
                 from upstream and uses forecast rainfall; NWS forecasts take precedence.</>
             : <> NWS forecasts take precedence.</>}
           {' '}<a href={n.url} target="_blank" rel="noreferrer" style={{ color: 'var(--silt)' }}>water.noaa.gov</a>
+        </p>
+      </div>
+    </Section>
+  );
+}
+
+/* ─── Flood wave upstream ────────────────────────────────────────────── */
+
+/**
+ * The dispatcher pages on a flood wave upstream (scripts/33, on by default)
+ * whatever this gauge's own forecast says — Kerr County 2025. Without this
+ * an EM paged about Kerrville opened a panel reading NONE with nothing on
+ * the screen saying why (dashboard review 2026-10-18).
+ */
+function UpstreamWave({ forecast }) {
+  const w = forecast.upstream_wave;
+  if (!w) return null;
+  return (
+    <Section>
+      <div role="alert" style={{
+        padding: 'var(--s3) var(--s4)', background: 'rgba(239,68,68,0.10)',
+        border: '1px solid var(--bad)', borderLeft: '3px solid var(--bad)', borderRadius: 'var(--r2)',
+      }}>
+        <div style={{ fontFamily: 'var(--font-label)', fontSize: 12, fontWeight: 700,
+                      letterSpacing: '0.1em', color: 'var(--bad)' }}>
+          Flood wave upstream
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--silt)', marginTop: 5, lineHeight: 1.5 }}>
+          {w.upstream_name || w.upstream_id} is in moderate flooding
+          ({Number(w.height_ft).toFixed(1)} ft, moderate stage {Number(w.moderate_stage_ft).toFixed(1)} ft)
+          and rose {Number(w.rise_3h_ft).toFixed(1)} ft in 3 h
+          {typeof w.est_travel_h === 'number' ? <>; water reaches here in roughly {w.est_travel_h.toFixed(1)} h (estimated)</> : null}.
+          Alerts are sent on this even when the forecast below reads calm — the
+          model has not seen floods this fast.
         </p>
       </div>
     </Section>
@@ -228,10 +286,13 @@ function formatAge(min) {
 
 /* ─── Hourly ─────────────────────────────────────────────────────────── */
 
-function HourRow({ hour }) {
-  const color = SEVERITY_COLORS[hour.severity] || 'var(--silt)';
-  const depth = hour.depth_above_action_ft;
-  const above = depth >= 0;
+function HourRow({ hour, thresholdConfidence, hasAction = true, withDay = false }) {
+  const shown = displaySeverity(hour.severity, thresholdConfidence);
+  const color = shown.rated ? (SEVERITY_COLORS[hour.severity] || 'var(--silt)') : UNRATED_COLOR;
+  // depth is measured from the action stage; with none, the API's figure is
+  // the height itself ("+1.9 ft vs action" for a river at 1.9 ft)
+  const depth = hasAction ? hour.depth_above_action_ft : null;
+  const above = typeof depth === 'number' && depth >= 0;
   const escalated = hour.severity_source === 'threshold-escalated';
   const pMod = hour.flood_probability ? hour.flood_probability.moderate : null;
   // Hybrid rule: the severity classifier called a flood above the height
@@ -266,7 +327,9 @@ function HourRow({ hour }) {
         +{hour.horizon_hours}h
         {hour.valid_time && (
           <span style={{ display: 'block', fontSize: 10, color: 'var(--silt-dim)' }}>
-            {(centralTime(hour.valid_time) || '').replace(/ C[DS]T$/, '')}
+            {withDay
+              ? (centralDayTime(hour.valid_time) || '').replace(/ C[DS]T$/, '')
+              : (centralTime(hour.valid_time) || '').replace(/ C[DS]T$/, '')}
           </span>
         )}
       </span>
@@ -276,7 +339,9 @@ function HourRow({ hour }) {
           {hour.predicted_height_ft.toFixed(2)} ft
         </span>
         <span style={{ fontSize: 11, color: above ? 'var(--warn)' : 'var(--silt-dim)', marginLeft: 8 }}>
-          <span className="num">{above ? '+' : ''}{depth.toFixed(1)}</span> ft vs action
+          {typeof depth === 'number'
+            ? <><span className="num">{above ? '+' : ''}{depth.toFixed(1)}</span> ft vs action</>
+            : 'no action stage'}
         </span>
         {/* The chance of reaching moderate flood stage this hour. Alerts are
             sent on this (at 20% by default), not on the most-likely class
@@ -289,7 +354,7 @@ function HourRow({ hour }) {
             style={{ fontSize: 10, marginTop: 2,
                      color: pMod >= 0.2 ? 'var(--warn)' : 'var(--silt-dim)' }}
           >
-            {Math.round(pMod * 100)}% chance of moderate flooding
+            {Math.round(pMod * 100)}% chance of NWS moderate flooding
           </div>
         )}
       </div>
@@ -329,8 +394,11 @@ function HourRow({ hour }) {
               ◆
             </span>
           )}
-          {hour.severity}
+          {shown.label}
         </div>
+        {shown.rated && shown.nws && (
+          <div style={{ fontSize: 9, color: 'var(--silt-dim)', letterSpacing: '0.04em' }}>{shown.nws}</div>
+        )}
         <div
           className="num"
           title={limited ? reach.note : undefined}
@@ -484,7 +552,7 @@ function Empty() {
   );
 }
 
-function ErrorCard({ error, station }) {
+function ErrorCard({ error, station, onRetry }) {
   // A refusal the API explained is not a fault — 41 Texas gauges report
   // water-surface elevation rather than stage above a local datum, are
   // excluded from the model's training set, and get a 422 saying so. Painting
@@ -519,12 +587,20 @@ function ErrorCard({ error, station }) {
         <p style={{ fontSize: 12, color: 'var(--silt-dim)', marginTop: 6 }}>
           {explained
             ? 'Its current reading is still shown on the map; only the model forecast is withheld.'
-            : 'Pick the gauge again to retry, or check that the forecast service is running.'}
+            : error?.status === 429
+              ? 'Too many requests from this address — wait a minute.'
+              : 'The gauge or the forecast service did not answer.'}
+          {!explained && onRetry && <> <button onClick={onRetry} style={retryBtn}>Retry</button></>}
         </p>
       </div>
     </div>
   );
 }
+
+const retryBtn = {
+  background: 'transparent', border: '1px solid var(--rule)', borderRadius: 'var(--r1)',
+  color: 'var(--datum)', fontSize: 11, padding: '1px 8px', cursor: 'pointer',
+};
 
 function Spinner() {
   return (

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { SEVERITY_COLORS } from '../constants/severity';
+import { SEVERITY_COLORS, UNRATED_COLOR } from '../constants/severity';
 
 /**
  * The staff plate.
@@ -290,7 +290,8 @@ function buildScale(forecast, hour) {
 
   return {
     y, ticks, inScale, offScale, ci,
-    curColor: SEVERITY_COLORS[forecast.current_severity] || 'var(--signal)',
+    curColor: forecast.threshold_confidence === 'unrated' ? UNRATED_COLOR
+      : (SEVERITY_COLORS[forecast.current_severity] || 'var(--signal)'),
     current: {
       ft: cur,
       severity: forecast.current_severity,

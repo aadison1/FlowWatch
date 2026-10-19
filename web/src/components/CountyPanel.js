@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { SEVERITY_ORDER, severityColor } from '../constants/severity';
+import { SEVERITY_ORDER, severityColor, displaySeverity, NO_DATA_COLOR } from '../constants/severity';
 
 /**
  * The county view — the unit of attention this system is actually built for.
@@ -75,6 +75,12 @@ export default function CountyPanel({ counties, selectedFips, onSelectCounty,
           <span style={{ ...dot, background: severityColor(c.worstPeak) }} />
           <span style={{ flex: 1, textAlign: 'left', color: 'var(--datum)', fontSize: 13 }}>
             {c.name}
+            {/* the class in words too: colour alone fails a colour-blind duty officer */}
+            {c.worstPeak && c.worstPeak !== 'NONE' && (
+              <span className="eyebrow" style={{ marginLeft: 6, fontSize: 9, color: severityColor(c.worstPeak) }}>
+                {c.worstPeak}
+              </span>
+            )}
             {c.worstFromEstimatedOnly && (
               <span
                 title={`${c.worstPeak} comes only from gauges on estimated flood stages; `
@@ -88,7 +94,7 @@ export default function CountyPanel({ counties, selectedFips, onSelectCounty,
           {c.maxChanceOfficial !== null && c.maxChanceOfficial >= 0.2 && (
             <span
               className="num"
-              title={`${Math.round(c.maxChanceOfficial * 100)}% chance of moderate flooding within 6h at ${c.maxChanceStation} — alerts are sent at 20%`}
+              title={`${Math.round(c.maxChanceOfficial * 100)}% chance of NWS moderate flooding at ${c.maxChanceStation}, within the hours that gauge can be forecast — alerts are sent at 20%`}
               style={{ fontSize: 11, color: 'var(--warn)', marginRight: 8 }}
             >
               {Math.round(c.maxChanceOfficial * 100)}%
@@ -172,8 +178,11 @@ function CountyDetail({ county, onStationSelect }) {
       </div>
 
       {ordered.map((s) => (
-        <button key={s.station_id} onClick={() => onStationSelect(s)} style={row}>
-          <span style={{ ...dot, background: severityColor(s.peak_severity) }} />
+        // live: true — without it the panel forecast this gauge from the slim
+        // snapshot via POST /forecast: no rate of rise, no data quality, no
+        // NWS forecast (dashboard review 2026-10-18)
+        <button key={s.station_id} onClick={() => onStationSelect({ ...s, live: true })} style={row}>
+          <span style={{ ...dot, background: gaugeColor(s) }} />
           <span style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
             <span style={{
               display: 'block', color: 'var(--datum)', fontSize: 12,
@@ -196,15 +205,26 @@ function CountyDetail({ county, onStationSelect }) {
                 s.horizon_profile_source === 'neighbours' && ' (nearby)'}
             </span>
           </span>
-          {s.data_status && s.data_status !== 'OK' && (
-            <span title={`Gauge ${s.data_status}`} style={{ fontSize: 10, color: 'var(--warn)' }}>
-              ◍
+          {s.data_status && s.data_status !== 'OK' ? (
+            <span title={`Gauge ${s.data_status}: its forecast is built on old readings`}
+                  className="eyebrow" style={{ fontSize: 9, color: 'var(--warn)' }}>
+              ◍ {s.data_status}
+            </span>
+          ) : (
+            <span className="eyebrow" style={{ fontSize: 9, color: gaugeColor(s) }}>
+              {displaySeverity(s.peak_severity, s.threshold_confidence).label}
             </span>
           )}
         </button>
       ))}
     </div>
   );
+}
+
+// what the map shows for the same gauge: grey when not reporting or unrated
+function gaugeColor(s) {
+  if (s.data_status === 'STALE' || s.data_status === 'OUTAGE') return NO_DATA_COLOR;
+  return displaySeverity(s.peak_severity, s.threshold_confidence).color;
 }
 
 const row = {

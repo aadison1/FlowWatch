@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import TexasMap from './components/TexasMap';
 import ForecastPanel from './components/ForecastPanel';
 import AlertBanner from './components/AlertBanner';
@@ -13,7 +13,7 @@ import { useStatewideForecast } from './hooks/useStatewideForecast';
 import { useIsMobile } from './hooks/useIsMobile';
 import { useCounties } from './hooks/useCounties';
 import { useHealth } from './hooks/useHealth';
-import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR, UNRATED_COLOR } from './constants/severity';
+import { SEVERITY_COLORS, SEVERITY_ORDER, NO_DATA_COLOR, UNRATED_COLOR, NWS_CATEGORY } from './constants/severity';
 
 // `??`, not `||`: a build served by the API itself (scripts/48) sets this to
 // the empty string, meaning "same origin", which `||` would discard.
@@ -33,19 +33,28 @@ export default function App() {
   const { statewideData } = useStatewideForecast(API_BASE);
   const { health, connected } = useHealth(API_BASE);
   const { counties } = useCounties(statewideData);
-  const { forecast, loading: forecastLoading, error: forecastError } =
+  // the median reading time across the sweep: what "T+2h" counts from
+  const typicalReadingUtc = useMemo(() => {
+    const ts = Object.values(statewideData?.stations || {})
+      .map((v) => v.reading_utc).filter(Boolean).sort();
+    return ts.length ? ts[Math.floor(ts.length / 2)] : null;
+  }, [statewideData]);
+  const { forecast, loading: forecastLoading, error: forecastError, fetchedAt, retry } =
     useForecast(API_BASE, selectedStation);
 
   // Show alert when a high-severity station is selected
+  // Cleared with the forecast: it used to return early on null, so the banner
+  // outlived the closed drawer and kept naming gauge A after B's fetch failed.
   useEffect(() => {
-    if (!forecast) return;
-    const level = forecast.alert_level;
-    if (level === 'WARNING' || level === 'EMERGENCY') {
+    const level = forecast?.alert_level;
+    if (forecast && (level === 'WARNING' || level === 'EMERGENCY')) {
       setAlertBanner({
         level,
         station: forecast.station_id,
+        stationName: forecast.station_name,
         severity: forecast.peak_severity,
         hour: forecast.peak_hour,
+        estimated: forecast.threshold_confidence !== 'official',
       });
     } else {
       setAlertBanner(null);
@@ -106,6 +115,8 @@ export default function App() {
           onPlayToggle={() => setSliderPlaying((p) => !p)}
           stale={!!statewideData?.stale}
           ageSeconds={statewideData?.age_seconds}
+          generatedUtc={statewideData?.generated_utc}
+          readingUtc={typicalReadingUtc}
           isMobile={isMobile}
           offline={!connected}
         />
@@ -151,6 +162,8 @@ export default function App() {
             forecast={forecast}
             loading={forecastLoading}
             error={forecastError}
+            fetchedAt={fetchedAt}
+            onRetry={retry}
             selected={selectedStation}
             hour={Math.round(activeHour)}
           />
@@ -501,8 +514,13 @@ function StatusDot({ connected, compact }) {
         boxShadow: connected ? '0 0 7px var(--good)' : 'none',
         flexShrink: 0,
       }} />
-      {!compact && (
-        <span style={{ fontSize: 11, color: 'var(--silt-dim)' }}>{label}</span>
+      {/* offline is said in words even on a phone: a red dot alone is
+          missed, and the map keeps showing its last data */}
+      {(!compact || !connected) && (
+        <span role={connected ? undefined : 'alert'}
+              style={{ fontSize: 11, color: connected ? 'var(--silt-dim)' : 'var(--bad)' }}>
+          {compact && !connected ? 'Offline' : label}
+        </span>
       )}
     </div>
   );
@@ -510,14 +528,18 @@ function StatusDot({ connected, compact }) {
 
 function MapLegend({ isMobile }) {
   const [open, setOpen] = useState(!isMobile);
+  // Each class with its NWS meaning: FlowWatch's MODERATE is NWS minor
+  // flooding, HIGH is NWS moderate (constants/severity.js NWS_CATEGORY).
   const items = SEVERITY_ORDER.map((key) => ({
-    label: key.charAt(0) + key.slice(1).toLowerCase(),
+    label: `${key.charAt(0) + key.slice(1).toLowerCase()} · ${NWS_CATEGORY[key]}`,
     color: SEVERITY_COLORS[key],
   }));
   items.push({ label: 'Stages not rated', color: UNRATED_COLOR });
-  items.push({ label: 'No gauge nearby', color: NO_DATA_COLOR });
-  // The ring is what pages: >= 20% chance of moderate flooding within 6h.
-  items.push({ label: '≥20% flood chance', color: 'transparent', ring: '#F59E0B' });
+  items.push({ label: 'Not reporting / no gauge', color: NO_DATA_COLOR });
+  // The ring is what pages (scripts/33's rule): an official gauge with >= 20%
+  // chance of NWS moderate flooding within its reliable horizon, or a flood
+  // wave seen upstream.
+  items.push({ label: 'Would page now', color: 'transparent', ring: '#F59E0B' });
 
   // Desktop has vertical room for the full legend sitting above the time
   // slider. On mobile the slider already claims the bottom strip, so the

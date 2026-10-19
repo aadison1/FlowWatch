@@ -38,3 +38,28 @@ export const ALERT_STYLES = {
 export function severityColor(severity) {
   return SEVERITY_COLORS[severity] || NO_DATA_COLOR;
 }
+
+// What each class means in NWS's words. FlowWatch's names are one step off
+// NWS's: MODERATE here is NWS *minor* flooding and HIGH is NWS *moderate*, so
+// "MODERATE · 30% chance of moderate flooding" used two different stages in
+// one row (dashboard review 2026-10-18). Shown beside every class name.
+export const NWS_CATEGORY = {
+  NONE:     'below action stage',
+  LOW:      'action stage',
+  MODERATE: 'minor flooding',
+  HIGH:     'moderate flooding',
+  CRITICAL: 'major flooding',
+};
+
+/**
+ * How a class is shown, everywhere: the one place an unrated gauge loses its
+ * flood colour and class name (it used to keep them in the hour rows, the
+ * stage plate and the county list while the header said NOT RATED).
+ */
+export function displaySeverity(severity, thresholdConfidence) {
+  if (thresholdConfidence === 'unrated') {
+    return { label: 'NOT RATED', color: UNRATED_COLOR, nws: 'no flood rating at this gauge', rated: false };
+  }
+  return { label: severity || '—', color: severityColor(severity),
+           nws: NWS_CATEGORY[severity] || '', rated: true };
+}

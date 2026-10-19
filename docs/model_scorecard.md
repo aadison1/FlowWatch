@@ -369,6 +369,37 @@ skewed impression to omit the audits that found nothing wrong.
 
 ---
 
+## Bugs found and fixed in the 2026-10-18 reviews
+
+Four independent read-only reviews (with probes against the live system) of
+the dispatcher, the API's live path and supervisor, the deploy kit and the
+dashboard. The dashboard ones, since an emergency manager reads them:
+
+- **A gauge picked from the county panel was not forecast live.** It went
+  to `POST /forecast` with the slim snapshot: no rate of rise (a rising river
+  forecast flat), a missing height filled with 10 ft, data quality not
+  assessed (an outage hidden), no NWS forecast. The county panel is the EM's
+  way in. Now `/live`, always.
+- **Dark gauges were painted as current.** A gauge whose last reading was
+  29 h old read green "now: NONE"; an elevation gauge dark for 43 h at
+  982 ft was the biggest purple dot in Texas. STALE/OUTAGE gauges and gauges
+  with no forecast are now grey with the reading's age.
+- **The map ring did not match the pager.** It took the best chance over six
+  hours at every gauge; the dispatcher pages official gauges only, within
+  each gauge's reliable horizon, and on a flood wave upstream — which the map
+  never showed. The ring now applies the dispatcher's rule, and the panel
+  shows the upstream wave.
+- **Failures looked like normal states.** Any API error with a message read
+  as a deliberate refusal; an error answer replaced the map's data (whole map
+  grey); an open panel never refreshed and gave no time. Now only a 422 is a
+  refusal, the last good data stays, the panel refreshes every 90 s, shows
+  the reading time, and has a working retry.
+- **Words.** FlowWatch's MODERATE is NWS minor flooding and HIGH is NWS
+  moderate; every class now carries its NWS meaning. The banner no longer
+  uses NWS product names ("FLOOD WARNING") for a gauge forecast. A gauge
+  with no action stage no longer shows its height as "depth above action".
+  The time slider says the clock time each forecast hour falls at.
+
 ## Bugs found and fixed in the 2026-09-21/22 and 2026-09-28 audits
 
 Listed because a system's trustworthiness rests partly on what its own

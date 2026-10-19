@@ -100,3 +100,24 @@ describe('getInterpolatedStationState', () => {
     expect(s.height).toBeCloseTo(15, 5);
   });
 });
+
+describe('gaugeDarkness', () => {
+  const { gaugeDarkness } = require('./interpolateSeverity');
+  it('a 29-hour-old reading is not reporting, not a calm river', () => {
+    const sev = { stations: { A: { reporting: true, data_status: 'OUTAGE', reading_age_minutes: 1740,
+                                   current_height_ft: 2.0, severity_code: 0 } } };
+    const d = gaugeDarkness('A', sev, { stations: { A: { data_status: 'OUTAGE' } } });
+    expect(d.reason).toBe('not reporting');
+    expect(d.ageMin).toBe(1740);
+  });
+  it('a reporting gauge the sweep did not forecast says so', () => {
+    const sev = { stations: { B: { reporting: true, data_status: 'OK', current_height_ft: 982.6 } } };
+    const d = gaugeDarkness('B', sev, { stations: {}, not_forecast: [] });
+    expect(d.reason).toBe('no forecast');
+  });
+  it('a healthy gauge is not dark', () => {
+    const sev = { stations: { C: { reporting: true, data_status: 'OK' } } };
+    expect(gaugeDarkness('C', sev, { stations: { C: { data_status: 'OK' } } })).toBe(null);
+    expect(gaugeDarkness('C', sev, null)).toBe(null);          // no sweep yet: nothing to compare
+  });
+});

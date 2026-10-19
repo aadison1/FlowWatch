@@ -30,10 +30,14 @@ export function useStatewideForecast(apiBase) {
             scheduleNext(RETRY_WHILE_UNREADY_MS);
             return null;
           }
+          // any other error keeps the last good snapshot (its age_seconds
+          // and generated_utc keep saying how old it is) and retries soon
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return r.json();
         })
         .then((json) => {
           if (cancelled || json === null) return;
+          if (!json || !json.stations) throw new Error('not a snapshot');
           setData(json);
           setLoading(false);
           scheduleNext(POLL_MS);
