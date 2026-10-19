@@ -24,8 +24,18 @@ deploy/push_to_server.sh root@SERVER_IP                         # http://SERVER_
 deploy/push_to_server.sh root@SERVER_IP flowwatch.example.org   # https://flowwatch.example.org/app/
 ```
 
-A sudo user (e.g. `ubuntu@SERVER_IP`) works as well as root. Without a domain, open port 8001 in the provider's firewall. The same
-command updates a running server later; alert state and logs are kept.
+A sudo user (e.g. `ubuntu@SERVER_IP`) works as well as root if its sudo asks
+no password — the default user on cloud images does. Setup turns on the
+server's firewall (ufw): SSH on whatever port it listens, plus 80/443 with a
+domain or 8001 without one. With a domain the API answers only through
+HTTPS — port 8001 is closed to the internet. If the provider also has a
+firewall of its own, open the same ports there. The same command updates a
+running server later; alert state and logs are kept, and the domain is
+remembered, so a later push without it keeps HTTPS.
+
+Rolling back: there is no automatic rollback. Check out the previous commit
+on the Mac (`git checkout <commit>`) and run the same command; alert state
+is kept.
 
 ## 3. Say where pages go (5 min)
 
@@ -42,7 +52,8 @@ For a shadow pilot, point these at a **test** inbox or channel.
 ## 4. Prove a page arrives (1 min)
 
 ```bash
-flowwatch-test-page        # on the server: 0 delivered, 4 a sink failed, 5 nothing configured
+flowwatch-test-page        # on the server (asks for sudo itself): 0 delivered, 4 a sink failed,
+                           # 5 nothing configured or a setting it cannot use
 ```
 
 ## 5. Know if it stops (10 min)
@@ -60,7 +71,8 @@ dispatcher run 14 minutes. Optional: a free USGS key
 ## 6. Check it from the Mac (2 min)
 
 ```bash
-python3 scripts/49_system_check.py --base http://SERVER_IP:8001     # expect 23 pass
+python3 scripts/49_system_check.py --base https://flowwatch.example.org   # with a domain
+python3 scripts/49_system_check.py --base http://SERVER_IP:8001          # without; expect 23 pass
 ```
 
 The first statewide sweep takes 1–5 minutes after a start; until then
@@ -68,6 +80,10 @@ freshness shows as a WARN.
 
 ## After that
 
+- Outside addresses are rate limited (120 requests a minute, 20 for the
+  ones that compute live: `/live`, county forecasts, POSTs) so a loop
+  against the API cannot starve the paging; the server itself never is.
+  `FLOODWATCH_RATE_LIMIT_PER_MIN` / `_HEAVY_PER_MIN` in `/etc/flowwatch.env`.
 - `journalctl -u flowwatch -f` and `/opt/flowwatch/logs/` for logs;
   `/health` reports the dispatcher, live accuracy and which USGS feed answers.
 - After a retrain: re-export the bundle (`scripts/27`) and re-run step 2.

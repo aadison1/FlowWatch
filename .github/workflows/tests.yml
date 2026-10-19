@@ -169,10 +169,37 @@ jobs:
           [ "$ok" = 1 ] || { echo "did not come back after a kill"; exit 1; }
           sudo sh /opt/flowwatch/deploy/server_setup.sh   # re-run (an update) is idempotent
 
+      - name: Ownership, firewall, and an update push that keeps alert state
+        run: |
+          # code is root's; the service owns only what it writes (deploy review 2026-10-18)
+          [ "$(stat -c %U /opt/flowwatch/scripts/14_forecast_api.py)" = root ]
+          [ "$(stat -c %U /opt/flowwatch/venv/bin/pip)" = root ]
+          sudo -u flowwatch test -w /opt/flowwatch/bundle/var
+          sudo -u flowwatch test -w /opt/flowwatch/bundle/data/cache
+          if sudo -u flowwatch test -w /opt/flowwatch/scripts; then echo "service can write its own code"; exit 1; fi
+          sudo ufw status | grep -q "Status: active"
+          ssh localhost true                                 # the firewall kept SSH open
+          sudo test -s /opt/flowwatch/bundle/var/alerts.jsonl   # the test pages above
+          lines=$(sudo wc -l < /opt/flowwatch/bundle/var/alerts.jsonl)
+          FLOWWATCH_BUNDLE=/tmp/bundle deploy/push_to_server.sh "$(id -un)@localhost"
+          [ "$(sudo wc -l < /opt/flowwatch/bundle/var/alerts.jsonl)" = "$lines" ]   # kept
+          sudo -u flowwatch test -w /opt/flowwatch/bundle/var                     # still writable
+          systemctl is-active flowwatch
+
       - name: The HTTPS path (Caddy; 'localhost' gets Caddy's local CA, no DNS needed)
         run: |
           sudo FLOWWATCH_DOMAIN=localhost sh /opt/flowwatch/deploy/server_setup.sh
           for i in $(seq 1 30); do curl -ksf https://localhost/health >/dev/null && break; sleep 2; done
           curl -ksf https://localhost/health \
             | python3 -c "import json,sys; assert json.load(sys.stdin)['model_loaded']"
+          # behind Caddy the plain-HTTP port listens on localhost only
+          for i in $(seq 1 30); do ss -Htln | grep -q ':8001 ' && break; sleep 2; done
+          ss -Htln | grep ':8001 '
+          ss -Htln | grep ':8001 ' | grep -q '127.0.0.1:8001'
+          if ss -Htln | grep ':8001 ' | grep -qE '0\.0\.0\.0:8001|\*:8001'; then echo "8001 open to all"; exit 1; fi
+          # a later push without the domain keeps it (remembered in /etc/flowwatch.domain)
+          sudo sh /opt/flowwatch/deploy/server_setup.sh
+          for i in $(seq 1 30); do curl -ksf https://localhost/health >/dev/null && break; sleep 2; done
+          curl -ksf https://localhost/health >/dev/null
+          ss -Htln | grep ':8001 ' | grep -q '127.0.0.1:8001'
 

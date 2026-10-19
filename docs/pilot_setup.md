@@ -67,11 +67,13 @@ Pick one or more; nothing is sent until one is configured.
 ## Before relying on it: send a test page
 
 ```bash
-python3 scripts/33_alert_dispatcher.py --test-page            # uses the settings above
+flowwatch-test-page                                           # on a server set up by deploy/
+python3 scripts/33_alert_dispatcher.py --test-page            # on the Mac; uses the settings above
 ```
 
 It sends one message labelled TEST, records it, and exits 0 delivered,
-4 a sink failed, 5 nothing configured. Do this once at setup and again
+4 a sink failed, 5 nothing configured (or a setting it cannot use, such as
+a comment left on the same line as a value). Do this once at setup and again
 after any change to the channel or the mail relay.
 
 ## Knowing it is still running

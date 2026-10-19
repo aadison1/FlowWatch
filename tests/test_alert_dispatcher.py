@@ -1075,3 +1075,15 @@ def test_a_gauge_the_api_could_not_forecast_gets_one_notice(tmp_path, monkeypatc
     assert [e["kind"] for e in sent] == ["GAUGE_DARK"]
     assert sent[0]["message"].startswith("FORECAST UNAVAILABLE: Trinity Rv at Dallas is in minor flooding at 31.2 ft")
     assert d.human_text(sent[0]).startswith("[FORECAST UNAVAILABLE] Trinity Rv at Dallas")
+
+
+def test_a_bad_setting_refuses_to_run_rather_than_degrade(tmp_path, monkeypatch):
+    """Deploy review: 'starttls   # note' meant plain SMTP with a login; 'text  # x' meant JSON to Slack."""
+    base = ["33", "--state", str(tmp_path / "s.json"), "--audit-log", str(tmp_path / "a.jsonl")]
+    monkeypatch.setenv("FLOODWATCH_WEBHOOK_FORMAT", "text   # chat")
+    monkeypatch.setattr("sys.argv", base + ["--webhook", "https://hooks.example.com/x"])
+    assert d.main() == 5
+    monkeypatch.delenv("FLOODWATCH_WEBHOOK_FORMAT")
+    monkeypatch.setenv("FLOODWATCH_SMTP_TLS", "starttls             # 587")
+    monkeypatch.setattr("sys.argv", base + ["--email", "a@example.gov"])
+    assert d.main() == 5

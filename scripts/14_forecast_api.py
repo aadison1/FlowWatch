@@ -779,6 +779,63 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ─── Per-client rate limit ───────────────────────────────────────────────────
+# The API has no login (a public dashboard is the point), and some endpoints
+# recompute live: /live fetches USGS, /counties/{fips}/forecast forecasts a
+# whole county, /forecast/batch runs 50 forecasts with SHAP. On a 1 GB server
+# a loop against those starves the statewide sweep and the dispatcher — the
+# paging — and can get the server's address throttled by USGS (deploy
+# review, 2026-10-18). Requests from this machine (the dispatcher, scripts/49)
+# are never limited; behind Caddy the client is X-Forwarded-For's first hop.
+RATE_LIMIT_PER_MIN = int(os.environ.get("FLOODWATCH_RATE_LIMIT_PER_MIN", "120"))
+RATE_LIMIT_HEAVY_PER_MIN = int(os.environ.get("FLOODWATCH_RATE_LIMIT_HEAVY_PER_MIN", "20"))
+_RATE: Dict[tuple, list] = {}
+_RATE_LOCK = threading.Lock()
+_LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+def _client_key(request) -> Optional[str]:
+    peer = request.client.host if request.client else ""
+    xff = request.headers.get("x-forwarded-for", "")
+    if peer in _LOOPBACK:
+        return xff.split(",")[0].strip() or None      # local, unproxied: exempt
+    return peer
+
+
+def _is_heavy(path: str, method: str) -> bool:
+    return (path.startswith("/live/") or method == "POST"
+            or (path.startswith("/counties/") and path.endswith("/forecast")))
+
+
+def _rate_ok(key: str, heavy: bool, now: float) -> bool:
+    with _RATE_LOCK:
+        if len(_RATE) > 20000:
+            _RATE.clear()                              # bounded; a reset only loosens limits
+        ok = True
+        for bucket, limit in ((("all", key), RATE_LIMIT_PER_MIN),) + (
+                ((("heavy", key), RATE_LIMIT_HEAVY_PER_MIN),) if heavy else ()):
+            hits = [t for t in _RATE.get(bucket, []) if now - t < 60]
+            if len(hits) >= limit:
+                ok = False
+            _RATE[bucket] = hits
+        if ok:
+            _RATE.setdefault(("all", key), []).append(now)
+            if heavy:
+                _RATE.setdefault(("heavy", key), []).append(now)
+        return ok
+
+
+@app.middleware("http")
+async def _rate_limit(request, call_next):
+    key = _client_key(request)
+    if key and RATE_LIMIT_PER_MIN > 0 and not _rate_ok(
+            key, _is_heavy(request.url.path, request.method), time.time()):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "rate limit: too many requests from this address, "
+                                       "retry in a minute"}, status_code=429,
+                            headers={"Retry-After": "60"})
+    return await call_next(request)
+
 # The dashboard, served from this same process when its production build is
 # present (scripts/48 builds it). One origin, one port, one thing to host:
 # an EM opening /app/ gets the map without a second server or any CORS. In
@@ -3575,7 +3632,24 @@ _RESPONSE_CACHE: Dict[tuple, tuple] = {}
 _RESPONSE_CACHE_LOCK = threading.Lock()
 
 
+_INFLIGHT: Dict[tuple, threading.Lock] = {}
+
+
 def _cached(key: tuple, ttl: float, compute):
+    if ttl > 0:
+        # one computation per key at a time: identical requests arriving
+        # together wait for the first instead of each recomputing it
+        with _RESPONSE_CACHE_LOCK:
+            lock = _INFLIGHT.setdefault(key, threading.Lock())
+            if len(_INFLIGHT) > 4000:
+                _INFLIGHT.clear()
+                _INFLIGHT[key] = lock
+        with lock:
+            return _cached_compute(key, ttl, compute)
+    return compute()
+
+
+def _cached_compute(key: tuple, ttl: float, compute):
     now = time.time()
     if ttl > 0:
         with _RESPONSE_CACHE_LOCK:
@@ -3606,8 +3680,16 @@ def live_forecast(
     exact same features as the training pipeline (script 12).
     Cached for LIVE_CACHE_S (60 s) per gauge and model.
     """
+    if _norm_sid(station_id) not in _KNOWN_SIDS():
+        # an id this system does not forecast never costs a USGS request
+        raise HTTPException(status_code=404, detail=f"Unknown station {station_id}: "
+                                                    f"not one of the {len(STAGES)} Texas gauges served")
     return _cached(("live", station_id, model), LIVE_CACHE_S,
                    lambda: _live_forecast_uncached(station_id, model))
+
+
+def _KNOWN_SIDS() -> set:
+    return {_norm_sid(s) for s in STAGES}
 
 
 # ─── NWS river forecast beside ours ───────────────────────────────────────────
@@ -4425,4 +4507,6 @@ if __name__ == "__main__":
     print(f"Live:     http://localhost:{port}/live/08158000")
     print("\n" + "=" * 70)
 
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")
+    # FLOODWATCH_HOST=127.0.0.1 behind a reverse proxy (deploy/server_setup.sh
+    # sets it with a domain) so the plain-HTTP port is not on the internet
+    uvicorn.run(app, host=os.environ.get("FLOODWATCH_HOST", "0.0.0.0"), port=port, log_level="info")

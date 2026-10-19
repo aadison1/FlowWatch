@@ -918,3 +918,22 @@ def test_health_reports_the_statewide_sweep_and_degrades_when_it_stalls(client, 
     assert body["statewide"]["stale"] is True and body["statewide"]["age_s"] >= 7000
     monkeypatch.setattr(api_module, "API_STARTED_AT", api_module.time.time() - 60)
     assert client.get("/health").json()["status"] == "ok"          # first sweep still landing
+
+
+def test_unknown_station_never_reaches_usgs(client, api_module, monkeypatch):
+    calls = []
+    monkeypatch.setattr(api_module, "fetch_live_usgs", lambda sid, *a, **k: calls.append(sid))
+    r = client.get("/live/99999999")
+    assert r.status_code == 404 and calls == []
+
+
+def test_remote_clients_are_rate_limited_and_local_ones_are_not(client, api_module, monkeypatch):
+    """Deploy review 2026-10-18: no limit on endpoints that recompute live."""
+    monkeypatch.setattr(api_module, "RATE_LIMIT_HEAVY_PER_MIN", 3)
+    api_module._RATE.clear()
+    remote = {"X-Forwarded-For": "203.0.113.9"}
+    codes = [client.get("/live/99999999", headers=remote).status_code for _ in range(5)]
+    assert codes[:3] == [404, 404, 404] and codes[3:] == [429, 429]
+    assert client.get("/health", headers=remote).status_code == 200        # light paths still fine
+    assert all(client.get("/live/99999999").status_code == 404 for _ in range(5))   # this machine
+    api_module._RATE.clear()

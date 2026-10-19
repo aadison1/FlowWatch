@@ -952,6 +952,18 @@ def main():
     global ALERT_TAU
     ALERT_TAU = args.min_probability if args.alert_on == "probability" else None
 
+    # argparse does not check choices against an env default, and systemd
+    # keeps a trailing "# note" as part of a value: a bad setting must stop
+    # here, not quietly post JSON to Slack or send a password without TLS
+    if args.webhook_format not in ("json", "text"):
+        print(f"FATAL: FLOODWATCH_WEBHOOK_FORMAT={args.webhook_format!r}: use json or text "
+              f"(no comment on the same line).", file=sys.stderr)
+        return 5
+    tls = os.environ.get("FLOODWATCH_SMTP_TLS", "starttls").strip().lower()
+    if args.email and tls not in ("starttls", "ssl", "none"):
+        print(f"FATAL: FLOODWATCH_SMTP_TLS={tls!r}: use starttls, ssl or none "
+              f"(no comment on the same line).", file=sys.stderr)
+        return 5
     if args.webhook and not args.webhook.lower().startswith(("http://", "https://")):
         print(f"FATAL: --webhook {args.webhook!r} is not an http(s) URL; no page could be "
               f"delivered to it.", file=sys.stderr)
