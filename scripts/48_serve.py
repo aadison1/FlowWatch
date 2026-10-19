@@ -311,6 +311,8 @@ def main() -> int:
     # review 2026-10-18): probe /health every minute, restart after 5 misses.
     next_probe, probe_misses = time.time() + 60, 0
     dispatch_timeout = max(120, args.dispatch_every * 60 - 60)
+    # the dispatcher stops fetching and saves its state before it is killed
+    dispatch_cmd += ["--deadline-s", str(max(60, dispatch_timeout - 90))]
     sys.path.insert(0, str(SCRIPTS))
     skill_lock, next_skill = threading.Lock(), time.time() + 1800
     fails_in_row = 0

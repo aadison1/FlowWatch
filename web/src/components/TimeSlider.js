@@ -15,7 +15,7 @@ const LOOP_DURATION_MS = 14000; // full 0->6->0 playback cycle
 const REAL_HOUR_EPSILON = 0.03;
 
 export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, stale, ageSeconds, isMobile, offline,
-                                     generatedUtc, readingUtc }) {
+                                     fetchedAtMs, readingUtc }) {
   // The age used to be frozen at fetch time; count it from generated_utc
   // against a clock that ticks (dashboard review 2026-10-18).
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -78,9 +78,11 @@ export default function TimeSlider({ hour, onHourChange, playing, onPlayToggle, 
   // serve one that's days old until the first background sweep finishes.
   // "20195m ago" is technically true and completely unreadable; step the
   // units so the staleness is legible at a glance.
-  const genMs = generatedUtc ? Date.parse(generatedUtc) : NaN;
-  const ageMin = Number.isFinite(genMs) ? Math.max(0, Math.round((nowMs - genMs) / 60000))
-    : ageSeconds != null ? Math.max(0, Math.round(ageSeconds / 60)) : null;
+  // the server's age when fetched, plus time since: a viewer's clock that
+  // runs slow cannot make a stale sweep read "just now"
+  const ageMin = ageSeconds != null
+    ? Math.max(0, Math.round((ageSeconds + (fetchedAtMs ? (nowMs - fetchedAtMs) / 1000 : 0)) / 60))
+    : null;
   const ageText =
     ageMin == null ? '' :
     ageMin < 1    ? 'just now' :

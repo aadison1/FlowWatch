@@ -147,7 +147,7 @@ export default function TexasMap({
   function resolve(stationId) {
     if (!stationId) return null;
     const { activeHour: hour, severityData: sevData, statewideData: sw } = latestRef.current;
-    const dark = gaugeDarkness(stationId, sevData, sw);
+    const dark = gaugeDarkness(stationId, sevData, sw, hour);
     if (dark) {
       // never a flood colour from a gauge that is not reporting, or that has
       // no forecast: grey, with what is known (utils/interpolateSeverity.js)

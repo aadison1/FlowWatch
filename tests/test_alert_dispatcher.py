@@ -948,8 +948,10 @@ def test_no_all_clear_for_a_gauge_missing_from_the_feed(tmp_path, monkeypatch):
     d.save_state(tmp_path / "s.json", {"episodes": {"08057000": _ep(t0)}, "pending": {}})
     other = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "NONE",
              "data_status": "OK", "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
-    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08057200": other}, t0, detail={})
-    assert kinds == [] and "08057000" in d.load_state(tmp_path / "s.json")["episodes"]
+    kinds, sent = _dark_run(tmp_path, monkeypatch, {"08057200": other}, t0, detail={})
+    # no all-clear; one notice that the gauge left the feed (regression review)
+    assert kinds == ["GAUGE_DARK"] and "dropped out of the live feed" in sent[0]["message"]
+    assert "08057000" in d.load_state(tmp_path / "s.json")["episodes"]
 
 
 def test_no_all_clear_without_a_fresh_forecast(tmp_path, monkeypatch):
@@ -1087,3 +1089,62 @@ def test_a_bad_setting_refuses_to_run_rather_than_degrade(tmp_path, monkeypatch)
     monkeypatch.setenv("FLOODWATCH_SMTP_TLS", "starttls             # 587")
     monkeypatch.setattr("sys.argv", base + ["--email", "a@example.gov"])
     assert d.main() == 5
+
+
+def test_an_absent_gauge_is_said_once_then_closed_so_its_next_flood_pages_new(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    d.save_state(tmp_path / "s.json", {"episodes": {"08057000": _ep(t0, station_name="Trinity Rv")}, "pending": {}})
+    other = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "NONE",
+             "data_status": "OK", "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    assert _dark_run(tmp_path, monkeypatch, {"08057200": other}, t0, detail={})[0] == ["GAUGE_DARK"]
+    assert _dark_run(tmp_path, monkeypatch, {"08057200": other}, t0 + timedelta(hours=1), detail={})[0] == []
+    _dark_run(tmp_path, monkeypatch, {"08057200": other}, t0 + timedelta(hours=49), detail={})
+    assert "08057000" not in d.load_state(tmp_path / "s.json")["episodes"]
+    flooding = {"threshold_confidence": "official", "county_code": "48113", "current_severity": "HIGH",
+                "data_status": "OK", "station_name": "Trinity Rv",
+                "hourly": [{"h": 1, "severity_code": 3, "p_mod": 0.9, "p_maj": 0.0}]}
+    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08057000": flooding, "08057200": other},
+                         t0 + timedelta(hours=50))
+    assert kinds == ["NEW"]
+
+
+def test_dark_gauge_with_an_open_episode_that_stopped_tripping_gets_the_notice(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    d.save_state(tmp_path / "s.json", {"episodes": {"08074000": _ep(t0, county="48201", quiet_polls=0)},
+                                        "pending": {}})
+    st = {"threshold_confidence": "official", "county_code": "48201", "current_severity": "MODERATE",
+          "current_height_ft": 31.0, "data_status": "OUTAGE",
+          "hourly": [{"h": 1, "severity_code": 0, "p_mod": 0.0, "p_maj": 0.0}]}
+    kinds, _ = _dark_run(tmp_path, monkeypatch, {"08074000": st}, t0)
+    assert kinds == ["GAUGE_DARK"]
+
+
+def test_one_empty_county_is_not_an_outage_but_all_empty_is(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    ok = {"station_id": "08057200", "threshold_confidence": "official", "county_code": "48113",
+          "current_severity": "NONE", "data_quality": {"status": "OK"},
+          "hourly_forecast": [{"horizon_hours": 1, "severity_code": 0,
+                               "flood_probability": {"moderate": 0.0, "major": 0.0}}]}
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: None)
+    monkeypatch.setattr(d, "utcnow", lambda: t0)
+    for answers, rc in (({"48113": [ok], "48085": []}, 0), ({"48113": [], "48085": []}, 6)):
+        monkeypatch.setattr(d, "get_json", lambda path, timeout=None, a=answers: {"stations": a[path.split("/")[2]]})
+        monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"), "--audit-log",
+                                         str(tmp_path / "a.jsonl"), "--counties", "48113,48085"])
+        assert d.main() == rc
+
+
+def test_past_the_deadline_the_cycle_stops_fetching_and_still_saves(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: calls.append(path) or {"stations": []})
+    monkeypatch.setattr(d.time, "monotonic", lambda: 1000.0)
+    monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"), "--audit-log",
+                                     str(tmp_path / "a.jsonl"), "--counties", "48113", "--deadline-s", "5"])
+    import itertools
+    clock = itertools.count(1000, 10)          # each call 10 s later: past the deadline at once
+    monkeypatch.setattr(d.time, "monotonic", lambda: float(next(clock)))
+    assert d.main() == 6 and calls == []       # not polled: exit 6, nothing fetched
+    assert (tmp_path / "s.json").exists()      # state saved

@@ -18,7 +18,9 @@
 export const ALERT_TAU = 0.2;
 
 function reliableHours(snap) {
-  const max = typeof snap?.max_reliable_horizon_h === 'number' ? snap.max_reliable_horizon_h : 6;
+  // as scripts/33 paging_horizon: a cap below 1 (or none) means all six
+  const cap = snap?.max_reliable_horizon_h;
+  const max = typeof cap === 'number' && cap >= 1 ? Math.min(cap, 6) : 6;
   return (snap?.hourly || []).filter((h) => typeof h.h === 'number' && h.h <= max);
 }
 
@@ -32,9 +34,15 @@ export function maxFloodChance(snap) {
   return best;
 }
 
+const HIGH = 3;   // severity code of NWS moderate flooding
+
 export function isOnWatch(snap, tau = ALERT_TAU) {
   if (!snap || snap.threshold_confidence !== 'official') return false;
   if (snap.upstream_wave) return true;
+  // already in NWS moderate flooding: the dispatcher pages at hour 0
+  if (snap.current_severity === 'HIGH' || snap.current_severity === 'CRITICAL') return true;
   const p = maxFloodChance(snap);
-  return p !== null && p >= tau;
+  if (p !== null) return p >= tau;
+  // no probabilities (an older snapshot): the dispatcher falls back to the class
+  return reliableHours(snap).some((h) => typeof h.severity_code === 'number' && h.severity_code >= HIGH);
 }

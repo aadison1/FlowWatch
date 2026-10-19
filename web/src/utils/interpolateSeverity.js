@@ -133,9 +133,9 @@ export function getInterpolatedStationState(stationId, hourFloat, severityData, 
  * Texas (dashboard review 2026-10-18). A STALE / OUTAGE gauge is shown as not
  * reporting, with its last reading's age; a gauge the forecast sweep holds no
  * forecast for (refused, or failed: snapshot `not_forecast`) is shown as no
- * forecast. Returns null for a healthy gauge.
+ * forecast at forecast hours. Returns null for a healthy gauge.
  */
-export function gaugeDarkness(stationId, severityData, statewideData) {
+export function gaugeDarkness(stationId, severityData, statewideData, hour = 1) {
   const now = severityData?.stations?.[stationId];
   const snap = statewideData?.stations?.[stationId];
   const status = now?.data_status || snap?.data_status;
@@ -143,7 +143,10 @@ export function gaugeDarkness(stationId, severityData, statewideData) {
     return { reason: 'not reporting', status, ageMin: now?.reading_age_minutes ?? null,
              height: now?.current_height_ft ?? snap?.current_height_ft ?? null };
   }
-  if (statewideData?.stations && now?.reporting && !snap) {
+  // no forecast greys the forecast hours only: "now" is an observation, and a
+  // gauge in observed flood must keep its colour (the dispatcher's FORECAST
+  // UNAVAILABLE notice names that level)
+  if (hour > 0.001 && statewideData?.stations && now?.reporting && !snap) {
     const nf = (statewideData.not_forecast || []).find((e) => e.station_id === stationId);
     return { reason: 'no forecast', status: 'NOT_FORECAST', ageMin: null,
              height: now.current_height_ft ?? null, detail: nf?.reason || null };

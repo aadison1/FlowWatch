@@ -69,6 +69,7 @@ import json
 import os
 import smtplib
 import sys
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -237,6 +238,19 @@ def candidates(sweep: dict, args, min_code: int) -> list:
     return out
 
 
+# A cycle that runs past the supervisor's limit is killed before it saves its
+# state: held calls never mature, imminent ones re-page as NEW each cycle and
+# nothing clears (regression review 2026-10-18). Past this deadline the cycle
+# stops fetching — counties count as not polled, pages use the snapshot — and
+# still saves. Set by --deadline-s (scripts/48 passes its timeout minus margin).
+DEADLINE = None
+ABSENT_CLOSE_H = 48
+
+
+def out_of_time() -> bool:
+    return DEADLINE is not None and time.monotonic() > DEADLINE
+
+
 def not_forecast_entries(resp: dict) -> list:
     """
     Gauges the API had live data for but could not forecast (scripts/14
@@ -263,14 +277,21 @@ def collect_direct(args, min_code: int, everything: list | None = None) -> list:
     gauges and comes back in about 12 seconds, with confidence, horizon
     reliability and the EM payload already attached -- no second fetch.
     """
-    out, polled, failed = [], set(), set()
+    out, polled, failed, empty = [], set(), set(), set()
     for fips in sorted(args.counties):
+        if out_of_time():
+            print(f"  ! county {fips}: not polled, cycle deadline reached", file=sys.stderr)
+            failed.add(fips)
+            continue
         try:
             resp = get_json(f"/counties/{fips}/forecast", timeout=args.timeout_s)
-            if not (resp.get("stations") or []):
+            if not (resp.get("stations") or []) and not (resp.get("not_forecast") or []):
                 # The API leaves out every gauge with no live data, so a USGS
-                # outage comes back as an empty county, not an error.
-                raise ValueError("no gauges in the response (USGS outage?)")
+                # outage comes back as empty counties, not an error. One empty
+                # county among answering ones is a dead gauge or two; every
+                # county empty is an outage (decided after the loop).
+                empty.add(fips)
+                continue
         except Exception as e:      # IncompleteRead, BadStatusLine... are not OSError
             # A county we could not poll is NOT a quiet county. Recorded so the
             # caller can refuse to clear its episodes and can exit non-zero.
@@ -299,11 +320,20 @@ def collect_direct(args, min_code: int, everything: list | None = None) -> list:
                 continue
             out.append({"station_id": sid, "horizon": h, "peak_code": peak,
                         "detail": st, "county": fips, "upstream_wave": wave})
+    if empty and not polled:
+        print(f"  ! no gauges reporting in {sorted(empty)} (USGS outage?)", file=sys.stderr)
+        failed |= empty
+    else:
+        # polled, with nobody reporting: its open episodes are held by the
+        # absent-gauge rule, and one retired gauge does not fail every cycle
+        polled |= empty
     return out, polled, failed
 
 
 def enrich(sid: str) -> dict | None:
     """Full forecast for a tripped station: confidence, reliability, EM payload."""
+    if out_of_time():
+        return None             # past the deadline: page from the snapshot, hold clears
     try:
         return get_json(f"/live/{sid}?include_shap=false")
     except Exception as e:          # any failure is "no detail", never a crash mid-cycle
@@ -800,6 +830,9 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
               or (detail or {}).get("gauge_dark_while_rising") else "")
     nf = (detail or {}).get("not_forecast_reason")
     msgs["GAUGE_DARK"] = (
+        f"GAUGE NOT REPORTING: {name} has dropped out of the live feed while a flood alert is open "
+        "there. FlowWatch cannot see this river until it reports again — check NWS and local observers."
+        if (detail or {}).get("absent_from_feed") else
         f"FORECAST UNAVAILABLE: {name} is {level}"
         + (f" at {now_ft:.1f} ft" if isinstance(now_ft, (int, float)) else "")
         + f", but FlowWatch could not forecast it ({nf}), so no flood page can come from this gauge"
@@ -920,6 +953,9 @@ def main():
     ap.add_argument("--no-dark-gauge-notice", dest="dark_gauge_notice", action="store_false", default=True,
                     help="do not send GAUGE_DARK when an official gauge stops reporting at/above "
                          "action stage with no episode open (docs §5z')")
+    ap.add_argument("--deadline-s", type=float, default=0,
+                    help="stop fetching after this many seconds and save state (0 = no limit; "
+                         "scripts/48 sets it below its own kill timeout)")
     ap.add_argument("--clear-polls", type=int, default=8,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
@@ -949,6 +985,8 @@ def main():
                          "sinks and exit: 0 delivered, 4 a sink failed, 5 no sink configured")
     args = ap.parse_args()
     args.counties = {c.strip() for c in args.counties.split(",") if c.strip()}
+    global DEADLINE
+    DEADLINE = time.monotonic() + args.deadline_s if args.deadline_s > 0 else None
     global ALERT_TAU
     ALERT_TAU = args.min_probability if args.alert_on == "probability" else None
 
@@ -1136,6 +1174,7 @@ def main():
         if ep is None:
             episodes[sid] = {
                 "county": c.get("county", ""),
+                "station_name": (detail or {}).get("station_name") or sid,
                 "severity": severity, "peak_severity": severity,
                 "started_utc": iso(now), "last_seen_utc": iso(now),
                 "last_notified_utc": iso(now), "notify_count": 1,
@@ -1176,7 +1215,9 @@ def main():
                 if status == "OK":
                     dark.pop(sid, None)              # reporting again: forget the outage
                 continue                             # DEGRADED <-> STALE flapping is one outage
-            if sid in dark or sid in episodes:
+            # an open episode's reminders carry the warning only while the gauge
+            # still trips; dark and no longer tripping, it would hear nothing
+            if sid in dark or (sid in episodes and sid in seen):
                 continue
             if SEV_CODE.get(st.get("current_severity") or "NONE", 0) < SEV_CODE["LOW"]:
                 continue
@@ -1211,9 +1252,34 @@ def main():
         if sid not in present_ids:
             # The API leaves out a gauge with no live data. Absent is not
             # quiet: without this a USGS outage cleared open floods after
-            # 2 h, exit 0 (review 2026-10-18).
-            print(f"    .. {sid} missing from this cycle's forecasts; holding episode open")
+            # 2 h, exit 0 (review 2026-10-18). Held open — but said once, and
+            # closed after ABSENT_CLOSE_H so that if the gauge comes back in
+            # flood it pages NEW, not "episode ongoing" (regression review).
+            since = ep.setdefault("absent_since_utc", iso(now))
+            if not ep.get("absent_notified"):
+                ev = build_event("GAUGE_DARK", sid,
+                                 {"station_name": ep.get("station_name") or sid, "absent_from_feed": True},
+                                 0, ep.get("severity") or "HIGH", None, {})
+                ev["gauge_severity"], ev["severity"] = ep.get("severity"), "NONE"
+                delivered, recorded = dispatch(ev, args)
+                undelivered += not delivered
+                unrecorded += not recorded
+                if delivered:
+                    ep["absent_notified"] = True
+                    fired += 1
+            try:
+                gone_h = (now - datetime.strptime(since, "%Y-%m-%dT%H:%M:%SZ")
+                          .replace(tzinfo=timezone.utc)).total_seconds() / 3600
+            except (TypeError, ValueError):
+                gone_h = 0.0
+            if gone_h >= ABSENT_CLOSE_H:
+                print(f"    .. {sid} missing for {gone_h:.0f} h; episode closed WITHOUT an all-clear")
+                del episodes[sid]
+            else:
+                print(f"    .. {sid} missing from this cycle's forecasts; holding episode open")
             continue
+        ep.pop("absent_since_utc", None)
+        ep.pop("absent_notified", None)
         ep["quiet_polls"] = ep.get("quiet_polls", 0) + 1
         if not decide_clear(ep, args.clear_polls):
             continue

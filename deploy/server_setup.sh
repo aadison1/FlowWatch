@@ -48,6 +48,10 @@ mkdir -p "$APP/logs" "$APP/bundle/var" "$APP/bundle/data/cache"
 # owns only what it writes: logs, alert state, the USGS/sweep cache.
 find "$APP" \( -path "$APP/logs" -o -path "$APP/bundle/var" -o -path "$APP/bundle/data/cache" \) -prune \
   -o -exec chown -h root:root {} +
+# ...and readable by the service: files copied off the Mac's exFAT drive
+# arrive mode 0700, and root-owned 0700 is a model the service cannot load
+find "$APP" \( -path "$APP/logs" -o -path "$APP/bundle/var" -o -path "$APP/bundle/data/cache" \) -prune \
+  -o ! -type l -exec chmod u+rwX,go+rX,go-w {} +
 chown -R flowwatch: "$APP/logs" "$APP/bundle/var" "$APP/bundle/data/cache"
 [ -f /etc/flowwatch.env ] || install -m 600 "$APP/deploy/flowwatch.env.example" /etc/flowwatch.env
 

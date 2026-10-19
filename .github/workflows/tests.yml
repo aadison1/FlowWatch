@@ -141,6 +141,8 @@ jobs:
       - name: deploy/push_to_server.sh, exactly as docs/go_live.md says
         run: |
           python3 tests/fixtures/make_ci_bundle.py /tmp/bundle
+          # as on the Mac: files copied off the exFAT drive are mode 0700
+          chmod 700 /tmp/bundle/models/* /tmp/bundle/data/raw/*.csv
           FLOWWATCH_BUNDLE=/tmp/bundle deploy/push_to_server.sh "$(id -un)@localhost"
           curl -fsS localhost:8001/app/ | grep -q '<div id="root">'
 
@@ -176,6 +178,9 @@ jobs:
           [ "$(stat -c %U /opt/flowwatch/venv/bin/pip)" = root ]
           sudo -u flowwatch test -w /opt/flowwatch/bundle/var
           sudo -u flowwatch test -w /opt/flowwatch/bundle/data/cache
+          for f in /opt/flowwatch/bundle/models/* /opt/flowwatch/bundle/data/raw/*.csv; do
+            sudo -u flowwatch test -r "$f" || { echo "service cannot read $f"; exit 1; }
+          done
           if sudo -u flowwatch test -w /opt/flowwatch/scripts; then echo "service can write its own code"; exit 1; fi
           sudo ufw status | grep -q "Status: active"
           ssh localhost true                                 # the firewall kept SSH open

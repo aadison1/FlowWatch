@@ -27,3 +27,11 @@ test('the ring follows the dispatcher: official gauges, reliable horizon, upstre
   expect(isOnWatch(official({ hourly: [{ h: 1, p_mod: 0 }],
     upstream_wave: { upstream_name: 'Guadalupe Rv at Hunt', rise_3h_ft: 17.9 } }))).toBe(true);
 });
+
+test('as the dispatcher: cap 0 means all six hours, a river already flooding pages, class fallback', () => {
+  const hourly = [{ h: 5, p_mod: 0.5 }];
+  expect(isOnWatch(official({ hourly, max_reliable_horizon_h: 0 }))).toBe(true);
+  expect(isOnWatch(official({ hourly: [{ h: 1, p_mod: 0 }], current_severity: 'HIGH' }))).toBe(true);
+  expect(isOnWatch(official({ hourly: [{ h: 2, severity_code: 3 }] }))).toBe(true);
+  expect(isOnWatch(official({ hourly: [{ h: 2, severity_code: 2 }] }))).toBe(false);
+});

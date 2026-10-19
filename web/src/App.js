@@ -115,7 +115,7 @@ export default function App() {
           onPlayToggle={() => setSliderPlaying((p) => !p)}
           stale={!!statewideData?.stale}
           ageSeconds={statewideData?.age_seconds}
-          generatedUtc={statewideData?.generated_utc}
+          fetchedAtMs={statewideData?._fetchedAtMs}
           readingUtc={typicalReadingUtc}
           isMobile={isMobile}
           offline={!connected}

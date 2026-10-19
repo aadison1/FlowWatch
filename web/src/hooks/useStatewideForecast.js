@@ -38,6 +38,9 @@ export function useStatewideForecast(apiBase) {
         .then((json) => {
           if (cancelled || json === null) return;
           if (!json || !json.stations) throw new Error('not a snapshot');
+          // when it arrived, so its age can keep counting on the server's
+          // figure rather than the viewer's (possibly wrong) clock
+          json._fetchedAtMs = Date.now();
           setData(json);
           setLoading(false);
           scheduleNext(POLL_MS);

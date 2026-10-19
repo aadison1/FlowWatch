@@ -798,8 +798,20 @@ def _client_key(request) -> Optional[str]:
     peer = request.client.host if request.client else ""
     xff = request.headers.get("x-forwarded-for", "")
     if peer in _LOOPBACK:
-        return xff.split(",")[0].strip() or None      # local, unproxied: exempt
-    return peer
+        key = xff.split(",")[0].strip()
+        if not key:
+            return None                                # local, unproxied: exempt
+    else:
+        key = peer
+    if ":" in key:
+        # IPv6: one subscriber holds a /64, so key on it — per address, they
+        # could rotate past the limit or flood the table (regression review)
+        try:
+            import ipaddress
+            key = str(ipaddress.ip_network(f"{key}/64", strict=False))
+        except ValueError:
+            pass
+    return key
 
 
 def _is_heavy(path: str, method: str) -> bool:
@@ -817,7 +829,10 @@ def _rate_ok(key: str, heavy: bool, now: float) -> bool:
             hits = [t for t in _RATE.get(bucket, []) if now - t < 60]
             if len(hits) >= limit:
                 ok = False
-            _RATE[bucket] = hits
+            if hits:
+                _RATE[bucket] = hits
+            else:
+                _RATE.pop(bucket, None)
         if ok:
             _RATE.setdefault(("all", key), []).append(now)
             if heavy:
@@ -2830,6 +2845,10 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
         missing = [sid for sid in chunk if sid not in answered
                    and ((_newest_reading(cached[sid]) if cached.get(sid) else None) or datetime.min) < stale_cut]
         others = [x for x in _source_order() if x not in tried]   # one that just failed: not again
+        with _SOURCE_LOCK:
+            # a source in its cooldown is not asked: a hanging one would add a
+            # timeout to every chunk of every sweep (regression review)
+            others = [x for x in others if _SOURCE_STATE[x]["down_until"] <= time.time()]
         if missing and others:
             try:
                 extra = _USGS_REQUEST[others[0]](missing, f"PT{USGS_WINDOW_H}H")
@@ -3474,7 +3493,11 @@ def _health_status(sw: dict) -> str:
 
 
 @app.get("/health")
-def health():
+async def health():
+    # async: answered on the event loop, not from the 40-thread pool that
+    # /live and county forecasts fill on a busy day — scripts/48 restarts an
+    # API that stops answering this, and must not kill a healthy busy one
+    # (regression review 2026-10-18). Reads memory and small files only.
     sw = _statewide_health()
     return {
         "status":       _health_status(sw),

@@ -946,3 +946,17 @@ def test_dashboard_files_do_not_count_against_the_rate_limit(client, api_module,
     assert all(client.get("/app/", headers=remote).status_code != 429 for _ in range(5))
     assert [client.get("/health", headers=remote).status_code for _ in range(3)] == [200, 200, 429]
     api_module._RATE.clear()
+
+
+def test_ipv6_clients_are_limited_per_64_and_idle_buckets_are_dropped(client, api_module, monkeypatch):
+    monkeypatch.setattr(api_module, "RATE_LIMIT_HEAVY_PER_MIN", 2)
+    api_module._RATE.clear()
+    codes = [client.get("/live/99999999", headers={"X-Forwarded-For": f"2001:db8:1:2::{i}"}).status_code
+             for i in range(1, 5)]                   # four addresses, one /64
+    assert codes == [404, 404, 429, 429]
+    assert api_module._rate_ok("x", False, 1e12) is True
+    api_module._RATE.clear()
+    api_module._rate_ok("old", False, 0.0)
+    api_module._rate_ok("old", False, 1000.0)           # its old hit expired: bucket rebuilt, not grown
+    assert len(api_module._RATE[("all", "old")]) == 1
+    api_module._RATE.clear()

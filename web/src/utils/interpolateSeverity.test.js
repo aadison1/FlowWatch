@@ -112,8 +112,9 @@ describe('gaugeDarkness', () => {
   });
   it('a reporting gauge the sweep did not forecast says so', () => {
     const sev = { stations: { B: { reporting: true, data_status: 'OK', current_height_ft: 982.6 } } };
-    const d = gaugeDarkness('B', sev, { stations: {}, not_forecast: [] });
+    const d = gaugeDarkness('B', sev, { stations: {}, not_forecast: [] }, 2);
     expect(d.reason).toBe('no forecast');
+    expect(gaugeDarkness('B', sev, { stations: {}, not_forecast: [] }, 0)).toBe(null);   // "now" is observed
   });
   it('a healthy gauge is not dark', () => {
     const sev = { stations: { C: { reporting: true, data_status: 'OK' } } };
