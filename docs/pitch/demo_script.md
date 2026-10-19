@@ -29,7 +29,9 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 ## 1. The map — 40 s
 
 - "Every dot is a USGS river gauge, about 800 in Texas, refreshed every 15
-  minutes. The colour is the forecast severity."
+  minutes. The colour is the forecast severity — the legend gives each one's
+  NWS meaning. Grey means the gauge isn't reporting: we don't paint a dead
+  gauge as calm. An amber ring means it would page right now."
 - Point at the header badge: "That's the system's measured record on floods
   the model never saw — 79% paged at least an hour ahead in live operation,
   92% if the data arrived instantly, 47.5% of pages false. Gauge readings are
@@ -40,8 +42,9 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 ## 2. Time slider — 20 s
 
 - Drag from **Now** to **T+6h**. "Now is the live reading; T+1 to T+6 are
-  forecasts. Between hours it interpolates height and never invents a severity
-  the model didn't call."
+  forecasts, and the label says the clock time — the hours count from the
+  latest readings, which are about 40 minutes old. Between hours it
+  interpolates height and never invents a severity the model didn't call."
 
 ## 3. The county view — 40 s
 
