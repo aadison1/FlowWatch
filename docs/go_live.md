@@ -50,7 +50,11 @@ flowwatch-test-page        # on the server: 0 delivered, 4 a sink failed, 5 noth
 Create a free check at healthchecks.io (period 15 min, grace 15 min), put
 its ping URL in `FLOODWATCH_HEARTBEAT_URL`, restart. If the server, the
 process or its network dies, that service emails you — FlowWatch cannot
-report its own death. Optional: a free USGS key
+report its own death. The ping also fails when the dispatcher fails, and
+when `/health` reads `degraded` (the statewide map's sweep stale for over
+~40 min), so a county-only setup still hears about a dead map. The service
+restarts the API if it stops answering for 5 minutes, and gives a stuck
+dispatcher run 14 minutes. Optional: a free USGS key
 (api.waterdata.usgs.gov/signup) in `FLOODWATCH_USGS_API_KEY`.
 
 ## 6. Check it from the Mac (2 min)

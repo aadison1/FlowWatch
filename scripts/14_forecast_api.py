@@ -2207,6 +2207,17 @@ def assess_live_reading(live: dict) -> Dict[str, Any]:
 
 # ─── USGS Live Data Fetch ─────────────────────────────────────────────────────
 
+# A reading stamped later than now + this is a logger clock error, not data.
+# Kept, it became the gauge's "current" reading: age 0, status OK, and every
+# real reading after it hidden — the gauge frozen while the river rose
+# (review 2026-10-18). Dropped wherever readings enter.
+FUTURE_READING_TOLERANCE = timedelta(minutes=15)
+
+
+def _is_future(t: Optional[datetime], now: Optional[datetime] = None) -> bool:
+    return t is not None and t > (now or _utcnow()) + FUTURE_READING_TOLERANCE
+
+
 def _parse_usgs_dt(s: Optional[str]) -> Optional[datetime]:
     """
     Parse a USGS NWIS dateTime ("2026-08-11T16:45:00.000-05:00") to naive UTC,
@@ -2240,12 +2251,14 @@ def _parse_usgs_timeseries(ts: dict) -> Optional[dict]:
         # though it were current.
         heights_15min = []
         times_15min = []
+        now_ = _utcnow()
         for v in readings:
             try:
                 val = float(v["value"])
-                if val > -999:
+                t_ = _parse_usgs_dt(v.get("dateTime"))
+                if val > -999 and not _is_future(t_, now_):
                     heights_15min.append(val)
-                    times_15min.append(_parse_usgs_dt(v.get("dateTime")))
+                    times_15min.append(t_)
             except (ValueError, KeyError):
                 continue
         if not heights_15min:
@@ -2399,7 +2412,7 @@ def _ts_points(ts: dict) -> List[dict]:
 
 def _newest_reading(ts: dict) -> Optional[datetime]:
     times = [_parse_usgs_dt(v.get("dateTime")) for v in _ts_points(ts)]
-    times = [t for t in times if t is not None]
+    times = [t for t in times if t is not None and not _is_future(t)]
     return max(times) if times else None
 
 
@@ -2411,11 +2424,17 @@ def _merge_timeseries(old: Optional[dict], new: dict, now: datetime) -> dict:
     _parse_usgs_timeseries() cannot tell the difference.
     """
     by_time: Dict[datetime, dict] = {}
+    future = 0
     for src in (old, new):
         for v in _ts_points(src or {}):
             t = _parse_usgs_dt(v.get("dateTime"))
-            if t is not None:
+            if _is_future(t, now):
+                future += 1
+            elif t is not None:
                 by_time[t] = v
+    if future:
+        site = ((new.get("sourceInfo") or {}).get("siteCode") or [{}])[0].get("value", "?")
+        print(f"[usgs] {site}: dropped {future} reading(s) stamped in the future (logger clock?)")
     cutoff = now - timedelta(hours=USGS_WINDOW_H)
     merged = [by_time[t] for t in sorted(by_time) if t >= cutoff]
     base = dict(new)
@@ -2703,8 +2722,9 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
 
     def fetch_chunk(chunk: List[str], period: str) -> bool:
         """True if either source answered; results are merged in place."""
-        series = None
+        series, used, tried = None, None, []
         for src in _source_order():
+            tried.append(src)
             try:
                 series = _USGS_REQUEST[src](chunk, period)
             except Exception as e:
@@ -2713,21 +2733,48 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
                       f"{type(e).__name__}: {str(e)[:120]}")
                 continue
             _source_result(src, True)
+            used = src
             break
         if series is None:
             return False
-        for ts in series:
+
+        def take(series_):
+            for ts in series_:
+                try:
+                    site_id = ts["sourceInfo"]["siteCode"][0]["value"]
+                except (KeyError, IndexError):
+                    continue
+                with _RAW_IV_LOCK:
+                    merged = _merge_timeseries(_RAW_IV.get(site_id), ts, now)
+                    _RAW_IV[site_id] = merged
+                answered.add(site_id)
+                parsed = _parse_usgs_timeseries(merged)
+                if parsed is not None:
+                    results[site_id] = parsed
+        take(series)
+        # A source can answer and still leave sites out. Failover used to
+        # happen only when the whole request raised, so a gauge the legacy
+        # feed dropped (its wind-down to Feb 2027) aged into OUTAGE while
+        # /health called the source healthy (review 2026-10-18). Ask the
+        # other source for sites missing and not heard from in 90 min.
+        stale_cut = now - timedelta(minutes=90)
+        missing = [sid for sid in chunk if sid not in answered
+                   and ((_newest_reading(cached[sid]) if cached.get(sid) else None) or datetime.min) < stale_cut]
+        others = [x for x in _source_order() if x not in tried]   # one that just failed: not again
+        if missing and others:
             try:
-                site_id = ts["sourceInfo"]["siteCode"][0]["value"]
-            except (KeyError, IndexError):
-                continue
-            with _RAW_IV_LOCK:
-                merged = _merge_timeseries(_RAW_IV.get(site_id), ts, now)
-                _RAW_IV[site_id] = merged
-            answered.add(site_id)
-            parsed = _parse_usgs_timeseries(merged)
-            if parsed is not None:
-                results[site_id] = parsed
+                extra = _USGS_REQUEST[others[0]](missing, f"PT{USGS_WINDOW_H}H")
+                _source_result(others[0], True)
+            except Exception as e:
+                _source_result(others[0], False)
+                print(f"[usgs] {others[0]}: {len(missing)} site(s) {used} left out also failed: "
+                      f"{type(e).__name__}: {str(e)[:120]}")
+                extra = []
+            before = len(answered)
+            take(extra)
+            if len(answered) > before:
+                print(f"[usgs] {others[0]} answered {len(answered) - before} of {len(missing)} "
+                      f"site(s) {used} left out")
         # A successful incremental request omits sites with no readings in
         # the period. That is USGS saying "nothing new", not a failure: keep
         # the cached series (its timestamp ages it honestly) rather than let
@@ -3321,10 +3368,48 @@ def _live_skill() -> Optional[dict]:
         return None
 
 
+def _statewide_health() -> dict:
+    """
+    The statewide sweep's own health. /health used to say "ok" whatever the
+    sweep did, and in --counties mode the dispatcher never reads it, so a
+    sweep failing every cycle was invisible to the heartbeat while the map
+    and live verification went stale (review 2026-10-18).
+    """
+    with _STATEWIDE_CACHE_LOCK:
+        cache = _STATEWIDE_CACHE
+    age_s = None
+    if cache is not None:
+        try:
+            age_s = int((_utcnow() - datetime.strptime(cache["generated_utc"], "%Y-%m-%dT%H:%M:%SZ"))
+                        .total_seconds())
+        except (KeyError, ValueError, TypeError):
+            age_s = None
+    stale = age_s is None or age_s > STATEWIDE_REFRESH_INTERVAL_S * 2.5
+    return {
+        "running": _STATEWIDE_LOOP_STARTED,
+        "age_s": age_s, "stale": stale,
+        "refresh_running_s": (None if _STATEWIDE_REFRESH_STARTED is None
+                              else int(time.time() - _STATEWIDE_REFRESH_STARTED)),
+        "forecast_count": (cache or {}).get("forecast_count"),
+        "station_count": (cache or {}).get("station_count"),
+        "not_forecast": len((cache or {}).get("not_forecast") or []),
+        "last_error": _STATEWIDE_LAST_ERROR,
+    }
+
+
+def _health_status(sw: dict) -> str:
+    """"degraded" once the sweep has had time to land (40 min) and is stale or missing."""
+    if not sw.get("running") or time.time() - API_STARTED_AT < 2400:
+        return "ok"
+    return "degraded" if sw.get("stale") else "ok"
+
+
 @app.get("/health")
 def health():
+    sw = _statewide_health()
     return {
-        "status":       "ok",
+        "status":       _health_status(sw),
+        "statewide":    sw,
         "model_loaded": BUNDLE is not None,
         "model_type":   BUNDLE["model_type"] if BUNDLE else "none",
         "stations_with_stages": len(STAGES),
@@ -3711,9 +3796,30 @@ def _current_severity_from_batch(station_ids: List[str], live_batch: Dict[str, d
     return result
 
 
+def _not_forecast_entry(sid: str, live: dict, err: Exception) -> dict:
+    """
+    A gauge with live data that could not be forecast. Reported, never
+    dropped: review 2026-10-18 found these vanished from the county response
+    with no log, so a flood at that gauge would page nobody. The dispatcher
+    sends a one-time notice when one is at/above action stage (scripts/33).
+    """
+    stages = STAGES.get(sid) or {}
+    h = live.get("current_height_ft")
+    try:
+        sev = SEVERITY_NAMES[height_to_severity_code(h, stages)] if h is not None else None
+    except Exception:
+        sev = None
+    return {"station_id": sid, "station_name": stages.get("station_name", ""),
+            "county_code": stages.get("county_code", ""),
+            "threshold_confidence": threshold_confidence_for(sid, stages) if stages else None,
+            "current_height_ft": h, "current_severity": sev,
+            "reason": re.sub(r"\s+", " ", f"{type(err).__name__}: {getattr(err, 'detail', err)}")[:200]}
+
+
 def _run_forecast_for_stations(
     station_ids: List[str],
     model_choice: str = "xgboost",
+    not_forecast: Optional[List[dict]] = None,
 ) -> List[ForecastResponse]:
     """
     Full 6-hour model forecast for a (typically small, single-county) set
@@ -3743,7 +3849,11 @@ def _run_forecast_for_stations(
                 reading, prebuilt_feats=feats, model_choice=model_choice,
                 data_quality=assess_live_reading(live),
             ))
-        except Exception:
+        except Exception as e:
+            entry = _not_forecast_entry(sid, live, e)
+            print(f"[county] {sid} not forecast: {entry['reason']}", file=sys.stderr)
+            if not_forecast is not None:
+                not_forecast.append(entry)
             continue
     return forecasts
 
@@ -3843,6 +3953,8 @@ _STATEWIDE_CACHE_LOCK = threading.Lock()
 # for ~20 min after a cold start, since the disk cache may be hours old) from
 # "the refresh loop is dead" (a real failure). Both look like an old snapshot.
 _STATEWIDE_REFRESH_STARTED: Optional[float] = None
+_STATEWIDE_LOOP_STARTED = False
+_STATEWIDE_LAST_ERROR: Optional[str] = None
 API_STARTED_AT = time.time()
 
 
@@ -3874,6 +3986,7 @@ def run_statewide_forecast_refresh() -> None:
 
     snapshot: Dict[str, dict] = {}
     no_data, failed, refused = 0, {}, 0
+    not_forecast: List[dict] = []
     for sid in station_ids:
         live = live_batch.get(sid)
         if live is None or not live.get("heights_1h"):
@@ -3952,6 +4065,7 @@ def run_statewide_forecast_refresh() -> None:
             # 36 different heights read as one cause, not 36
             key = re.sub(r"\d+(\.\d+)?", "#", f"{type(e).__name__}: {e}")[:160]
             failed.setdefault(key, []).append(sid)
+            not_forecast.append(_not_forecast_entry(sid, live, e))
             continue
 
     phase["inference"] = time.time() - t
@@ -3978,6 +4092,7 @@ def run_statewide_forecast_refresh() -> None:
         "county_roster": roster,
         "station_count": len(station_ids),
         "forecast_count": len(snapshot),
+        "not_forecast": not_forecast,
         "stations": snapshot,
     }
 
@@ -4009,9 +4124,13 @@ def _statewide_refresh_loop() -> None:
     while True:
         global _STATEWIDE_REFRESH_STARTED
         started = _STATEWIDE_REFRESH_STARTED = time.time()
+        global _STATEWIDE_LAST_ERROR
         try:
             run_statewide_forecast_refresh()
+            _STATEWIDE_LAST_ERROR = None
         except Exception as e:
+            _STATEWIDE_LAST_ERROR = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} " \
+                                    f"{type(e).__name__}: {str(e)[:200]}"
             print(f"[statewide refresh] cycle failed: {e}")
         finally:
             _STATEWIDE_REFRESH_STARTED = None
@@ -4055,6 +4174,8 @@ def _run_startup_tasks() -> None:
             _STATEWIDE_CACHE = cached
         except Exception:
             _STATEWIDE_CACHE = None
+    global _STATEWIDE_LOOP_STARTED
+    _STATEWIDE_LOOP_STARTED = True
     threading.Thread(target=_statewide_refresh_loop, daemon=True).start()
 
 
@@ -4169,7 +4290,8 @@ def _county_forecast_uncached(fips: str, model: str):
     if not station_ids:
         raise HTTPException(status_code=404, detail=f"No stations found for county FIPS {fips}")
 
-    forecasts = _run_forecast_for_stations(station_ids, model_choice=model)
+    not_forecast: List[dict] = []
+    forecasts = _run_forecast_for_stations(station_ids, model_choice=model, not_forecast=not_forecast)
     county_name = STAGES.get(station_ids[0], {}).get("county_name", "")
     peak_sev_code = max((SEVERITY_NAMES_REVERSE[fc.peak_severity] for fc in forecasts
                          if fc.threshold_confidence != "unrated"), default=0)
@@ -4183,6 +4305,8 @@ def _county_forecast_uncached(fips: str, model: str):
         "alert_level": alert_level(SEVERITY_NAMES[peak_sev_code]),
         "generated_utc": _utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "stations": [fc.model_dump() for fc in forecasts],
+        # live data in hand, but no forecast could be made (see _not_forecast_entry)
+        "not_forecast": not_forecast,
     }
 
 

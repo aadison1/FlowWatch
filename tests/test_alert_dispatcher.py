@@ -1050,3 +1050,28 @@ def test_null_timestamps_in_state_do_not_crash():
     now = datetime(2026, 5, 1, tzinfo=timezone.utc)
     ep = {"severity": "HIGH", "peak_severity": "HIGH", "last_notified_utc": None, "started_utc": None}
     assert d.decide(ep, d.SEV_CODE["HIGH"], now, 6) == "REMINDER"
+
+
+def test_a_gauge_the_api_could_not_forecast_gets_one_notice(tmp_path, monkeypatch):
+    """Review 2026-10-18: errored gauges vanished from /counties/{fips}/forecast with no log."""
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+    ok = {"station_id": "08057200", "threshold_confidence": "official", "county_code": "48113",
+          "current_severity": "NONE", "data_quality": {"status": "OK"},
+          "hourly_forecast": [{"horizon_hours": 1, "severity_code": 0,
+                               "flood_probability": {"moderate": 0.0, "major": 0.0}}]}
+    nf = {"station_id": "08057000", "station_name": "Trinity Rv at Dallas", "county_code": "48113",
+          "threshold_confidence": "official", "current_height_ft": 31.2, "current_severity": "MODERATE",
+          "reason": "ValueError: boom"}
+    sent = []
+    monkeypatch.setattr(d, "sink_audit", lambda e, p: sent.append(e))
+    monkeypatch.setattr(d, "get_json", lambda path, timeout=None: (
+        {"stations": [ok], "not_forecast": [nf]} if path.startswith("/counties/") else None))
+    for i in range(2):
+        monkeypatch.setattr(d, "utcnow", lambda i=i: t0 + timedelta(minutes=15 * i))
+        monkeypatch.setattr("sys.argv", ["33", "--state", str(tmp_path / "s.json"),
+                                         "--audit-log", str(tmp_path / "a.jsonl"), "--counties", "48113"])
+        assert d.main() == 0
+    assert [e["kind"] for e in sent] == ["GAUGE_DARK"]
+    assert sent[0]["message"].startswith("FORECAST UNAVAILABLE: Trinity Rv at Dallas is in minor flooding at 31.2 ft")
+    assert d.human_text(sent[0]).startswith("[FORECAST UNAVAILABLE] Trinity Rv at Dallas")

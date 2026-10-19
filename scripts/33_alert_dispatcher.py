@@ -237,6 +237,20 @@ def candidates(sweep: dict, args, min_code: int) -> list:
     return out
 
 
+def not_forecast_entries(resp: dict) -> list:
+    """
+    Gauges the API had live data for but could not forecast (scripts/14
+    `not_forecast`). Treated like a dark gauge: a one-time notice when one is
+    at/above action stage, since no forecast means no page could come from it.
+    """
+    out = []
+    for e in resp.get("not_forecast") or []:
+        if e.get("station_id"):
+            print(f"  ! {e['station_id']} not forecast this cycle: {e.get('reason')}", file=sys.stderr)
+            out.append({**e, "data_status": "NOT_FORECAST", "not_forecast_reason": e.get("reason")})
+    return out
+
+
 def collect_direct(args, min_code: int, everything: list | None = None) -> list:
     """
     Per-county live forecasts, computed on demand.
@@ -264,6 +278,8 @@ def collect_direct(args, min_code: int, everything: list | None = None) -> list:
             failed.add(fips)
             continue
         polled.add(fips)
+        if everything is not None:
+            everything.extend(not_forecast_entries(resp))
         for st in resp.get("stations", []) or []:
             sid = st.get("station_id")
             if not sid:
@@ -348,6 +364,10 @@ def sink_audit(event: dict, path: Path) -> None:
         f.write(json.dumps(event) + "\n")
 
 
+def dark_title(event: dict) -> str:
+    return "FORECAST UNAVAILABLE" if event.get("not_forecast_reason") else "GAUGE NOT REPORTING"
+
+
 def human_text(event: dict) -> str:
     """
     The page as a person reads it — for email bodies and chat webhooks.
@@ -357,7 +377,7 @@ def human_text(event: dict) -> str:
     test = event.get("kind") == "TEST"
     word = {"HIGH": " (moderate flood)", "CRITICAL": " (major flood)"}.get(event.get("severity"), "")
     lines = [f"[TEST] {event['station_name']}" if test else
-             f"[GAUGE NOT REPORTING] {event['station_name']} ({event['station_id']})"
+             f"[{dark_title(event)}] {event['station_name']} ({event['station_id']})"
              if event.get("kind") == "GAUGE_DARK" else
              f"[{event['kind']}] {event['severity']}{word} — {event['station_name']} ({event['station_id']})",
              event["message"]]
@@ -418,7 +438,7 @@ def sink_email(event: dict, to_addr: str) -> bool:
     sender = os.environ.get("FLOODWATCH_SMTP_FROM", user or "flowwatch@localhost")
 
     m = EmailMessage()
-    m["Subject"] = (f"[GAUGE NOT REPORTING] {event['station_name']}" if event["kind"] == "GAUGE_DARK"
+    m["Subject"] = (f"[{dark_title(event)}] {event['station_name']}" if event["kind"] == "GAUGE_DARK"
                     else f"[{event['kind']}] {event['severity']} — {event['station_name']}")
     m["From"], m["To"] = sender, to_addr
     m.set_content(human_text(event) + "\n\n--- machine-readable payload (TX-FloodForecast-1.0) ---\n"
@@ -778,7 +798,12 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
     dq_age = ((detail or {}).get("data_quality") or {}).get("reading_age_minutes")
     rising = (" and rising" if ((detail or {}).get("data_quality") or {}).get("gauge_dark_while_rising")
               or (detail or {}).get("gauge_dark_while_rising") else "")
+    nf = (detail or {}).get("not_forecast_reason")
     msgs["GAUGE_DARK"] = (
+        f"FORECAST UNAVAILABLE: {name} is {level}"
+        + (f" at {now_ft:.1f} ft" if isinstance(now_ft, (int, float)) else "")
+        + f", but FlowWatch could not forecast it ({nf}), so no flood page can come from this gauge"
+          " until it can — check NWS and local observers." if nf else
         f"GAUGE NOT REPORTING: {name} went quiet {level}{rising}"
         + (f", last reading {now_ft:.1f} ft" if isinstance(now_ft, (int, float)) else "")
         + (f" {dq_age:.0f} min ago" if isinstance(dq_age, (int, float)) else "")
@@ -1001,6 +1026,7 @@ def main():
             return 3
         cands = candidates(sweep, args, min_code)
         seen_stations = [{"station_id": k, **v} for k, v in (sweep.get("stations") or {}).items()]
+        seen_stations += not_forecast_entries(sweep)
         print(f"  {sweep.get('station_count', 0)} stations scanned, "
               f"{len(cands)} at/above {args.min_severity}\n")
 
@@ -1134,7 +1160,7 @@ def main():
             if args.counties and (st.get("county_code") or "") not in args.counties:
                 continue
             status = st.get("data_status") or (st.get("data_quality") or {}).get("status")
-            if status not in ("STALE", "OUTAGE"):
+            if status not in ("STALE", "OUTAGE", "NOT_FORECAST"):
                 if status == "OK":
                     dark.pop(sid, None)              # reporting again: forget the outage
                 continue                             # DEGRADED <-> STALE flapping is one outage
@@ -1142,12 +1168,14 @@ def main():
                 continue
             if SEV_CODE.get(st.get("current_severity") or "NONE", 0) < SEV_CODE["LOW"]:
                 continue
-            detail = enrich(sid) or st
+            detail = (st if status == "NOT_FORECAST" else None) or enrich(sid) or st
             event = build_event("GAUGE_DARK", sid, detail, 0, st.get("current_severity") or "LOW",
                                 None, {})
             # severity NONE: a CAD keying on severity must not read this as a
             # flood call; the gauge's last class rides alongside
             event["gauge_severity"], event["severity"] = event["severity"], "NONE"
+            if st.get("not_forecast_reason"):
+                event["not_forecast_reason"] = st["not_forecast_reason"]
             delivered, recorded = dispatch(event, args)
             undelivered += not delivered
             unrecorded += not recorded

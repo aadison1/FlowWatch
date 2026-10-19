@@ -885,3 +885,36 @@ def test_an_nws_forecast_issued_after_the_clock_is_not_shown(api_module, monkeyp
     import requests
     monkeypatch.setattr(requests, "get", lambda *a, **k: R())
     assert api_module.nws_river_forecast(sid) is None
+
+
+def test_a_gauge_that_cannot_be_forecast_is_reported_not_dropped(client, api_module, monkeypatch):
+    """Review 2026-10-18: `except Exception: continue` dropped it from the county with no trace."""
+    sid = "00000001"
+    fips = api_module.STAGES[sid].get("county_code")
+    ts = api_module._utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    monkeypatch.setattr(api_module, "fetch_live_usgs_batch", lambda ids: {
+        s: {"current_height_ft": -6.0, "rate_1h": 0.0, "rate_6h": 0.0, "rate_24h": 0.0,
+            "max_height_24h": -6.0, "latitude": 30.0, "longitude": -97.0, "timestamp": ts,
+            "heights_1h": [-6.0] * 48, "n_readings": 40, "largest_gap_minutes": 15.0,
+            "history_hours": 47.0} for s in ids})
+    monkeypatch.setattr(api_module, "COUNTY_CACHE_S", 0)
+    body = client.get(f"/counties/{fips}/forecast").json()
+    nf = {e["station_id"]: e for e in body["not_forecast"]}
+    assert sid in nf and nf[sid]["reason"] and nf[sid]["current_height_ft"] == -6.0
+    assert sid not in {s["station_id"] for s in body["stations"]}
+
+
+def test_health_reports_the_statewide_sweep_and_degrades_when_it_stalls(client, api_module, monkeypatch):
+    """Review 2026-10-18: /health said "ok" with the sweep dead; --counties never noticed."""
+    body = client.get("/health").json()
+    assert body["status"] == "ok" and "statewide" in body          # tests: no sweep loop, so ok
+    old = (api_module._utcnow() - api_module.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    monkeypatch.setattr(api_module, "_STATEWIDE_CACHE", {"generated_utc": old, "forecast_count": 700,
+                                                         "station_count": 800, "stations": {}})
+    monkeypatch.setattr(api_module, "_STATEWIDE_LOOP_STARTED", True)
+    monkeypatch.setattr(api_module, "API_STARTED_AT", api_module.time.time() - 3 * 3600)
+    body = client.get("/health").json()
+    assert body["status"] == "degraded"
+    assert body["statewide"]["stale"] is True and body["statewide"]["age_s"] >= 7000
+    monkeypatch.setattr(api_module, "API_STARTED_AT", api_module.time.time() - 60)
+    assert client.get("/health").json()["status"] == "ok"          # first sweep still landing

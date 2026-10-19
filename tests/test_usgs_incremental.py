@@ -223,3 +223,21 @@ def test_series_map_rerun_is_picked_up_without_a_restart(api_module, tmp_path, m
     p.write_text(hdr + "8057000,new,matched,10,1.0,True,1,32.7,-96.8\n")
     os.utime(p, (p.stat().st_atime, p.stat().st_mtime + 5))
     assert api_module._waterdata_primary(["08057000"])["08057000"][0] == "new"
+
+
+def test_a_site_legacy_leaves_out_is_asked_of_the_new_api(api_module, usgs, monkeypatch):
+    """Review 2026-10-18: failover only on a raised request; a site legacy omitted aged into OUTAGE."""
+    t0 = NOW - timedelta(hours=2)
+    asked = []
+
+    def items(collection, params):
+        asked.append(collection)
+        if collection == "continuous":
+            return [_wd_feature("SILENT", "ts-s", t0 + timedelta(minutes=15 * i), 7.0 + i / 100) for i in range(9)]
+        return []
+    monkeypatch.setattr(api_module, "_waterdata_items", items)
+    monkeypatch.setattr(api_module, "USGS_SERIES_MAP", {"SILENT": ("ts-s", 32.8, -96.8)})
+    out = api_module.fetch_live_usgs_batch(["A", "SILENT"])
+    assert "A" in out and out["SILENT"]["current_height_ft"] == 7.08
+    st = api_module.usgs_source_status()["sources"]
+    assert st["nwis"]["requests_ok"] >= 1 and st["waterdata"]["requests_ok"] >= 1

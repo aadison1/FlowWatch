@@ -218,3 +218,19 @@ def test_forecast_hours_count_from_the_reading_not_from_now(api_module):
     fc = api_module.run_forecast(r, include_shap=False)
     t1 = next(h for h in fc.hourly_forecast if h.horizon_hours == 1)
     assert t1.valid_time == (taken + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_reading_stamped_in_the_future_cannot_freeze_the_gauge(api_module):
+    """Review 2026-10-18: a future-stamped reading became 'current' at age 0, status OK."""
+    now = api_module._utcnow()
+    pts = [{"value": str(5.0 + 0.5 * k), "dateTime": (now - api_module.timedelta(minutes=15 * (12 - k)))
+            .strftime("%Y-%m-%dT%H:%M:%S.000+00:00")} for k in range(12)]
+    pts.append({"value": "5.0", "dateTime": (now + api_module.timedelta(hours=1))
+                .strftime("%Y-%m-%dT%H:%M:%S.000+00:00")})
+    ts = {"values": [{"value": pts}], "sourceInfo": {"siteCode": [{"value": "00000001"}],
+          "geoLocation": {"geogLocation": {"latitude": 30.0, "longitude": -97.0}}}}
+    live = api_module._parse_usgs_timeseries(ts)
+    assert live["current_height_ft"] == 10.5
+    assert api_module._newest_reading(ts) < now + api_module.timedelta(minutes=1)
+    merged = api_module._merge_timeseries(None, ts, now)
+    assert len(merged["values"][0]["value"]) == 12

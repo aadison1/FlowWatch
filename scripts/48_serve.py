@@ -304,6 +304,13 @@ def main() -> int:
     next_dispatch = time.time() + 60          # give the first statewide sweep a head start
     restarts, backoff = 0, 5
     hb_url = os.environ.get("FLOODWATCH_HEARTBEAT_URL", "").strip()
+    if not hb_url:
+        log("WARNING: FLOODWATCH_HEARTBEAT_URL is unset — if this host or process dies, nothing "
+            "will say so (docs/go_live.md step 5)")
+    # An API that is alive but not answering (exit-only restart missed it,
+    # review 2026-10-18): probe /health every minute, restart after 5 misses.
+    next_probe, probe_misses = time.time() + 60, 0
+    dispatch_timeout = max(120, args.dispatch_every * 60 - 60)
     sys.path.insert(0, str(SCRIPTS))
     skill_lock, next_skill = threading.Lock(), time.time() + 1800
     fails_in_row = 0
@@ -325,9 +332,29 @@ def main() -> int:
                 backoff = 5
             continue
 
+        if time.time() >= next_probe:
+            next_probe = time.time() + 60
+            probe_misses = 0 if health(args.port, timeout=15) else probe_misses + 1
+            if probe_misses >= 5:
+                log(f"API not answering /health for {probe_misses} min — killing it for a restart")
+                probe_misses = 0
+                api.kill()
+                try:
+                    api.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    pass
+                continue
+
         if not args.no_dispatch and time.time() >= next_dispatch:
-            r = subprocess.run(dispatch_cmd, env=dispatch_env, capture_output=True, text=True,
-                               cwd=REPO)
+            try:
+                r = subprocess.run(dispatch_cmd, env=dispatch_env, capture_output=True, text=True,
+                                   cwd=REPO, timeout=dispatch_timeout)
+            except subprocess.TimeoutExpired as e:
+                # A hung dispatcher used to hold this loop (no API checks, no
+                # heartbeat) for as long as it hung.
+                out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+                r = subprocess.CompletedProcess(dispatch_cmd, 124, out,
+                                                f"dispatcher timed out after {dispatch_timeout}s")
             tail = (r.stdout.strip().splitlines() or [""])[-1]
             if r.returncode == 0:
                 log(f"dispatch: {tail}")
@@ -345,7 +372,12 @@ def main() -> int:
                 "last_run_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "exit_code": r.returncode, "ok": ok, "consecutive_failures": fails_in_row,
                 "summary": tail[-200:]})
-            heartbeat(hb_url, ok)
+            # /health "degraded" = the statewide sweep is stale or dead; in
+            # --counties mode the dispatcher never notices, so the heartbeat must
+            hstat = (health(args.port, timeout=15) or {}).get("status")
+            if hstat == "degraded":
+                log("health: degraded — statewide sweep stale (see /health statewide)")
+            heartbeat(hb_url, ok and hstat != "degraded")
             next_dispatch = time.time() + args.dispatch_every * 60
             # live verification: keep this cycle's forecast to score later
             try:
