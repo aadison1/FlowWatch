@@ -192,7 +192,7 @@ Say it plainly: NWS warns earlier when it warns. This is a second pair of eyes a
 
 **On the slide**
 
-> Three screens from the live dashboard (11 October 2026): the Dallas County panel (18 of 18 gauges in the sweep, 5 official, worst first, each with its reliable horizon); White Rock Creek's next six hours (height, depth against action stage, severity, confidence that drops past its reliable +4 h); and the same forecast as JSON (`TX-FloodForecast-1.0`: flood probability by hour, data quality, dark-while-rising, horizon reliability).
+> Three screens from the live dashboard (19 October 2026; `docs/pitch/screens/`): the Dallas County panel (18 of 18 gauges in the sweep, 5 official, worst first, each with its reliable horizon); White Rock Creek's next six hours (height, depth against action stage, severity, confidence that drops past its reliable +4 h); and the same forecast as JSON (`TX-FloodForecast-1.0`: flood probability by hour, data quality, dark-while-rising, horizon reliability).
 >
 > *Footer:* Quiet day: every gauge reads NONE. The live demo follows this slide.
 
