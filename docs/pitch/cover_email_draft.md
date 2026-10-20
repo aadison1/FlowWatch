@@ -1,0 +1,47 @@
+# Cover email — draft for Aadi to edit and send
+
+Fill in the bracketed parts. Attach `docs/pitch/one_pager.pdf` and the deck
+exported as PDF (open the deck → download as PDF). The deck link is private
+until you share it, so either attach the PDF or set the link to "anyone with
+the link can view" first.
+
+---
+
+**Subject:** Gauge-level flood forecasts for Dallas County — request for 20 minutes of feedback
+
+Dear [Name],
+
+My name is Aadi Soni; I'm a high school student in Dallas. Over the past
+several months I've built FlowWatch, a system that forecasts every USGS river
+gauge in Texas six hours ahead, every 15 minutes, including all 18 in Dallas
+County. For each gauge it gives a predicted height with a range, the chance
+of reaching moderate and major flood stage, and how far ahead that gauge can
+be trusted. It sends one page per flood, by email or webhook, with a JSON
+payload a CAD or EOC system can ingest. It is meant to sit beside NWS
+warnings, not replace them, and it is not faster than they are.
+
+I've tried to be straight about where it falls short. On a flood the model
+never saw — Kerr County in July 2025 — it gave no warning until I added a
+rule that routes floods downstream. In Dallas County, whose creeks rise in
+about two hours, it would have warned 2 of 9 recent floods ahead of time, and
+57% of its pages there would have been false alarms, almost all near-misses
+with the river already in minor flooding. The attached one-page summary has
+the full numbers, all measured on data the model never saw.
+
+I'd be grateful for two things:
+
+1. **Twenty minutes of feedback** from you or your staff: which gauges matter
+   to you, and how many false alarms a year would be acceptable for an extra
+   hour of warning.
+2. If it seems useful, **a shadow pilot** for one flood season: pages to a
+   test inbox alongside your current workflow, changing nothing about how
+   you respond.
+
+I can present in person or by video, with a short live demo, at whatever
+time suits you. The code is open at github.com/aadison1/FlowWatch.
+
+Thank you for your time and for the work your office does.
+
+Sincerely,
+Aadi Soni
+mr.aadi.soni@gmail.com · [phone]
