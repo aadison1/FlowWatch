@@ -4,7 +4,7 @@ For Aadi, presenting. It follows **slide 8** of the deck
 (https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH) and runs about 5
 minutes; the spare gauges at the end are for questions only. It assumes a quiet day:
 almost every gauge will read NONE. Say so — "this is what a normal day looks
-like" — and use the Harvey replay for what a flood looks like.
+like" — and use the Kerr County pages (Tab 3) for what a flood looks like.
 
 Gauges, URLs and payload fields below were checked against the live system on
 2026-10-13.
