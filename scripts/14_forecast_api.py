@@ -2438,6 +2438,8 @@ _RAW_IV: Dict[str, dict] = {}            # site -> raw NWIS timeSeries (merged)
 _RAW_IV_LOCK = threading.Lock()
 USGS_INCREMENTAL_PERIOD = "PT4H"
 USGS_INCREMENTAL_MAX_AGE_H = 3.0          # newer cache than this -> incremental
+USGS_FULL_REFRESH_H = 6.0                 # ...but a full window at least this often
+_LAST_FULL: Dict[str, float] = {}         # site -> when its full window last arrived
 USGS_WINDOW_H = 48
 
 
@@ -2798,7 +2800,13 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
     incremental, full = [], []
     for sid in unique_ids:
         newest = _newest_reading(cached[sid]) if cached[sid] else None
-        if newest is not None and (now - newest).total_seconds() / 3600 < USGS_INCREMENTAL_MAX_AGE_H:
+        # a full window every few hours: USGS flags bad readings after the
+        # fact (-999999, "equipment malfunction"), and an incremental answer
+        # only covers its own span — the Rio Grande at Rio Grande Village kept
+        # two days of a failed sensor's readings that USGS had withdrawn
+        stale_full = time.time() - _LAST_FULL.get(sid, 0) > USGS_FULL_REFRESH_H * 3600
+        if (newest is not None and not stale_full
+                and (now - newest).total_seconds() / 3600 < USGS_INCREMENTAL_MAX_AGE_H):
             incremental.append(sid)
         else:
             full.append(sid)
@@ -2822,7 +2830,7 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
         if series is None:
             return False
 
-        def take(series_):
+        def take(series_, full_window=(period != USGS_INCREMENTAL_PERIOD)):
             for ts in series_:
                 try:
                     site_id = ts["sourceInfo"]["siteCode"][0]["value"]
@@ -2832,6 +2840,8 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
                     merged = _merge_timeseries(_RAW_IV.get(site_id), ts, now)
                     _RAW_IV[site_id] = merged
                 answered.add(site_id)
+                if full_window:
+                    _LAST_FULL[site_id] = time.time()
                 parsed = _parse_usgs_timeseries(merged)
                 if parsed is not None:
                     results[site_id] = parsed
@@ -2859,7 +2869,7 @@ def fetch_live_usgs_batch(station_ids: List[str], allow_cached: bool = True) -> 
                       f"{type(e).__name__}: {str(e)[:120]}")
                 extra = []
             before = len(answered)
-            take(extra)
+            take(extra, full_window=True)
             if len(answered) > before:
                 print(f"[usgs] {others[0]} answered {len(answered) - before} of {len(missing)} "
                       f"site(s) {used} left out")
@@ -3731,6 +3741,8 @@ NWS_TIMEOUT_S = 6
 NWS_CACHE_S = 600
 NWS_FORECAST_MAX_AGE_H = 36
 _NWS_CACHE: Dict[str, tuple] = {}
+# every point of the latest NWS forecast per lid, for reading_check()
+_NWS_SERIES: Dict[str, list] = {}
 
 
 def load_nws_points() -> Dict[str, dict]:
@@ -3778,6 +3790,7 @@ def nws_river_forecast(station_id: str) -> Optional[Dict[str, Any]]:
         issued = _parse_usgs_dt(d.get("issuedTime"))
         pts = [(_parse_usgs_dt(x.get("validTime")), x.get("primary")) for x in d.get("data") or []]
         pts = [(t, float(v)) for t, v in pts if t is not None and v is not None and float(v) > -900]
+        _NWS_SERIES[pt["lid"]] = pts if issued else []
         clock = _utcnow().replace(tzinfo=None)
         age_h = (clock - issued).total_seconds() / 3600 if issued else None
         # issued in the future relative to the clock = not a forecast for now
@@ -3795,6 +3808,50 @@ def nws_river_forecast(station_id: str) -> Optional[Dict[str, Any]]:
     except Exception:
         _NWS_CACHE[pt["lid"]] = (now - NWS_CACHE_S + 120, None)     # retry in 2 min
     return result
+
+
+READING_CHECK_MIN_FT = 2.0
+READING_CHECK_WINDOW_H = 3.0
+
+
+def reading_check(station_id: str, reading_ft, reading_utc) -> Optional[Dict[str, Any]]:
+    """
+    Does the gauge's reading agree with NWS's own river forecast for the same
+    time? At a forecast point, NWS's forecasters start each forecast from the
+    river as they know it. Measured 19 Oct 2026 at the 50 points where one
+    fell within 3 h of the latest reading: median gap 0.03 ft, 99th percentile
+    0.62 ft — and the Rio Grande at Rio Grande Village 9.6 ft: its sensor had
+    jumped from 2.5 to 12 ft overnight in a dry week, USGS later flagged the
+    whole stretch as bad, NWS forecast 2.8 ft, and FlowWatch paged on it. A
+    gap over max(2 ft, a quarter of the action-to-major band) is reported
+    beside the forecast and in pages. Not a veto: a flood NWS has not caught
+    up with is a real disagreement too, and must still page.
+    """
+    pt = NWS_POINTS.get(station_id)
+    if not pt or reading_ft is None or not reading_utc:
+        return None
+    series = _NWS_SERIES.get(pt["lid"]) or []
+    t = _parse_usgs_dt(reading_utc if isinstance(reading_utc, str) else str(reading_utc))
+    if t is None or not series:
+        return None
+    near_t, near_v = min(series, key=lambda p: abs((p[0] - t).total_seconds()))
+    if abs((near_t - t).total_seconds()) > READING_CHECK_WINDOW_H * 3600:
+        return None
+    st = STAGES.get(station_id) or {}
+    try:
+        band = float(st.get("major_stage")) - float(st.get("action_stage"))
+    except (TypeError, ValueError):
+        band = 0.0
+    limit = max(READING_CHECK_MIN_FT, 0.25 * band if band == band else 0.0)
+    gap = float(reading_ft) - near_v
+    if abs(gap) < limit:
+        return {"status": "AGREES", "nws_ft": round(near_v, 2), "reading_ft": round(float(reading_ft), 2)}
+    return {"status": "DISAGREES_WITH_NWS", "nws_ft": round(near_v, 2),
+            "reading_ft": round(float(reading_ft), 2), "gap_ft": round(gap, 2),
+            "nws_valid_utc": near_t.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "summary": (f"CHECK THE GAUGE: NWS's river forecast puts this river at {near_v:.1f} ft "
+                        f"at that time; the gauge reads {float(reading_ft):.1f} ft. A gap this size "
+                        f"usually means a faulty sensor. NWS forecasts take precedence.")}
 
 
 def _live_forecast_uncached(station_id: str, model: str):
@@ -3833,10 +3890,14 @@ def _live_forecast_uncached(station_id: str, model: str):
             # point and one is current; None otherwise (scripts/81)
             "nws_river_forecast": nws_river_forecast(station_id),
         }
+        out["reading_check"] = reading_check(
+            station_id, live.get("current_height_ft"),
+            (out.get("data_quality") or {}).get("last_reading_utc") or live.get("timestamp"))
         # and inside the EM payload, which is all a CAD/EOC system ingests —
         # only here, on /live, so a statewide sweep never calls NWPS 347 times
         if isinstance(out.get("emergency_services_payload"), dict):
             out["emergency_services_payload"]["nws_river_forecast"] = out["nws_river_forecast"]
+            out["emergency_services_payload"]["reading_check"] = out["reading_check"]
         return out
     except HTTPException:
         # A deliberate status (e.g. the 422 for a gauge outside the model's

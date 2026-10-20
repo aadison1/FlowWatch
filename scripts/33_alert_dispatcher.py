@@ -756,6 +756,14 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
     # that used to hold back calls from stale gauges (their confidence was
     # capped), and suppressing them would be wrong — a gauge going dark while
     # rising is the Harvey failure. So the page carries it instead.
+    # The reading against NWS's own forecast for the same time (scripts/14
+    # reading_check). Rio Grande at Rio Grande Village, 18-19 Oct 2026: a
+    # failed sensor read 12.6 ft where NWS had 3 ft, and FlowWatch paged.
+    # Said in the page, never used to hold it: a flood NWS has not caught up
+    # with disagrees too.
+    rc = (detail or {}).get("reading_check") or {}
+    if rc.get("status") == "DISAGREES_WITH_NWS":
+        caveat += " " + rc.get("summary", "CHECK THE GAUGE: its reading disagrees with NWS's forecast.")
     dq = (detail or {}).get("data_quality") or {}
     if dq.get("gauge_dark_while_rising"):
         caveat += (" WARNING: this gauge stopped reporting while the river was "
@@ -840,7 +848,9 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
         f"GAUGE NOT REPORTING: {name} went quiet {level}{rising}"
         + (f", last reading {now_ft:.1f} ft" if isinstance(now_ft, (int, float)) else "")
         + (f" {dq_age:.0f} min ago" if isinstance(dq_age, (int, float)) else "")
-        + ". FlowWatch cannot see this river until it reports again — check NWS and local observers.")
+        + ". FlowWatch cannot see this river until it reports again — check NWS and local observers."
+        + (" " + ((detail or {}).get("reading_check") or {}).get("summary", "")
+           if ((detail or {}).get("reading_check") or {}).get("status") == "DISAGREES_WITH_NWS" else ""))
     msgs.update({
         "REMINDER":   f"Still a {cat}-flood alert at {name} — episode ongoing.{reading}{caveat}",
         "ALL_CLEAR":  f"All clear at {name}: the forecast has dropped below the alert threshold.{back}{extra}",

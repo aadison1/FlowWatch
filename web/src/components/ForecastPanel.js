@@ -63,6 +63,7 @@ export default function ForecastPanel({ forecast, loading, error, selected, hour
         </div>
       </Section>
 
+      <ReadingCheck check={forecast.reading_check} />
       <DataQualityNotice dq={forecast.data_quality} />
       <UpstreamWave forecast={forecast} />
       <NwsRiverForecast forecast={forecast} />
@@ -195,6 +196,36 @@ export function NwsRiverForecast({ forecast }) {
                 from upstream and uses forecast rainfall; NWS forecasts take precedence.</>
             : <> NWS forecasts take precedence.</>}
           {' '}<a href={n.url} target="_blank" rel="noreferrer" style={{ color: 'var(--silt)' }}>water.noaa.gov</a>
+        </p>
+      </div>
+    </Section>
+  );
+}
+
+/* ─── The reading against NWS ────────────────────────────────────────── */
+
+/**
+ * The gauge's reading against NWS's own forecast for the same time (API
+ * reading_check). Rio Grande at Rio Grande Village, Oct 2026: a failed
+ * sensor read 12.6 ft where NWS had 3 ft, and the system paged on it.
+ */
+export function ReadingCheck({ check }) {
+  if (!check || check.status !== 'DISAGREES_WITH_NWS') return null;
+  return (
+    <Section>
+      <div role="alert" style={{
+        padding: 'var(--s3) var(--s4)', background: 'rgba(245,158,11,0.10)',
+        border: '1px solid var(--warn)', borderLeft: '3px solid var(--warn)', borderRadius: 'var(--r2)',
+      }}>
+        <div style={{ fontFamily: 'var(--font-label)', fontSize: 12, fontWeight: 700,
+                      letterSpacing: '0.1em', color: 'var(--warn)' }}>
+          Check the gauge
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--silt)', marginTop: 5, lineHeight: 1.5 }}>
+          NWS's river forecast puts this river at <span className="num">{Number(check.nws_ft).toFixed(1)}</span> ft;
+          the gauge reads <span className="num">{Number(check.reading_ft).toFixed(1)}</span> ft. A gap this
+          size usually means a faulty sensor — and everything below is built on that reading.
+          NWS forecasts take precedence.
         </p>
       </div>
     </Section>
@@ -338,7 +369,8 @@ function HourRow({ hour, thresholdConfidence, hasAction = true, withDay = false 
         <span className="num" style={{ fontSize: 14, fontWeight: 600, color: 'var(--datum)' }}>
           {hour.predicted_height_ft.toFixed(2)} ft
         </span>
-        <span style={{ fontSize: 11, color: above ? 'var(--warn)' : 'var(--silt-dim)', marginLeft: 8 }}>
+        <span style={{ fontSize: 11, color: above ? 'var(--warn)' : 'var(--silt-dim)', marginLeft: 8,
+                       whiteSpace: 'nowrap', display: 'inline-block' }}>
           {typeof depth === 'number'
             ? <><span className="num">{above ? '+' : ''}{depth.toFixed(1)}</span> ft vs action</>
             : 'no action stage'}
@@ -397,7 +429,7 @@ function HourRow({ hour, thresholdConfidence, hasAction = true, withDay = false 
           {shown.label}
         </div>
         {shown.rated && shown.nws && (
-          <div style={{ fontSize: 9, color: 'var(--silt-dim)', letterSpacing: '0.04em' }}>{shown.nws}</div>
+          <div style={{ fontSize: 9, color: 'var(--silt-dim)', letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>{shown.nws}</div>
         )}
         <div
           className="num"

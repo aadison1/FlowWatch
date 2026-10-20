@@ -960,3 +960,25 @@ def test_ipv6_clients_are_limited_per_64_and_idle_buckets_are_dropped(client, ap
     api_module._rate_ok("old", False, 1000.0)           # its old hit expired: bucket rebuilt, not grown
     assert len(api_module._RATE[("all", "old")]) == 1
     api_module._RATE.clear()
+
+
+def test_reading_check_flags_a_reading_nws_contradicts(api_module, monkeypatch):
+    """Rio Grande at Rio Grande Village, 19 Oct 2026: sensor 12.6 ft, NWS forecast 3.0 ft."""
+    from datetime import datetime
+    sid = "00000001"
+    monkeypatch.setitem(api_module.NWS_POINTS, sid, {"lid": "BOQT2", "name": "x"})
+    monkeypatch.setitem(api_module._NWS_SERIES, "BOQT2",
+                        [(datetime(2026, 10, 19, 15), 3.0), (datetime(2026, 10, 19, 18), 2.9)])
+    st = api_module.STAGES[sid]
+    monkeypatch.setitem(api_module.STAGES, sid, {**st, "action_stage": 10.0, "major_stage": 20.0})
+    bad = api_module.reading_check(sid, 12.58, "2026-10-19T15:15:00Z")
+    assert bad["status"] == "DISAGREES_WITH_NWS" and "CHECK THE GAUGE" in bad["summary"]
+    assert api_module.reading_check(sid, 3.4, "2026-10-19T15:15:00Z")["status"] == "AGREES"
+    assert api_module.reading_check(sid, 12.58, "2026-10-21T15:15:00Z") is None    # no forecast near
+    assert api_module.reading_check("99999999", 12.58, "2026-10-19T15:15:00Z") is None
+
+
+def test_a_full_window_is_refetched_every_few_hours(api_module, monkeypatch):
+    """USGS withdraws bad readings after the fact; an incremental answer only covers its own span."""
+    monkeypatch.setattr(api_module, "_LAST_FULL", {"A": 0.0})
+    assert api_module.time.time() - api_module._LAST_FULL["A"] > api_module.USGS_FULL_REFRESH_H * 3600

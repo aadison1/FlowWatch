@@ -55,6 +55,7 @@ def usgs(api_module, monkeypatch):
     monkeypatch.setattr(api_module, "_utcnow", lambda: NOW)
     monkeypatch.setattr(api_module.time, "sleep", lambda s: None)
     api_module._RAW_IV.clear()
+    api_module._LAST_FULL.clear()
     _reset_sources(api_module)
     yield fake
     api_module._RAW_IV.clear()

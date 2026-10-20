@@ -77,3 +77,16 @@ test('a 404 is not dressed up as a deliberate refusal, and can be retried', () =
   expect(html).toContain('Forecast unavailable');
   expect(html).toContain('Retry');
 });
+
+test('a reading NWS contradicts is flagged on the panel', () => {
+  const html = renderToStaticMarkup(
+    <ForecastPanel selected={{ station_id: 'x' }} hour={0} forecast={fc({
+      reading_check: { status: 'DISAGREES_WITH_NWS', nws_ft: 3.0, reading_ft: 12.58, gap_ft: 9.58 } })} />);
+  expect(html).toContain('Check the gauge');
+  expect(html).toContain('3.0');
+  expect(html).toContain('12.6');
+  const ok = renderToStaticMarkup(
+    <ForecastPanel selected={{ station_id: 'x' }} hour={0} forecast={fc({
+      reading_check: { status: 'AGREES', nws_ft: 1.9, reading_ft: 1.9 } })} />);
+  expect(ok).not.toContain('Check the gauge');
+});

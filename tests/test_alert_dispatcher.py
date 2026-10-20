@@ -1148,3 +1148,13 @@ def test_past_the_deadline_the_cycle_stops_fetching_and_still_saves(tmp_path, mo
     monkeypatch.setattr(d.time, "monotonic", lambda: float(next(clock)))
     assert d.main() == 6 and calls == []       # not polled: exit 6, nothing fetched
     assert (tmp_path / "s.json").exists()      # state saved
+
+
+def test_a_page_carries_a_reading_nws_contradicts():
+    detail = {"station_name": "Rio Grande at Rio Grande Village", "current_height_ft": 12.6,
+              "reading_check": {"status": "DISAGREES_WITH_NWS", "nws_ft": 3.0, "reading_ft": 12.6,
+                                "summary": "CHECK THE GAUGE: NWS's river forecast puts this river at 3.0 ft"}}
+    e = d.build_event("NEW", "08375300", detail, 3, "HIGH", 40, {}, probability=24)
+    assert "CHECK THE GAUGE" in e["message"]
+    e = d.build_event("GAUGE_DARK", "08375300", detail, 0, "LOW", None, {})
+    assert "CHECK THE GAUGE" in e["message"]
