@@ -34,17 +34,17 @@ They saw **9 moderate floods**. "Onset" is the hour the river reached moderate s
 |---|---|
 | floods paged before onset, **live** | **2 of 9**, both at least an hour ahead |
 | …with instant data | 7 of 9 at least an hour ahead, median 1 h |
-| false alarms | **61%** with instant data: 14 of 23 pages, about 1.1 false per gauge per year (live, measured: 13 of 23, 57%) |
+| false alarms | **57%** live (13 of 23 pages); 61% with instant data (14 of 23) |
 | …of those: on a quiet river / in minor flooding | **0** / **79%**, a median **0.8 ft** short of moderate |
 
 Ten of the 14 were White Rock Creek. A 50% setting, replayed live, cuts false
-pages from about 13 to 6, and paged 1 flood ahead instead of 2. **Where to set that dial is your call.**
+pages from 13 to 6, and paged 1 flood ahead instead of 2. **Where to set that dial is your call.**
 
 *Live* = the real readings run through the live system as late as they arrive
 (~40 min); 5 more floods were paged within 15 minutes of onset.
 6 of the 9 rose in about two hours. Here it is situational awareness, not warning.
 
-**Statewide** (336 official gauges, the same 304 floods NWS was scored on; live, 303 of them — one gauge has no archived readings),
+**Statewide** (336 official gauges, the same 304 floods NWS was scored on; 303 replayed live),
 live: **87%** of floods paged before onset (79% an hour ahead), median
 **3 h**, **47.5%** false. NWS river Flood Warnings: **67%** before onset,
 median **11.8 h**, **26.7%** false.
