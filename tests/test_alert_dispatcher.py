@@ -1158,3 +1158,12 @@ def test_a_page_carries_a_reading_nws_contradicts():
     assert "CHECK THE GAUGE" in e["message"]
     e = d.build_event("GAUGE_DARK", "08375300", detail, 0, "LOW", None, {})
     assert "CHECK THE GAUGE" in e["message"]
+
+
+def test_a_reminder_from_a_dark_gauge_says_last_reading_not_reads():
+    detail = {"station_name": "Guadalupe Rv at Hunt", "current_height_ft": 37.5, "major_stage_ft": 22.0,
+              "data_quality": {"status": "OUTAGE", "reading_age_minutes": 1080}}
+    e = d.build_event("REMINDER", "08165500", detail, 0, "CRITICAL", None, {})
+    assert "last reading, 18 h ago, was 37.5 ft" in e["message"] and "reads 37.5" not in e["message"]
+    detail["data_quality"] = {"status": "OK"}
+    assert "The gauge reads 37.5 ft" in d.build_event("REMINDER", "08165500", detail, 0, "CRITICAL", None, {})["message"]

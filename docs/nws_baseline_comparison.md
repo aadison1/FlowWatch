@@ -2114,7 +2114,7 @@ Hourly rows cannot show sub-hour gains; the live path can:
 
 **Quote: with today's data delays (a median ~42 min, §5u), Kerrville about
 1¼ h and Comfort about 2¾ h before onset (1–1½ h and 2½–3 h); Hunt ½–1 h
-after onset.** About level with or a little ahead of NWS's Flash Flood
+after onset.** About level with NWS's Flash Flood
 Warnings at Kerrville and Comfort, behind its river Flood Warnings at both,
 and behind both at Hunt. The rule was designed after this flood, in the
 same test period: not independent proof. `data/kerr2025_live_path_replay.json`
@@ -2162,7 +2162,7 @@ moves pages later, not more or fewer of them (not replayed; it would need
 the full 2.6 years of readings).
 
 Dallas County's 9 floods at a 42-minute data age (no short hold): 3 of 9
-paged before onset (Trinity at Dallas 5.5 h, White Rock Ck 1.5 h and ¼ h),
+paged before onset (Elm Fk Trinity nr Carrollton 5.5 h, White Rock Ck 1.5 h and ¼ h),
 2 of 9 at least an hour ahead, 5 more within 15 minutes of onset. §5u said
 2 of 9 and 1 of 9. With the §5y hold: 2 of 9, both an hour or more ahead.
 
@@ -2216,8 +2216,8 @@ choice among three, made in the open, not a model fit.
 data 42 min old): 87% of floods paged before onset (86–89%) against NWS's
 67%; 79% at least an hour ahead (75–83%); median 3 h (2¾–3¼); 47.5% of
 pages false (measured, §5z) against NWS's 26.7%.** Dallas County: **2 of 9
-floods paged before onset, both at least an hour ahead (Trinity at Dallas
-5.5 h, White Rock Ck 1¼ h); 5 more within 15 minutes of onset; about 13
+floods paged before onset, both at least an hour ahead (Elm Fk Trinity nr
+Carrollton 5.5 h, White Rock Ck 1¼ h); 5 more within 15 minutes of onset; about 13
 false pages live against the backtest's 14** (every quiet stretch
 replayed). Kerr County is unchanged: its pages are upstream waves.
 

@@ -1,0 +1,68 @@
+FlowWatch pages, Kerr County flood of 4–5 July 2025 — replayed through the real paging system
+(scripts/83: the flood's archived USGS readings, as late as they arrive today (~42 min), every 15 minutes,
+ through the shipped dispatcher; pages delivered to a test webhook). Onset of moderate flooding:
+ Hunt 08:15 UTC, Kerrville 11:00 UTC, Comfort 14:45 UTC (first reading at moderate stage;
+ data/kerr2025_live_path_replay.json). This flood is after the model's training data.
+
+====================================================================================================
+
+— received Fri 04 Jul, 04:00 AM CDT (09:00 UTC) —
+[NEW] HIGH (moderate flood) — Guadalupe Rv at Hunt, TX (08165500)
+Guadalupe Rv at Hunt, TX is in moderate flooding now: 13.0 ft (moderate stage 12.0 ft).
+Chance of flooding at the stage named: 96%
+
+— received Fri 04 Jul, 04:30 AM CDT (09:30 UTC) —
+[ESCALATION] CRITICAL (major flood) — Guadalupe Rv at Hunt, TX (08165500)
+Guadalupe Rv at Hunt, TX is in moderate flooding at 18.4 ft and now forecast to reach major flooding (major stage 22.0 ft): 50% chance.
+Chance of flooding at the stage named: 50%
+
+— received Fri 04 Jul, 04:45 AM CDT (09:45 UTC) —
+[NEW] HIGH (moderate flood) — Guadalupe Rv at Kerrville, TX (08166200)
+FLOOD WAVE UPSTREAM of Guadalupe Rv at Kerrville, TX: Guadalupe Rv at Hunt, TX is in moderate flooding (20.3 ft, moderate stage 12.0) and rose 12.6 ft in 3 h. This gauge's own forecast has not caught it; expect rising water within hours.
+
+— received Fri 04 Jul, 07:00 AM CDT (12:00 UTC) —
+[ESCALATION] CRITICAL (major flood) — Guadalupe Rv at Kerrville, TX (08166200)
+Guadalupe Rv at Kerrville, TX is now in major flooding: 27.9 ft (major stage 20.0 ft).
+Chance of flooding at the stage named: 100%
+
+— received Fri 04 Jul, 07:00 AM CDT (12:00 UTC) —
+[NEW] HIGH (moderate flood) — Guadalupe Rv at Comfort, TX (08167000)
+FLOOD WAVE UPSTREAM of Guadalupe Rv at Comfort, TX: Guadalupe Rv at Kerrville, TX is in moderate flooding (14.7 ft, moderate stage 12.0) and rose 13.0 ft in 3 h. This gauge's own forecast has not caught it; expect rising water within hours.
+
+— received Fri 04 Jul, 10:15 AM CDT (15:15 UTC) —
+[ESCALATION] CRITICAL (major flood) — Guadalupe Rv at Comfort, TX (08167000)
+Now 95% chance of major flooding by 10:30 AM CDT (15:30 UTC, 1 h after the latest reading) at Guadalupe Rv at Comfort, TX.
+Chance of flooding at the stage named: 95%
+
+— received Fri 04 Jul, 10:30 AM CDT (15:30 UTC) —
+[REMINDER] CRITICAL (major flood) — Guadalupe Rv at Hunt, TX (08165500)
+Still a major-flood alert at Guadalupe Rv at Hunt, TX — episode ongoing. The gauge's last reading, 5 h ago, was 37.5 ft (major stage 22.0 ft). WARNING: this gauge stopped reporting while the river was rising — the forecast is built on its last readings.
+Chance of flooding at the stage named: 100%
+
+— received Fri 04 Jul, 01:15 PM CDT (18:15 UTC) —
+[REMINDER] HIGH (moderate flood) — Guadalupe Rv at Kerrville, TX (08166200)
+Still a moderate-flood alert at Guadalupe Rv at Kerrville, TX — episode ongoing. The gauge reads 11.8 ft (moderate stage 12.0 ft).
+Chance of flooding at the stage named: 76%
+
+— received Fri 04 Jul, 04:30 PM CDT (21:30 UTC) —
+[REMINDER] CRITICAL (major flood) — Guadalupe Rv at Hunt, TX (08165500)
+Still a major-flood alert at Guadalupe Rv at Hunt, TX — episode ongoing. The gauge's last reading, 11 h ago, was 37.5 ft (major stage 22.0 ft). WARNING: this gauge stopped reporting while the river was rising — the forecast is built on its last readings.
+Chance of flooding at the stage named: 100%
+
+— received Fri 04 Jul, 05:45 PM CDT (22:45 UTC) —
+[REMINDER] HIGH (moderate flood) — Guadalupe Rv at Comfort, TX (08167000)
+Still a moderate-flood alert at Guadalupe Rv at Comfort, TX — episode ongoing. The gauge reads 23.5 ft (moderate stage 26.0 ft).
+Chance of flooding at the stage named: 36%
+
+— received Fri 04 Jul, 07:30 PM CDT (00:30 UTC) —
+[ALL_CLEAR] CRITICAL (major flood) — Guadalupe Rv at Kerrville, TX (08166200)
+All clear at Guadalupe Rv at Kerrville, TX: the forecast has dropped below the alert threshold. It reads 8.8 ft, below its minor flood stage (9.0 ft). Episode ran from 2025-07-04T09:45:00Z, peak CRITICAL.
+
+— received Fri 04 Jul, 10:15 PM CDT (03:15 UTC) —
+[ALL_CLEAR] CRITICAL (major flood) — Guadalupe Rv at Comfort, TX (08167000)
+All clear at Guadalupe Rv at Comfort, TX: the forecast has dropped below the alert threshold. It reads 20.9 ft, below its minor flood stage (21.0 ft). Episode ran from 2025-07-04T12:00:00Z, peak CRITICAL.
+
+— received Fri 04 Jul, 10:30 PM CDT (03:30 UTC) —
+[REMINDER] CRITICAL (major flood) — Guadalupe Rv at Hunt, TX (08165500)
+Still a major-flood alert at Guadalupe Rv at Hunt, TX — episode ongoing. The gauge's last reading, 17 h ago, was 37.5 ft (major stage 22.0 ft). WARNING: this gauge stopped reporting while the river was rising — the forecast is built on its last readings.
+Chance of flooding at the stage named: 100%

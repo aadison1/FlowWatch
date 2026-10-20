@@ -825,7 +825,14 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
                           f"has not caught it; expect rising water within hours.{caveat}",
             "ESCALATION": f"FLOOD WAVE UPSTREAM of {name}: {up}.{caveat}",
         }
-    reading = (f" The gauge reads {now_ft:.1f} ft"
+    # a dark gauge does not "read" anything now: its last reading, and when
+    # (Kerr rehearsal: Hunt "reads 37.5 ft" in reminders 18 h after it died)
+    _dq = (detail or {}).get("data_quality") or {}
+    _age = _dq.get("reading_age_minutes")
+    verb = ("The gauge's last reading, "
+            + (f"{_age / 60:.0f} h ago, was" if isinstance(_age, (int, float)) else "before it went dark, was")
+            if _dq.get("status") in ("STALE", "OUTAGE") else "The gauge reads")
+    reading = (f" {verb} {now_ft:.1f} ft"
                + (f" ({cat} stage {stage_ft:.1f} ft)." if stage_ft is not None else ".")
                if isinstance(now_ft, (int, float)) else "")
     minor_ft = (detail or {}).get("minor_stage_ft")

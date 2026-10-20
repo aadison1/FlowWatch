@@ -16,9 +16,10 @@ hour by hour. Alerts go out when that chance reaches 20%, or when an
 official gauge upstream is in moderate flooding and rising fast (a flood wave
 on its way down).
 
-Measured on time the model never saw (after 2023-11-17), at the 336 gauges
-with NWS flood stages, against the same 304 moderate-or-worse floods the
-National Weather Service's own river warnings were scored on:
+Measured on time the model never saw (after 2023-11-17), at the 336
+official-stage gauges NWS's river warnings were scored on, against the same
+304 moderate-or-worse floods (live: 303 of them; one gauge has no archived
+readings):
 
 | | this system, live | (with instant data) | NWS river Flood Warnings |
 |---|---|---|---|
@@ -31,14 +32,16 @@ National Weather Service's own river warnings were scored on:
 readings was replayed through the live system with that delay (§5x–§5y).
 NWS's figures already include their own delays. In Dallas County, whose
 urban creeks rise in about two hours, that leaves 2 of 9 floods warned
-before onset live (7 of 9 with instant data; five more within 15 minutes of onset).
+before onset live, both at least an hour ahead, and five more within 15 minutes
+of onset (7 of 9 at least an hour ahead with instant data).
 
-The 20% threshold is a dial: at 50%, live, about 21% of pages are false
+The 20% threshold is a dial: at 50%, live, 21–22% of pages are false (estimated)
 and 63% of floods are still warned an hour ahead (76% before onset), at a
 median lead of 1.7 h (with instant data: 22.4% and 86%). NWS warns much earlier when it
 warns; this system's case is a per-gauge forecast with a stated probability,
-not speed. Height forecasts beat "the river stays put" at every horizon
-(mean error 0.017 ft at one hour, 0.096 ft at six), and the probabilities
+not speed. Height forecasts beat "the river stays put" on average at every horizon
+(mean error 0.017 ft at one hour, 0.096 ft at six; live, not at every river —
+worse at 32 of 126 moving gauges at six hours), and the probabilities
 mean what they say (a stated 25% chance comes true 26–28% of the time).
 Full account in [`docs/nws_baseline_comparison.md`](docs/nws_baseline_comparison.md)
 §5k–§5p and, in one page, [`docs/model_scorecard.md`](docs/model_scorecard.md).
@@ -66,12 +69,12 @@ support the horizon. Details in
   be trusted that far ahead, or on an upstream flood wave, at official-stage
   gauges only, one page per flood. The numbers above
   are this exact stream.
-- **Tested end to end:** 302 Python + 31 dashboard tests in CI, and the Docker
+- **Tested end to end:** 356 Python + 45 dashboard tests in CI, and the Docker
   image built and booted in CI on every push; a 26-hour soak, outage and
   failure injection (`docs/test_plan.md`).
 - **Checks itself live:** every live forecast is scored against what the river
   then did (rolling 7 days, `/health` → `live_skill`); over its first 20 hours
-  it beat "the river stays put" at every horizon from 1 to 6 h. An audit of
+  it beat "the river stays put" on average at every horizon from 1 to 6 h. An audit of
   the data feed found the 5-minute gauges (194, most of the Hill Country)
   were being fed inputs 20 minutes apart, and the live score, split by
   gauge, showed it had cost them their edge; fixed 2026-10-15

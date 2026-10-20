@@ -1,7 +1,7 @@
-# Live demo script — 4½ minutes
+# Live demo script — about 5 minutes
 
 For Aadi, presenting. It follows **slide 8** of the deck
-(https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH) and runs about 4½
+(https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH) and runs about 5
 minutes; the spare gauges at the end are for questions only. It assumes a quiet day:
 almost every gauge will read NONE. Say so — "this is what a normal day looks
 like" — and use the Harvey replay for what a flood looks like.
@@ -13,7 +13,7 @@ Gauges, URLs and payload fields below were checked against the live system on
 
 ```bash
 python3 scripts/48_serve.py                      # leave it running; it keeps the Mac awake
-python3 scripts/49_system_check.py               # expect 20 pass, 0 fail
+python3 scripts/49_system_check.py               # expect 23 pass, 0 fail
 python3 scripts/34_replay_alerts.py --rule prob20 --events all \
     --out data/alert_replay_demo.json > logs/demo_replay.log   # ~5 min, needs the drive
 ```
@@ -21,7 +21,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - Plug the laptop in; the Mac stays awake only on power.
 - Tab 1: `http://localhost:8001/app/`, full screen.
 - Tab 2: `http://localhost:8001/live/08057000?include_shap=false` (the raw payload).
-- Tab 3: `logs/demo_replay.log`, scrolled to the Harvey `PAGER TRAFFIC` block.
+- Tab 3: `docs/pitch/demo_pages_kerr2025.txt` — every page the office would have received in the Kerr County flood, replayed through the real paging system.
 - **No Wi-Fi at the venue?** The map still loads the last sweep and every
   gauge says its data is stale. Say so — that *is* the feature — and use the
   replay log for anything live.
@@ -60,7 +60,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 
 - Staff plate: "The gauge as a staff plate: current level, flood stages,
   forecast." Read the "ft above now" figure off the action-stage bar (17 ft on
-  10-13: 12.0 ft against a 29 ft action stage).
+  10-13: 12.0 ft against a 29 ft action stage — re-read it on the day).
 - Next six hours: "Every hour: height, depth against action stage, severity,
   confidence."
 - Point at +5h and +6h: "Confidence drops here — this gauge's past floods
@@ -73,19 +73,21 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 **Find a gauge** → "White Rk Ck Greenville".
 
 - "Dallas's flashiest gauge: quiet to flood in about two hours, **reliable to
-  +4 h**. Ten of Dallas's 14 false pages (instant data; about 13 live) came from this one gauge, all near
+  +4 h**. Ten of Dallas's 14 false pages (instant data; 13 live, measured) came from this one gauge, all near
   misses. If you remember one gauge, remember this one."
 
 ## 6. A page and the payload — 50 s
 
-- Tab 3, the Harvey `PAGER TRAFFIC` block: "This is what you would have
-  received in Harvey — one NEW, an escalation, reminders every six hours, then
-  quiet. Eight messages across 668 fifteen-minute polls, the first 16 hours
-  before moderate flooding with instant data — about 15 live. That flood is in the training data, so it's a
-  demonstration of the paging, not a performance claim."
-  **Use Harvey, not Kerr County:** the replay scores the forecast alone, so its
-  Kerr blocks show paging at onset; the routing rule that gives Kerrville about
-  1¼ h live is on deck slide 3.
+- Tab 3, `demo_pages_kerr2025.txt`: "This is what your office would have
+  received in Kerr County, replayed through the real paging system with the
+  data as late as it arrives today. Hunt: 45 minutes after it reached moderate
+  flooding — nothing upstream to see. Kerrville: an hour and a quarter before,
+  from the flood wave at Hunt. Comfort: two and three-quarter hours before.
+  Thirteen messages in two days: one page per gauge, escalations as the water
+  arrived, all-clears as each river left flood." Point at Hunt's reminders:
+  "It says when a gauge has gone dark — 'last reading, 5 h ago' — rather than
+  pretending it can still see the river." This flood is after the training
+  data, but the routing rule was designed after looking at it — say so.
 - Tab 2, `emergency_services_payload`: `schema_version`
   (TX-FloodForecast-1.0), `alert.flood_probability_by_hour`,
   `data_quality.gauge_dark_while_rising`, `horizon_reliability`, and
@@ -95,7 +97,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading) at White Rk Ck at
   Greenville Ave, Dallas, TX."* (The number is illustrative; the format is real.)
 
-**Total: 4 minutes of talking, about 4½ with the clicks.**
+**Total: about 4 minutes of talking, about 5 with the clicks.**
 
 ## Spare — only if asked (30 s each)
 
@@ -125,7 +127,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 - **Elevation-datum gauges** (44, including 7 official Brazos Valley creeks)
   read in feet of elevation — Carters Ck sits around 240 ft. "They report
   elevation, not stage; the model reads them re-referenced and beats
-  persistence at 42 of 45, but none of the official ones has flooded to
+  persistence at 42 of the 45 evaluated at T+1h, but none of the official ones has flooded to
   moderate since the training cutoff, so their paging is untested."
 - **"Do you warn before NWS?"** No. NWS warns earlier when it warns (median
   11.8 h against our 3 h live). Live we catch more floods before onset
@@ -140,7 +142,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   hour or more ahead, and 5 more within 15 minutes of it (7 of 9 an hour
   ahead with instant data).
   Its creeks rise about as fast as the data arrives — say so.
-- **False alarms:** give Dallas's 61% (instant data; about the same live, 13 false pages) and the decomposition in the same
+- **False alarms:** give Dallas's 61% (instant data; live, measured: 13 of 23, 57%) and the decomposition in the same
   breath — 0 on a quiet river, 79% with the river in minor flooding, a median
   0.8 ft short. And: it never pages from further ahead than a gauge can be
   trusted (Trinity at Dallas: no page from +5 or +6 h).

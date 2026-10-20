@@ -47,16 +47,16 @@ Then turn straight to the failures: "Before I show you any good number, I'm goin
 
 > **No warning from the forecast at any of three gauges. NWS warned first at all three.**
 
-| Guadalupe River at | Rose | FlowWatch forecast paged | NWS Flash Flood Warning |
+| Guadalupe River at | Rose (hourly mean) | FlowWatch forecast paged | NWS Flash Flood Warning |
 |---|---|---|---|
 | Hunt | 7.6 → 37.5 ft | at onset | 1.8 h before |
 | Kerrville | 0.2 → 31.6 ft | at onset | 0.4 h before |
 | Comfort | 2.9 → 34.4 ft | at onset | 2.6 h before |
 
 > **Hunt — physics.** Normal to major flooding in two hours, on rain no river gauge sees.
-> **Kerrville — a defect.** It saw Hunt at 25.9 ft, up 17.9 ft in three hours, and forecast Kerrville at 5.4 ft. Kerrville reached 31.6 ft.
+> **Kerrville — a defect.** It saw Hunt at 25.9 ft, up 17.9 ft in three hours, and forecast Kerrville at 5.4 ft. Kerrville reached 31.6 ft (hourly mean; its highest reading 37.5 ft).
 >
-> *Footer:* Training data ends November 2023, so this flood was never seen. "Onset" = the river reaching moderate flood stage. Live, every page would have come about an hour later still.
+> *Footer:* Training data ends November 2023, so this flood was never seen. "Onset" = the river reaching moderate flood stage, hourly (from the first raw reading at moderate, NWS led by 2.0 / 0.4 / 2.35 h). Live, Hunt's page would have come ½–1 h after onset.
 
 **Speaker notes**
 
@@ -85,7 +85,7 @@ Two different failures, and they need different answers. At Hunt, the river went
 
 I tried the model fix first: a retrained version that understands an upstream gauge relative to its own flood stages. It was no better — it still paged Kerrville and Comfort at onset — because a tree-based model cannot forecast a 30-foot rise it has almost never seen. I didn't deploy it.
 
-What works is routing, which is what a human river forecaster does: if an official gauge upstream is in moderate flooding and has risen ten feet in three hours, page the gauges below it. I replayed the flood's real readings, five-minute by five-minute, through the live system itself, with the data arriving as late as it does today — about forty minutes. Kerrville would have been paged about an hour and a quarter before the river reached moderate flooding, and Comfort about two and three-quarter hours before. That is level with or a little ahead of NWS's Flash Flood Warnings there, and behind their river Flood Warnings. Hunt still gets nothing — nothing gauged sits upstream of it.
+What works is routing, which is what a human river forecaster does: if an official gauge upstream is in moderate flooding and has risen ten feet in three hours, page the gauges below it. I replayed the flood's real readings, five-minute by five-minute, through the live system itself, with the data arriving as late as it does today — about forty minutes. Kerrville would have been paged about an hour and a quarter before the river reached moderate flooding, and Comfort about two and three-quarter hours before. That is about level with NWS's Flash Flood Warnings there, and behind their river Flood Warnings. Hunt still gets nothing — nothing gauged sits upstream of it.
 
 It is switched on. Across the state it cost 11 extra false pages over two and a half years, and in Dallas County it changes nothing at all. Say the caveat out loud: I designed this rule after looking at Kerr County, and Kerr County is in the same test period, so its success there is not independent proof. It's a single switch; if you'd rather not have it, it goes off.
 
@@ -101,7 +101,7 @@ It is switched on. Across the state it cost 11 extra false pages over two and a 
 
 - The Blanco rises to major flooding in about 90 minutes
 - This flood is in the training data, so the result is if anything generous
-- Rise time sets warning time: Buffalo Bayou in Harvey rose over hours and was paged 16 h ahead with instant data, about 15 h live (also in-sample)
+- Rise time sets warning time: Buffalo Bayou in Harvey rose over hours and was paged 16 h ahead with instant data (in-sample). Through the live system it was all-cleared when the river dipped and the gauge went dark; it now sends a "gauge not reporting" notice 7½ h before the 41.9 ft reading
 - A rainfall forecast doesn't fix it: tested with a *perfect* one, it warns no more floods at the same false alarm rate
 
 > *Footer:* Every forecast states its gauge's reliable horizon. Wimberley's is 2 hours.
@@ -110,7 +110,7 @@ It is switched on. Across the state it cost 11 extra false pages over two and a 
 
 The Blanco at Wimberley goes from normal to major flooding in about ninety minutes. Replayed through the real pager, FlowWatch paged once — at the hour the river reached moderate flooding. Zero hours. And this flood is *in* the training data, so if anything the replay flatters it.
 
-Rise time sets warning time. Buffalo Bayou during Harvey rose over several hours, and the same system paged it 16 hours before moderate flooding with instant data — about 15 hours live, after the data delay; also in-sample — sending 8 messages across 668 fifteen-minute polls rather than one per poll.
+Rise time sets warning time. Buffalo Bayou during Harvey rose over several hours, and the same system paged it 16 hours before moderate flooding with instant data — in-sample. Replayed through the live paging system, fifteen minutes at a time, it paged on the 27th, then gave an all-clear when the river dipped below minor flood stage, and the gauge went dark; the river rose to 41.9 feet unseen. That is the failure the "gauge not reporting" notice now covers: it would have gone out seven and a half hours before the gauge came back at 41.9 feet.
 
 I tested whether a rainfall forecast would rescue creeks like this. I gave the model a perfect one — the rain that actually fell over each basin in the next six hours. At the same false alarm rate it warned no more floods overall, and only a few more flash floods, because heavy rain that never becomes a flood is far more common than heavy rain that does. Creeks like this are what NWS Flash Flood Warnings — a forecaster watching radar — are for. FlowWatch sits beside them, and every forecast says how far ahead that gauge can be trusted: two hours here.
 
@@ -124,7 +124,7 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 | **2 of 9** | **7 of 9** | **61%** |
 |---|---|---|
-| floods paged before onset **live**, both at least an hour ahead; 5 more within 15 minutes of onset | paged at least an hour ahead with instant data — the forecast saw them coming; the data could not keep up | of pages were false alarms with instant data: 14 of 23 (about 13 live) |
+| floods paged before onset **live**, both at least an hour ahead; 5 more within 15 minutes of onset | paged at least an hour ahead with instant data — the forecast saw them coming; the data could not keep up | of pages were false alarms with instant data: 14 of 23 (live, measured: 13 of 23, 57%) |
 
 > Six of the nine floods were fast-rising. White Rock Creek at Greenville Ave goes from quiet to flood in about two hours, about as fast as gauge data reaches the system. On Dallas's urban creeks this is situational awareness, not warning.
 >
@@ -132,9 +132,9 @@ I tested whether a rainfall forecast would rescue creeks like this. I gave the m
 
 **Speaker notes**
 
-These are Dallas's own numbers, not the state's, and they are the hardest numbers in this talk. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. Replayed with instant data, the forecast paged seven of the nine at least an hour before the river reached moderate stage, median one hour. But the newest reading is about 40 minutes old when the system decides, and five of those seven were exactly one hour ahead. I replayed each flood's real readings through the live system with that delay: two of the nine would have been paged before onset — the Trinity five and a half hours ahead, White Rock Creek an hour and a quarter — and five more within fifteen minutes of onset.
+These are Dallas's own numbers, not the state's, and they are the hardest numbers in this talk. Five of the county's eighteen gauges have official NWS flood stages, and they saw nine moderate floods between November 2023 and July 2026. Replayed with instant data, the forecast paged seven of the nine at least an hour before the river reached moderate stage, median one hour. But the newest reading is about 40 minutes old when the system decides, and five of those seven were exactly one hour ahead. I replayed each flood's real readings through the live system with that delay: two of the nine would have been paged before onset — the Elm Fork of the Trinity near Carrollton five and a half hours ahead, White Rock Creek an hour and a quarter — and five more within fifteen minutes of onset.
 
-Say it plainly: on Dallas's urban creeks this is situational awareness — which gauge, how high, how likely — not advance warning. The Trinity's slower floods are where it gives real lead. Of the 23 pages it sent with instant data, 14 did not end in moderate flooding — 61%, about nine pages a year across the five gauges, five of them false; replayed live it is about the same, 13 false pages. It never pages from further ahead than a gauge can be trusted; that alone removed three false pages at Trinity River at Dallas. Nine floods is a small number; treat all of this as indicative, not firm. The next slide is what "false" actually meant.
+Say it plainly: on Dallas's urban creeks this is situational awareness — which gauge, how high, how likely — not advance warning. The Elm Fork's slower flood is where it gave real lead. Of the 23 pages it sent with instant data, 14 did not end in moderate flooding — 61%, about nine pages a year across the five gauges, five of them false; replayed live, measured, 13 of 23 pages were false, 57%. It never pages from further ahead than a gauge can be trusted; that alone removed three false pages at Trinity River at Dallas. Nine floods is a small number; treat all of this as indicative, not firm. The next slide is what "false" actually meant.
 
 ---
 
@@ -142,7 +142,7 @@ Say it plainly: on Dallas's urban creeks this is situational awareness — which
 
 **On the slide**
 
-> Dallas County's 14 false pages (instant data; about 13 live)
+> Dallas County's 14 false pages (instant data; 13 live, measured)
 
 | **0** | **79%** | **0.8 ft** | **10** |
 |---|---|---|---|
@@ -150,7 +150,7 @@ Say it plainly: on Dallas's urban creeks this is situational awareness — which
 
 > "We said moderate flooding was possible; the river went into minor flooding and stopped under a foot short."
 >
-> *Footer:* Statewide: 273 false pages, 4% on a quiet river, 86% in minor flooding, median 0.81 ft short.
+> *Footer:* Statewide, instant data: 273 false pages, 4% on a quiet river, 86% in minor flooding, median 0.81 ft short.
 
 **Speaker notes**
 
@@ -174,7 +174,7 @@ For comparison, NWS's own false river warnings are near-misses too — a median 
 | River warnings at forecast points, issued by forecasters | Chance of moderate and major flooding, calibrated |
 | Earlier when they come: median 11.8 h before a moderate flood | How far ahead this gauge can be trusted |
 | | One page per flood, as JSON a CAD or EOC system can ingest |
-| | NWS's own river forecast shown beside its own, at the 347 gauges where NWS issues one |
+| | NWS's own river forecast shown beside ours, at the 347 gauges where NWS issues one |
 
 > *Footer:* A complement to NWS warnings — not a replacement, and not a faster one.
 
@@ -208,7 +208,7 @@ On a quiet day the map is all green, and that is the point: one page per flood, 
 
 **On the slide**
 
-> 336 official gauges · the same 304 floods for both · unseen time, Nov 2023 – Jul 2026
+> 336 official gauges · the same 304 floods for both (live: 303 of them; one gauge has no archived readings) · unseen time, Nov 2023 – Jul 2026
 
 | | FlowWatch, live | (with instant data) | NWS river Flood Warning |
 |---|---|---|---|
@@ -216,7 +216,7 @@ On a quiet day the map is all green, and that is the point: one page per flood, 
 | Median warning | **3 h** | 4 h | **11.8 h** |
 | False alarm rate | 47.5% | 47.3% | **26.7%** |
 
-> Chart: share of floods warned ahead against false alarm rate, FlowWatch at 20%, 30% and 50% thresholds — with instant data and live — beside NWS. Live, the line passes close to NWS: more floods for more false alarms at 20–30%, fewer for fewer at 50%.
+> Chart: share of floods warned ahead against false alarm rate, FlowWatch at 20%, 30% and 50% thresholds — with instant data and live — beside NWS. FlowWatch plotted at ≥ 1 h ahead, NWS at any lead before onset. Live at 50%, FlowWatch still pages more floods before onset (76% vs 67%) at fewer false alarms.
 >
 > *Footer:* NWS = river Flood Warnings forecasting moderate flooding, timed from issuance. FlowWatch live = every flood's real readings replayed through the live system, with the newest reading a median 42 min old as it is today. Default = page at a 20% chance of moderate flooding within the gauge's reliable horizon, plus the upstream-wave rule.
 
@@ -250,7 +250,7 @@ Disclose these before anyone asks.
 
 Estimated stages: where NWS has set no flood stages, FlowWatch estimates them from the gauge's own record. The forecast tracks those estimated lines well, but where real flooding starts often isn't where the estimate puts it — checked against gauges that do have NWS stages, the estimates reach an F1 of only 0.46. That is why only official-stage gauges page. Statewide it now forecasts 747 of 800 gauges, including 44 that report elevation rather than stage; seven of those have official stages and have not had a moderate flood since the training cutoff, so their paging is untested.
 
-The live events so far: Brownsville flood advisories on 7 October hit estimated-stage gauges and correctly paged nothing; on 16 October NWS forecast moderate flooding on the Pease River near Vernon, FlowWatch did not, the river peaked in minor flooding, and nothing paged — correctly. It has never paged a real emergency manager through a flood. Its first overnight run, on 5 October, did send false CRITICAL pages at five gauges, from two bugs found and fixed that afternoon: flood stages NWS never set were being filled with generic values, and the live system was building the model's inputs differently from training. Nothing has paged since. It runs on my laptop; a pilot needs a hosted server. The container image is built and booted automatically on every change, the system scores its own live forecasts against what the rivers then do, and a heartbeat can alert someone if it ever stops. USGS retires the gauge feed it was built on in February 2027; it already reads the replacement and switches over by itself, pinned to the same sensors. Before any pilot I replayed real floods — Kerr County, Dallas in May 2024, a three-week Trinity flood, Harvey — through the whole paging system, fifteen minutes at a time, and fixed what an emergency manager would have hated: an all-clear fifteen minutes before Comfort flooded, a dead gauge paging a dry river for a day, and two hundred reminders for one slow flood. Harvey showed one more: a gauge that went dark while its river was high sent nothing at all; now it sends one “gauge not reporting” notice instead of silence. Then I had the paging code, the server code, the deployment scripts and the dashboard each reviewed independently for ways they could fail silently or mislead; every real problem found was fixed and is listed in the scorecard. The pilot setup guide (docs/pilot_setup.md) covers receiving and testing pages.
+The live events so far: Brownsville flood advisories on 7 October hit estimated-stage gauges and correctly paged nothing; on 16 October NWS forecast moderate flooding on the Pease River near Vernon, FlowWatch did not, the river peaked in minor flooding, and nothing paged — correctly. It has never paged a real emergency manager through a flood. Its first overnight run, on 5 October, did send false CRITICAL pages at five gauges, from two bugs found and fixed that afternoon: flood stages NWS never set were being filled with generic values, and the live system was building the model's inputs differently from training. Since then it has paged falsely once more, live: on 18–19 October a failed sensor on the Rio Grande in Big Bend jumped ten feet overnight while NWS forecast three feet; every reading is now checked against NWS's forecast where one exists, and a page from a gauge that disagrees says so. It runs on my laptop; a pilot needs a hosted server. The container image is built and booted automatically on every change, the system scores its own live forecasts against what the rivers then do, and a heartbeat can alert someone if it ever stops. USGS retires the gauge feed it was built on in February 2027; it already reads the replacement and switches over by itself, pinned to the same sensors. Before any pilot I replayed real floods — Kerr County, Dallas in May 2024, a three-week Trinity flood, Harvey — through the whole paging system, fifteen minutes at a time, and fixed what an emergency manager would have hated: an all-clear fifteen minutes before Comfort flooded, a dead gauge paging a dry river for a day, and 232 pages in 24 days for one slow flood, 180 of them reminders (now 68). Harvey showed one more: a gauge that went dark while its river was high sent nothing at all; now it sends one “gauge not reporting” notice instead of silence. Then I had the paging code, the server code, the deployment scripts and the dashboard each reviewed independently for ways they could fail silently or mislead; every real problem found was fixed and is listed in the scorecard. The pilot setup guide (docs/pilot_setup.md) covers receiving and testing pages.
 
 ---
 
@@ -286,7 +286,12 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Upstream-wave rule, instant data: Kerrville 2 h, Comfort 3 h, Hunt none (live: ~1¼ h, ~2¾ h, after onset) | `scripts/68_kerr_upstream_wave.py` → `data/kerr2025_upstream_wave.json`, `logs/68_kerr_upstream_wave.log` |
 | Upstream-wave rule statewide: +11 false pages, +2 major / +2 fast-rising warned ≥ 1 h | `logs/47_upstream_wave.log`, `logs/47_live_upwave.log`; `docs/nws_baseline_comparison.md` §5q |
 | v9 (upstream-relative retrain) rejected | `logs/47_v8_v9.log`, `logs/56_v9_upstream_rel.log`; §5q |
-| Wimberley 0 h; Harvey 16 h, 8 messages in 668 polls (in-sample) | `scripts/34 --rule prob20` → `data/alert_replay_v8_prob20_20261009.json`, `logs/test_4_2_replay.log` |
+| Wimberley 0 h; Harvey 16 h with instant data (in-sample) | `scripts/34 --rule prob20` → `data/alert_replay_v8_prob20_20261009.json`, `logs/test_4_2_replay.log` |
+| Harvey through the live paging system: paged, all-cleared, gauge dark, river to 41.9 ft unseen; "gauge not reporting" 7½ h before it reported again; dress rehearsals Kerr 13 pages / Dallas 11 / lower Trinity 232 → 68 / Harvey 47 | `scripts/83_dress_rehearsal.py` → `data/dress_rehearsal_*.json`; `docs/nws_baseline_comparison.md` §5z′ |
+| From the forecast alone ~1% of false pages on a quiet river (3 of 268) | `data/combined_stream_live.json` (`live_prob20_floor25`) |
+| Five of Dallas's seven instant-data pages exactly one hour ahead | `data/live_path_flood_replay.json` (`backtest_lead_h`) |
+| One-poll hold: two points of floods paged before onset (88.8% → 86.8%) for far fewer false pages | `docs/nws_baseline_comparison.md` §5y (`scripts/80`) |
+| Rio Grande at Rio Grande Village false pages from a failed sensor; reading vs NWS forecast median gap 0.03 ft at 50 points, this gauge 9.6 ft | `docs/test_plan.md` (19 Oct 2026); `scripts/14 reading_check` |
 | Reliable horizon: Wimberley 2 h, White Rock Ck 4 h | live `/live/08171000` and `/live/08057200` `max_reliable_horizon_h` (`scripts/32`), checked 2026-10-13 |
 | Perfect rainfall forecast: no more floods warned at a matched false alarm rate | `scripts/66` → `data/rain_oracle_height_ablation.json`, `_seed7.json`; `scripts/63 --rain basin`; §5r |
 | Dallas: 9 floods at 5 official gauges; 7 of 9 ≥ 1 h; median 1 h (2 h slow-rising, 3 of 3); 60.9% = 14 of 23; 1.1 false per gauge-year; 6 of 9 fast-rising | `scripts/47 --combined` (shipped rule: reliable-horizon gate + upstream wave) → `data/combined_stream_dallas_rh_20261014.json`, key `v8_prob20rhupf6_floor25` |
@@ -294,7 +299,7 @@ Everything is measured on time after the 17 November 2023 training cutoff unless
 | Dallas at 50%: 8 false, 5 of 9 ≥ 1 h, 47.1% FAR (instant data); live 6 false, 1 of 9 ahead | same file, `v8_prob50rhupf6_floor25`; live `data/live_paging_hold_dallas.json` (scripts/80 --dallas) |
 | Dallas: 18 gauges, 5 official, 13 estimated | `data/raw/flood_stages.csv` (`county_name`, `source`) |
 | Statewide: 92.4% ≥ 1 h, 88% of major floods, median 4 h, 47.3% FAR; 273 false, 4% quiet, 86% minor, 0.81 ft; dial at 30% (89.8%, 37.9%) / 50% (85.9%, 22.4%); live dial 30% (73.6% ≥ 1 h, 37–40%) / 50% (63.0%, 21–22%, 75.6% before onset) in `data/live_paging_hold.json` (scripts/80) | `data/combined_stream_live.json`, key `live_prob20rhupf6_floor25` (ships in the runtime bundle; served at `/health`); §5t |
-| Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); every unseen flood replayed through the live code with that delay: statewide 87% before onset (86–89), 79% ≥ 1 h (75–83), median 3 h (2¾–3¼), live false pages 47.5% (327 of 689 pages; scripts/82, every plausible hour replayed); Dallas 2 of 9 before onset, both ≥ 1 h, 5 more within 15 min, ~13 false pages live; Harvey ~15 h (estimate: backtest − 1.2 h, in-sample) | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`; `scripts/78_live_path_flood_replay.py` → `data/live_path_flood_replay.json`, `data/live_path_operation.json`; `docs/nws_baseline_comparison.md` §5u, §5x |
+| Live operation: newest USGS reading a median 42 min old when the system decides (time-averaged; IQR 27–57); every unseen flood replayed through the live code with that delay: statewide 87% before onset (86–89), 79% ≥ 1 h (75–83), median 3 h (2¾–3¼), live false pages 47.5% (327 of 689 pages; scripts/82, every plausible hour replayed); Dallas 2 of 9 before onset (Elm Fork 5½ h, White Rock Ck 1¼ h), 5 more within 15 min; Dallas live 13 false / 10 true pages (57%; `scripts/80 --dallas` → `data/live_paging_hold_dallas.json`, §5z) | `scripts/73_usgs_latency.py` → `data/usgs_latency.json`; `scripts/78_live_path_flood_replay.py` → `data/live_path_flood_replay.json`, `data/live_path_operation.json`; `docs/nws_baseline_comparison.md` §5u, §5x |
 | Kerr County live path: Kerrville ~1¼ h, Comfort ~2¾ h before onset (1–1½, 2½–3 over 30–60 min delay); Hunt ½–1 h after; NWS FF.W 0.4 / 2.4 h vs raw-reading onset; raw upstream wave = shipped stream counts (577 pages, 273 false) | `scripts/76` → `data/kerr2025_live_path_replay.json`; `scripts/77` → `data/raw_upstream_wave.json`; `docs/nws_baseline_comparison.md` §5w |
 | NWS river forecast shown beside FlowWatch's at 347 gauges (306 official) that are NWS forecast points; Pease Rv nr Vernon 16 Oct 2026: NWS forecast crest 17.0 ft, FlowWatch flat 14.7 ft; observed 15.07 ft (minor), NWS revised to 15.4 ft | `scripts/81` → `data/raw/nws_forecast_points.csv`; NWS NWPS API; `logs/live_event_20261016.jsonl` |
 | USGS retires the legacy gauge feed in Q1 2027 (test tool: 22 Feb 2027); failover to the replacement API, each gauge pinned to the same sensor (722 of 753 identical inputs, 24 newer, 0 different) | USGS Water Data APIs page and WaterServices test tool; `scripts/75` → `data/raw/usgs_series_map.csv`; `docs/nws_baseline_comparison.md` §5v |
