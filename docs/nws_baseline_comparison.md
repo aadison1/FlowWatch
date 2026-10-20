@@ -2114,8 +2114,8 @@ Hourly rows cannot show sub-hour gains; the live path can:
 
 **Quote: with today's data delays (a median ~42 min, §5u), Kerrville about
 1¼ h and Comfort about 2¾ h before onset (1–1½ h and 2½–3 h); Hunt ½–1 h
-after onset.** About level with NWS's Flash Flood
-Warnings at Kerrville and Comfort, behind its river Flood Warnings at both,
+after onset.** A little ahead of NWS's Flash Flood
+Warnings at Kerrville and Comfort (0.4 h and 2.4 h), behind its river Flood Warnings at both,
 and behind both at Hunt. The rule was designed after this flood, in the
 same test period: not independent proof. `data/kerr2025_live_path_replay.json`
 holds every 15-minute decision with what the system saw.
