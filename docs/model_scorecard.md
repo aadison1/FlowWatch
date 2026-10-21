@@ -320,8 +320,13 @@ one; 5 gauges exist only in the old feed. §5v.
   alone cannot be the test: on 18 Oct 2026, a dry day, 21 of 750 live
   gauges (9 official) read the identical value for 48 h, and 109 (35
   official) for 6 h — dry creeks and pools, not broken sensors.
-  Found in the 2026-10-18 review; the NWS forecast shown beside ours at 347
-  forecast points is the cross-check.
+  Since 2026-10-19 the cross-check is automatic where it matters most: at
+  the 347 NWS forecast points (306 of the 366 official, pageable gauges)
+  every reading is compared with NWS's own forecast for the same time
+  (`reading_check`), so a sensor stuck — or failed high, as on the Rio
+  Grande in Big Bend — while NWS expects something else is flagged on the
+  dashboard and in every page. The remaining gap: the 60 official gauges NWS
+  does not forecast, and the estimated-stage gauges (which do not page).
 
 - **Out-of-sample performance on the three named events.** They predate the
   cutoff, so those lead times are optimistic. The genuinely unseen numbers
