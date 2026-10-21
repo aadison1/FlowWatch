@@ -110,6 +110,21 @@ def assign_counties(df: pd.DataFrame) -> pd.DataFrame:
         )
         joined["county_name"] = joined["county_name"].fillna("")
 
+        # Border gauges (Red River, Rio Grande) sit in the river, outside every
+        # Texas county polygon, and came out blank — so in --counties mode they
+        # could never page (launch review 2026-10-21: Red Rv nr Burkburnett,
+        # Rio Grande nr Presidio, Rio Grande Village). Nearest county instead.
+        blank = joined["county_code"] == ""
+        if blank.any():
+            proj = counties.to_crs(3083)                       # Texas Albers, metres
+            for i in joined.index[blank]:
+                pt = gpd.GeoSeries([Point(joined.at[i, "longitude"], joined.at[i, "latitude"])],
+                                   crs=counties.crs).to_crs(3083).iloc[0]
+                j = proj.distance(pt).idxmin()
+                if proj.distance(pt).min() < 5000:             # within 5 km of a Texas county
+                    joined.at[i, "county_code"] = str(int(counties.at[j, "county_code"])).zfill(5)
+                    joined.at[i, "county_name"] = counties.at[j, "county_name"]
+
         n_matched = (joined["county_code"] != "").sum()
         print(f"  ✓ County join: {n_matched}/{len(joined)} stations matched")
         return pd.DataFrame(joined)

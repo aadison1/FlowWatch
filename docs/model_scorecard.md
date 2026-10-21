@@ -388,6 +388,25 @@ skewed impression to omit the audits that found nothing wrong.
 
 ---
 
+## Found in the launch review (2026-10-20/21)
+
+- **The EM payload issued orders.** For a CRITICAL forecast it told the
+  CAD/EOC "Issue emergency declaration. Mandatory evacuation. Activate EOC."
+  It now says what is forecast and that NWS products take precedence; it
+  gained the gauge's name, county, whether its stages are official, the
+  stages themselves and an 80% height range per hour, and has a published
+  schema (`docs/em_payload_schema.md`) checked in CI.
+- **Three border gauges had no county** (Red River near Burkburnett, Rio
+  Grande near Presidio and at Rio Grande Village): in county mode they could
+  never page. Nearest county now (`scripts/11`); fixed in the stage table.
+- **A delivery path broken between floods would have been found by the next
+  flood.** A weekly TEST page now goes through the configured sinks and fails
+  the heartbeat if it can't; an hourly ops check covers slow problems (skill,
+  stage revisions, disk, restarts, feed gaps).
+- **Two NWS stage revisions** since September (Barton Ck action stage; Tierra
+  Blanca Ck now action-only), found by the new weekly audit and kept until
+  the next retrain because stages are model inputs.
+
 ## Bugs found and fixed in the 2026-10-18 reviews
 
 Four independent read-only reviews (with probes against the live system) of
