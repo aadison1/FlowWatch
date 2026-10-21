@@ -61,6 +61,7 @@ FILES = [
     (DATA_DIR / "live_path_operation.json",                    "data/live_path_operation.json",                    False),
     (DATA_DIR / "raw/nws_forecast_points.csv",                 "data/raw/nws_forecast_points.csv",                 False),
     (DATA_DIR / "raw/nws_lid_usgs_map.csv",                    "data/raw/nws_lid_usgs_map.csv",                    False),
+    (DATA_DIR / "raw/nws_stage_ack.json",                      "data/raw/nws_stage_ack.json",                      False),
 ]
 
 OPTIONAL_NOTE = {
@@ -75,6 +76,8 @@ OPTIONAL_NOTE = {
         "not read by the API; kept for reference",
     "data/holdout_validation.json":
         "/health carries no severity F1 without it (scripts/45 --publish)",
+    "data/raw/nws_stage_ack.json":
+        "every NWS stage revision already reviewed is re-flagged weekly by the audit",
     "data/raw/nws_lid_usgs_map.csv":
         "the weekly NWS stage audit (scripts/71) has no fallback when NWS's gauge list is down",
     "data/raw/nws_forecast_points.csv":

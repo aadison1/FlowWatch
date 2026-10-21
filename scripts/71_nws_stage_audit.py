@@ -43,6 +43,12 @@ STAGES_FILE = DATA / "raw/flood_stages.csv"
 OUT_CSV = OUT_DIR / "nws_stage_audit.csv"
 LID_MAP = DATA / "raw/nws_lid_usgs_map.csv"
 OUT_JSON = OUT_DIR / "nws_stage_audit.json"
+# Revisions looked at and deliberately kept until the next retrain (stages
+# are model inputs: serving a stage the model was not trained with skews
+# that gauge's forecast). An acknowledged revision is reported as such while
+# NWS's published values stay exactly as acknowledged; any further change
+# flags again.
+ACK_FILE = DATA / "raw/nws_stage_ack.json"
 CATS = ("action", "minor", "moderate", "major")
 OFFICIAL = ("nws", "nws_spatial")
 TOL_FT = 0.05
@@ -124,6 +130,19 @@ def main() -> int:
                 (pd.notna(r[f"{k}_stage"]) and abs(float(r[f"{k}_stage"]) - float(r[f"nws_{k}"])) > TOL_FT)]
         return "revised:" + ",".join(diff) if diff else "same"
     m["status"] = m.apply(classify, axis=1)
+    try:
+        ack = json.loads(ACK_FILE.read_text()).get("gauges", {})
+    except (FileNotFoundError, json.JSONDecodeError):
+        ack = {}
+    def acknowledged(r):
+        a = ack.get(str(r["station_id"]).lstrip("0"))
+        if not a or not str(r["status"]).startswith("revised"):
+            return r["status"]
+        same = all((pd.isna(r[f"nws_{k}"]) and a.get(k) is None) or
+                   (pd.notna(r[f"nws_{k}"]) and a.get(k) is not None and abs(float(r[f"nws_{k}"]) - a[k]) <= TOL_FT)
+                   for k in CATS)
+        return "acknowledged" if same else r["status"]
+    m["status"] = m.apply(acknowledged, axis=1)
     m["kind"] = m["status"].str.split(":").str[0]
     cols = ["station_id", "station_name", "source", "county_name", "lid", "status"] + \
            [f"{k}_stage" for k in CATS] + [f"nws_{k}" for k in CATS]
