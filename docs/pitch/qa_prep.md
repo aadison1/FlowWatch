@@ -132,8 +132,17 @@ was noise.
 
 **"Can it feed our CAD or EOC system?"**
 Every forecast is available as JSON (TX-FloodForecast-1.0) with flood
-probability by hour, data quality and how far ahead the gauge can be trusted;
-pages go by webhook (JSON or chat text) or email. No personal data anywhere.
+probability by hour, height ranges, data quality, whether the gauge's stages
+are official, and how far ahead it can be trusted — specified field by field
+in `docs/em_payload_schema.md` with a JSON Schema. Pages go by webhook (JSON,
+a Teams card, or Slack/Google Chat text) or email. It describes forecasts; it
+never tells your system to do anything. No personal data anywhere.
+
+**"How would we know if it stopped working?"**
+Two heartbeats tell the operator: one if it stops or fails, one hourly for
+slow problems (forecast skill slipping, NWS changing a flood stage, disk,
+restarts). And a labelled TEST page reaches your channel once a week — if
+that stops arriving, so would real pages. *(docs/operations.md.)*
 
 **"How much does it cost?"**
 About $6 a month for a server. The data (USGS, NWS) is public and free.

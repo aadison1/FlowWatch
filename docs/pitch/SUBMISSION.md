@@ -17,6 +17,9 @@ every number in the materials audited against the data files.
 | Dashboard screenshots | `docs/pitch/screens/` | 19 Oct, the ones on slide 8 |
 | What is solid / weak / unknown | `docs/model_scorecard.md` | for anyone who wants the full picture |
 | Going live on a server | `docs/go_live.md` | ~45 min, one command; needs your account |
+| Running it through a season | `docs/operations.md` | every recurring task, alerts, backups, rollback |
+| For the county's IT / CAD people | `docs/em_payload_schema.md` (+ JSON Schema) | the `TX-FloodForecast-1.0` payload, field by field |
+| For the office receiving pages | `docs/pilot_setup.md` | what a page says; email, Teams, Slack or CAD |
 
 ## Only you can do these
 
