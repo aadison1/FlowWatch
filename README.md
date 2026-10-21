@@ -281,3 +281,15 @@ models/   -> external drive (symlink, not tracked)
   deduplication, gating defaults, exit codes, and what it still is not
 - [`docs/fallback_threshold_calibration.md`](docs/fallback_threshold_calibration.md)
   — why the estimated flood stages were rebuilt and what the old ones got wrong
+- [`docs/go_live.md`](docs/go_live.md) — putting it on a server: the
+  checklist, ~45 minutes
+- [`docs/operations.md`](docs/operations.md) — running it through a season:
+  every recurring task, what each alert email means, backups, rollback,
+  the USGS feed retirement in Feb 2027
+- [`docs/pilot_setup.md`](docs/pilot_setup.md) — for the receiving office:
+  what a page says, how to receive pages (email, Teams, Slack, CAD/EOC)
+- [`docs/em_payload_schema.md`](docs/em_payload_schema.md) — the
+  `TX-FloodForecast-1.0` payload for CAD/EOC integrators, with a JSON Schema
+- [`docs/test_plan.md`](docs/test_plan.md) — every test run and its result
+- [`docs/pitch/SUBMISSION.md`](docs/pitch/SUBMISSION.md) — the Dallas County
+  OEM pitch kit
