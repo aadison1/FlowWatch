@@ -43,7 +43,8 @@ server. Alert state is kept either way.
 On the server, edit `/etc/flowwatch.env` (the file explains each line),
 then `systemctl restart flowwatch`:
 
-- `FLOODWATCH_WEBHOOK` (+ `FLOODWATCH_WEBHOOK_FORMAT=text` for a Teams /
+- `FLOODWATCH_WEBHOOK` (+ `FLOODWATCH_WEBHOOK_FORMAT=teams` for a Microsoft
+  Teams Workflows webhook, `=text` for a
   Slack / Google Chat channel) and/or `FLOODWATCH_ALERT_EMAIL` + SMTP;
 - `FLOODWATCH_DISPATCH_ARGS=--counties 48113` for Dallas County only;
 - `FLOODWATCH_PUBLIC_URL` so pages link to the dashboard.

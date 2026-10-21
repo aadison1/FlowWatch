@@ -1167,3 +1167,17 @@ def test_a_reminder_from_a_dark_gauge_says_last_reading_not_reads():
     assert "last reading, 18 h ago, was 37.5 ft" in e["message"] and "reads 37.5" not in e["message"]
     detail["data_quality"] = {"status": "OK"}
     assert "The gauge reads 37.5 ft" in d.build_event("REMINDER", "08165500", detail, 0, "CRITICAL", None, {})["message"]
+
+
+def test_teams_webhook_body_is_an_adaptive_card_message():
+    """Teams Workflows webhooks expect a message envelope with an Adaptive Card attachment."""
+    import json as _json
+    e = d.build_event("NEW", "08057200", {"station_name": "White Rk Ck", "current_height_ft": 70.1},
+                      2, "HIGH", 60, {}, probability=34)
+    body = _json.loads(d.webhook_body(e, "teams"))
+    assert body["type"] == "message"
+    att = body["attachments"][0]
+    assert att["contentType"] == "application/vnd.microsoft.card.adaptive"
+    card = att["content"]
+    assert card["type"] == "AdaptiveCard" and card["body"][0]["text"].startswith("[NEW] HIGH")
+    assert any("34% chance" in b["text"] for b in card["body"])

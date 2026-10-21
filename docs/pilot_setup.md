@@ -52,9 +52,12 @@ instead of 2. Where to set it is the office's call.
 
 Pick one or more; nothing is sent until one is configured.
 
-- **A chat channel** (Teams, Slack, Google Chat): create an incoming webhook
-  in the channel, then run FlowWatch with
-  `FLOODWATCH_WEBHOOK=<url> FLOODWATCH_WEBHOOK_FORMAT=text`.
+- **Microsoft Teams**: in the channel, add the Workflows template "Post to a
+  channel when a webhook request is received", copy its URL, and set
+  `FLOODWATCH_WEBHOOK=<url> FLOODWATCH_WEBHOOK_FORMAT=teams` (pages arrive as
+  Adaptive Cards; Microsoft retired the older "Incoming Webhook" connectors).
+- **Slack or Google Chat**: create an incoming webhook in the channel, then
+  set `FLOODWATCH_WEBHOOK=<url> FLOODWATCH_WEBHOOK_FORMAT=text`.
 - **A CAD / EOC system**: the same webhook with the default JSON format; each
   page carries the `TX-FloodForecast-1.0` payload (forecast by hour, flood
   chance, data quality, "gauge went dark while rising").

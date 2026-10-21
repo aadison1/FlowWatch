@@ -433,11 +433,24 @@ def human_text(event: dict) -> str:
 def webhook_body(event: dict, fmt: str) -> bytes:
     """
     json: the full event, for a CAD/EOC or anything that parses it.
-    text: {"text": ...} — what Slack, Mattermost, Google Chat and Teams
-    incoming webhooks display; the raw event would show as nothing useful.
+    text: {"text": ...} — what Slack, Mattermost, Google Chat (and legacy
+    Teams connector) incoming webhooks display.
+    teams: an Adaptive Card message, for a Teams Workflows webhook.
     """
     if fmt == "text":
         return json.dumps({"text": human_text(event)}).encode()
+    if fmt == "teams":
+        # Microsoft Teams Workflows ("Post to a channel when a webhook request
+        # is received" — what replaced Office 365 incoming-webhook connectors):
+        # its default template posts an Adaptive Card, so the body is a message
+        # envelope with one card attachment. A bare {"text": ...} is rejected.
+        lines = human_text(event).splitlines()
+        body = [{"type": "TextBlock", "text": lines[0], "weight": "Bolder", "size": "Medium", "wrap": True}]
+        body += [{"type": "TextBlock", "text": l, "wrap": True, "spacing": "Small"} for l in lines[1:] if l.strip()]
+        return json.dumps({"type": "message", "attachments": [{
+            "contentType": "application/vnd.microsoft.card.adaptive", "contentUrl": None,
+            "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                        "type": "AdaptiveCard", "version": "1.4", "body": body}}]}).encode()
     return json.dumps(event).encode()
 
 
@@ -976,10 +989,11 @@ def main():
     ap.add_argument("--clear-polls", type=int, default=8,
                     help="consecutive quiet polls before ALL_CLEAR (hysteresis)")
     ap.add_argument("--webhook", default=os.environ.get("FLOODWATCH_WEBHOOK", ""))
-    ap.add_argument("--webhook-format", choices=["json", "text"],
+    ap.add_argument("--webhook-format", choices=["json", "text", "teams"],
                     default=os.environ.get("FLOODWATCH_WEBHOOK_FORMAT", "json"),
                     help="json: the full event (CAD/EOC); text: {\"text\": ...} for Slack, "
-                         "Teams, Google Chat or Mattermost incoming webhooks")
+                         "Google Chat or Mattermost; teams: an Adaptive Card for a Microsoft Teams "
+                         "Workflows webhook")
     ap.add_argument("--email", default=os.environ.get("FLOODWATCH_ALERT_EMAIL", ""))
     ap.add_argument("--stdout", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="decide and print, send nothing")
@@ -1010,8 +1024,8 @@ def main():
     # argparse does not check choices against an env default, and systemd
     # keeps a trailing "# note" as part of a value: a bad setting must stop
     # here, not quietly post JSON to Slack or send a password without TLS
-    if args.webhook_format not in ("json", "text"):
-        print(f"FATAL: FLOODWATCH_WEBHOOK_FORMAT={args.webhook_format!r}: use json or text "
+    if args.webhook_format not in ("json", "text", "teams"):
+        print(f"FATAL: FLOODWATCH_WEBHOOK_FORMAT={args.webhook_format!r}: use json, text or teams "
               f"(no comment on the same line).", file=sys.stderr)
         return 5
     tls = os.environ.get("FLOODWATCH_SMTP_TLS", "starttls").strip().lower()
