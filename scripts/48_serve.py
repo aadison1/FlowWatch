@@ -157,6 +157,60 @@ def stage_audit_worker(state_dir: Path, env: dict, lock: threading.Lock) -> None
         lock.release()
 
 
+def ops_problems(h: dict, restarts_24h: int, skill_bad_hours: int) -> list:
+    """
+    Slow degradation that pages nobody by itself (operations review
+    2026-10-21): checked hourly, reported to FLOODWATCH_OPS_HEARTBEAT_URL and
+    /health ("ops"). Each is a reason for someone to look, not a flood call.
+    """
+    out = []
+    au = h.get("nws_stage_audit")
+    if au:
+        if au.get("revised") or au.get("dropped"):
+            out.append(f"NWS flood stages changed at {au.get('revised', 0) + au.get('dropped', 0)} "
+                       f"official gauge(s): {', '.join(map(str, au.get('revised_gauges') or []))}")
+        if au.get("nwps_errors"):
+            out.append(f"NWS stage audit: {au['nwps_errors']} gauge lookup(s) failed")
+        try:
+            age_d = (time.time() - time.mktime(time.strptime(au.get("fetched_utc", ""), "%Y-%m-%dT%H:%M:%SZ"))
+                     + time.timezone) / 86400
+            if age_d > 8:
+                out.append(f"NWS stage audit is {age_d:.0f} days old (weekly)")
+        except (TypeError, ValueError):
+            out.append("NWS stage audit has no readable date")
+        if (au.get("same") or 0) < 300:
+            out.append(f"NWS stage audit matched only {au.get('same')} official stages (expect ~350)")
+    if skill_bad_hours >= 6:
+        out.append(f"live forecast worse than persistence on moving rivers for {skill_bad_hours} h in a row")
+    disk = h.get("disk_free_mb")
+    if isinstance(disk, (int, float)) and disk < 2048:
+        out.append(f"disk free {disk} MB")
+    if restarts_24h > 3:
+        out.append(f"API restarted {restarts_24h} times in 24 h")
+    us = h.get("usgs_source") or {}
+    if isinstance(us.get("series_map_age_days"), (int, float)) and us["series_map_age_days"] > 45:
+        out.append(f"USGS series map {us['series_map_age_days']:.0f} days old (scripts/75, monthly until Feb 2027)")
+    nd = (h.get("statewide") or {}).get("without_live_data")
+    if isinstance(nd, int) and nd > 100:
+        out.append(f"{nd} gauges without live data in the last sweep (normal ~50) — a USGS feed problem?")
+    return out
+
+
+def skill_is_bad(h: dict) -> bool:
+    r = ((h.get("live_skill") or {}).get("results") or {}).get("T+1h") or {}
+    m, p = r.get("mae_moving_ft"), r.get("persistence_mae_moving_ft")
+    return (isinstance(m, (int, float)) and isinstance(p, (int, float))
+            and (r.get("moving_forecasts") or 0) >= 200 and m > p)
+
+
+def api_rss_mb(pid: int):
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        return round(int(out.stdout.strip()) / 1024)
+    except Exception:
+        return None
+
+
 def log(msg: str) -> None:
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
 
@@ -340,6 +394,15 @@ def main() -> int:
     sys.path.insert(0, str(SCRIPTS))
     skill_lock, next_skill = threading.Lock(), time.time() + 1800
     audit_lock, next_audit = threading.Lock(), time.time() + 2 * 3600       # then weekly
+    # A weekly labelled TEST page through the configured sinks: a rotated SMTP
+    # password or a retired webhook otherwise surfaces at the first real
+    # flood (operations review 2026-10-21). Failing, it fails the heartbeat
+    # until a test gets through (retried hourly). 0 days disables.
+    test_days = float(os.environ.get("FLOODWATCH_TEST_PAGE_DAYS", "7") or 0)
+    next_test = time.time() + 86400 if test_days > 0 else float("inf")
+    sink_broken = False
+    ops_url = os.environ.get("FLOODWATCH_OPS_HEARTBEAT_URL", "").strip()
+    next_ops, skill_bad_hours, restart_times = time.time() + 3600, 0, []
     fails_in_row = 0
     next_rotate = time.time()
 
@@ -350,6 +413,7 @@ def main() -> int:
             next_rotate = time.time() + 600
         if api.poll() is not None:
             restarts += 1
+            restart_times.append(time.time())
             log(f"API exited with code {api.returncode} — restart #{restarts} in {backoff}s")
             time.sleep(backoff)
             backoff = min(backoff * 2, 300)
@@ -395,16 +459,18 @@ def main() -> int:
             # three in a row (45 min) it counts as a failure like any other
             fails_in_row = 0 if r.returncode == 0 else fails_in_row + 1
             ok = r.returncode == 0 or (r.returncode == 3 and fails_in_row < 3)
+            restart_times[:] = [t for t in restart_times if time.time() - t < 86400]
             write_dispatch_status(state_dir, {
                 "last_run_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "exit_code": r.returncode, "ok": ok, "consecutive_failures": fails_in_row,
-                "summary": tail[-200:]})
+                "summary": tail[-200:], "api_restarts_24h": len(restart_times),
+                "api_rss_mb": api_rss_mb(api.pid), "sink_test_failing": sink_broken})
             # /health "degraded" = the statewide sweep is stale or dead; in
             # --counties mode the dispatcher never notices, so the heartbeat must
             hstat = (health(args.port, timeout=15) or {}).get("status")
             if hstat == "degraded":
                 log("health: degraded — statewide sweep stale (see /health statewide)")
-            heartbeat(hb_url, ok and hstat != "degraded")
+            heartbeat(hb_url, ok and hstat != "degraded" and not sink_broken)
             next_dispatch = time.time() + args.dispatch_every * 60
             # live verification: keep this cycle's forecast to score later
             try:
@@ -418,6 +484,45 @@ def main() -> int:
                              args=(f"http://127.0.0.1:{args.port}", state_dir, skill_lock),
                              daemon=True).start()
             next_skill = time.time() + 3600
+        if time.time() >= next_test:
+            t = subprocess.run([sys.executable, str(SCRIPTS / "33_alert_dispatcher.py"), "--test-page",
+                                "--audit-log", str(state_dir / "alerts.jsonl")] + shlex.split(args.dispatch_args),
+                               env=dispatch_env, capture_output=True, text=True, cwd=REPO, timeout=300)
+            if t.returncode == 0:
+                if sink_broken:
+                    log("test page: delivered again — paging path restored")
+                sink_broken, next_test = False, time.time() + test_days * 86400
+                log("test page: delivered")
+            elif t.returncode == 5:
+                next_test = time.time() + test_days * 86400      # nothing configured: nothing to test
+            else:
+                sink_broken, next_test = True, time.time() + 3600
+                log(f"TEST PAGE FAILED (exit {t.returncode}) — pages are not reaching anyone; "
+                    f"heartbeat reports failure until it works\n{(t.stderr or t.stdout)[-600:]}")
+        if time.time() >= next_ops:
+            next_ops = time.time() + 3600
+            h = health(args.port, timeout=15) or {}
+            skill_bad_hours = skill_bad_hours + 1 if skill_is_bad(h) else 0
+            restart_times[:] = [t for t in restart_times if time.time() - t < 86400]
+            problems = ops_problems(h, len(restart_times), skill_bad_hours)
+            if sink_broken:
+                problems.append("weekly test page failed: pages are not being delivered")
+            try:
+                tmp = state_dir / "ops_status.json.tmp"
+                tmp.write_text(json.dumps({"checked_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                           "problems": problems}))
+                tmp.replace(state_dir / "ops_status.json")
+            except OSError:
+                pass
+            for pr in problems:
+                log(f"ops: {pr}")
+            if ops_url:
+                try:
+                    req = urllib.request.Request(ops_url.rstrip("/") + ("/fail" if problems else ""),
+                                                 data="\n".join(problems).encode() or b"ok", method="POST")
+                    urllib.request.urlopen(req, timeout=10).read()
+                except Exception as e:
+                    log(f"ops heartbeat: could not reach monitor ({type(e).__name__})")
         if time.time() >= next_audit:
             threading.Thread(target=stage_audit_worker, args=(state_dir, env, audit_lock),
                              daemon=True).start()

@@ -220,9 +220,26 @@ def main() -> int:
     else:
         msg = (f"{au.get('same', 0)} official stages match NWS, {au.get('revised', 0)} revised, "
                f"{au.get('dropped', 0)} dropped, {au.get('new_official', 0)} new; as of {au.get('fetched_utc')}")
-        record("WARN" if (au.get("revised") or au.get("dropped")) else "PASS", "NWS stage audit",
+        try:
+            age_d = (datetime.now(timezone.utc) - datetime.strptime(au.get("fetched_utc", ""), "%Y-%m-%dT%H:%M:%SZ")
+                     .replace(tzinfo=timezone.utc)).total_seconds() / 86400
+        except (TypeError, ValueError):
+            age_d = None
+        if age_d is None or age_d > 8:
+            msg += " — the weekly audit is overdue or unreadable"
+        if au.get("nwps_errors"):
+            msg += f" — {au['nwps_errors']} NWS lookups failed"
+        bad = (au.get("revised") or au.get("dropped") or au.get("nwps_errors")
+               or age_d is None or age_d > 8 or (au.get("same") or 0) < 300)
+        record("WARN" if bad else "PASS", "NWS stage audit",
                msg + (f" — revised: {', '.join(map(str, au.get('revised_gauges') or []))}"
                       if au.get("revised") else ""))
+
+    ops = h.get("ops")
+    if ops is not None:
+        pr = ops.get("problems") or []
+        record("WARN" if pr else "PASS", "ops checks (hourly)",
+               "; ".join(pr) if pr else f"no problems at {ops.get('checked_utc')}")
 
     # USGS source (scripts/14 §5v). The legacy feed is retired in Q1 2027;
     # until then a demoted source or an old series map is worth a look, not

@@ -29,9 +29,14 @@ sys.exit(0 if importlib.import_module('48_serve').build_web(False) else 1)" || {
 # handed it back — and never, if the push failed in between (deploy review).
 ssh "$HOST" "sudo -n true" 2>/dev/null || {
   echo "$HOST: needs root, or a user whose sudo asks no password (cloud images' default user)"; exit 1; }
-ssh "$HOST" "sudo mkdir -p $APP/web $APP/bundle"
-rsync -az --delete --no-owner --no-group --rsync-path="sudo rsync" scripts requirements.txt deploy "$HOST:$APP/"
-rsync -az --delete --no-owner --no-group --rsync-path="sudo rsync" web/build "$HOST:$APP/web/"
+# Staged: everything goes to $APP/incoming (seeded from the live version, so
+# only changes cross the network); server_setup.sh installs packages while the
+# old version serves, then swaps, keeping it as previous/ (auto-restored if
+# the new one is not healthy). A push that fails midway changes nothing live.
+I="$APP/incoming"
+ssh "$HOST" "sudo mkdir -p $I/web $I/bundle && sudo sh -c '[ -d $APP/scripts ] && rsync -a --delete $APP/scripts $APP/deploy $I/; [ -d $APP/web/build ] && rsync -a --delete $APP/web/build $I/web/; [ -d $APP/bundle/models ] && rsync -a --delete --exclude var/ --exclude data/cache/ $APP/bundle/ $I/bundle/; true'"
+rsync -az --delete --no-owner --no-group --rsync-path="sudo rsync" scripts requirements.txt constraints.txt deploy "$HOST:$I/"
+rsync -az --delete --no-owner --no-group --rsync-path="sudo rsync" web/build "$HOST:$I/web/"
 rsync -az --delete --no-owner --no-group --rsync-path="sudo rsync" --exclude var/ --exclude data/cache/ \
-  "$BUNDLE/" "$HOST:$APP/bundle/"
-ssh "$HOST" "sudo FLOWWATCH_DOMAIN='$DOMAIN' sh $APP/deploy/server_setup.sh"
+  "$BUNDLE/" "$HOST:$I/bundle/"
+ssh "$HOST" "sudo FLOWWATCH_DOMAIN='$DOMAIN' sh $I/deploy/server_setup.sh"

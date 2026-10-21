@@ -30,7 +30,7 @@ jobs:
           node-version: "20"
 
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: pip install -r requirements-dev.txt -c constraints.txt
 
       - name: Run test suite
         run: python -m pytest tests/ -v
@@ -190,6 +190,14 @@ jobs:
           [ "$(sudo wc -l < /opt/flowwatch/bundle/var/alerts.jsonl)" = "$lines" ]   # kept
           sudo -u flowwatch test -w /opt/flowwatch/bundle/var                     # still writable
           systemctl is-active flowwatch
+          # staged: the running version was kept, the staging area cleared
+          sudo test -f /opt/flowwatch/previous/scripts/48_serve.py
+          sudo test ! -e /opt/flowwatch/incoming
+          # a rollback puts the previous version back and it serves
+          sudo sh /opt/flowwatch/deploy/rollback.sh
+          for i in $(seq 1 60); do curl -fsS localhost:8001/health 2>/dev/null | grep -q '"model_loaded": *true' && break; sleep 5; done
+          curl -fsS localhost:8001/health | grep -q '"model_loaded": *true'
+          [ "$(sudo wc -l < /opt/flowwatch/bundle/var/alerts.jsonl)" = "$lines" ]   # state survives a rollback
 
       - name: The HTTPS path (Caddy; 'localhost' gets Caddy's local CA, no DNS needed)
         run: |

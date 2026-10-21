@@ -8,25 +8,36 @@ something goes wrong. This is that policy.
 
 ## Revalidation cadence
 
-Run the comprehensive backtest monthly, or immediately after any of the
-triggers below:
+**Continuously, on the server:** every live forecast is scored against what
+the river then did (`/health` → `live_skill`), and the hourly ops check
+(`scripts/48`, `FLOODWATCH_OPS_HEARTBEAT_URL`) fails when the one-hour
+forecast on moving rivers has been worse than persistence for 6 hours
+running. That is the earliest sign of drift.
+
+**Monthly, and after any trigger below** (needs the drive; ~7 h, run with
+the system serving or not — one heavy step at a time):
 
 ```bash
-python3 scripts/20_comprehensive_backtest.py
+nohup caffeinate -i sh scripts/84_full_validation.sh > logs/84_driver.log 2>&1 &
 ```
 
-Compare the new `data/backtest_results.json` against the previous run
-(keep the prior file as `data/backtest_results_vN.json` before overwriting
-— see the convention already used in this repo's history: `_before`, `_v2`,
-`_v3`). Specifically watch:
+It regenerates every published number from scratch on the current code —
+the holdout F1 (`scripts/45`), calibration (`58`), per-gauge skill (`54`),
+the paging stream against NWS (`47 --combined`), Dallas (`70 --dallas`),
+and the live-path replays of every unseen flood and every plausible false
+page (`76`, `78`–`80`, `82`) — and `logs/84_full_validation.log` lists each
+step. Snapshot `data/*.json` first and compare. Watch:
 
-- Overall macro F1 and HIGH/CRITICAL F1 — any drop >0.03 from the previous
-  run is a real regression, not noise (per this project's own history,
-  fold-to-fold walk-forward CV variance is typically ±0.02-0.03).
-- `by_threshold_source` breakdown — a single station category quietly
-  degrading (like the `nws_spatial` regression found and fixed in this
-  project's July 2026 retrain cycle) won't show up in the aggregate numbers
-  at all.
+- live floods warned ≥ 1 h ahead and the live false alarm rate
+  (`data/live_path_operation.json`) — a move of more than ~3 points is real;
+- holdout HIGH/CRITICAL F1 on official gauges — a drop > 0.03 is a
+  regression (fold-to-fold variance is ±0.02–0.03);
+- the estimated-stage rows separately — a category can degrade unseen in
+  the aggregate.
+
+`scripts/20` (the old comprehensive backtest) is **not** a revalidation: it
+scores the classifier, not the shipped paging rule, and its numbers are never
+quoted.
 
 ## Retraining triggers
 

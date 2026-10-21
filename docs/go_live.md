@@ -33,9 +33,10 @@ firewall of its own, open the same ports there. The same command updates a
 running server later; alert state and logs are kept, and the domain is
 remembered, so a later push without it keeps HTTPS.
 
-Rolling back: there is no automatic rollback. Check out the previous commit
-on the Mac (`git checkout <commit>`) and run the same command; alert state
-is kept.
+Updates are staged: the new version installs while the old one serves, and
+if it is not healthy within 5 minutes the old one is restored automatically.
+To undo a deploy by hand: `sudo sh /opt/flowwatch/deploy/rollback.sh` on the
+server. Alert state is kept either way.
 
 ## 3. Say where pages go (5 min)
 
@@ -59,7 +60,11 @@ flowwatch-test-page        # on the server (asks for sudo itself): 0 delivered, 
 ## 5. Know if it stops (10 min)
 
 Create a free check at healthchecks.io (period 15 min, grace 15 min), put
-its ping URL in `FLOODWATCH_HEARTBEAT_URL`, restart. If the server, the
+its ping URL in `FLOODWATCH_HEARTBEAT_URL`, and a second one (period 1 h,
+grace 2 h) in `FLOODWATCH_OPS_HEARTBEAT_URL` for slow problems; restart.
+A labelled TEST page also goes through your sinks once a week
+(`FLOODWATCH_TEST_PAGE_DAYS`), and fails the heartbeat if it can't get
+through. If the server, the
 process or its network dies, that service emails you — FlowWatch cannot
 report its own death. The ping also fails when the dispatcher fails, and
 when `/health` reads `degraded` (the statewide map's sweep stale for over
@@ -79,6 +84,10 @@ The first statewide sweep takes 1–5 minutes after a start; until then
 freshness shows as a WARN.
 
 ## After that
+
+**Everything recurring — backups, the monthly reboot, the USGS feed
+retirement in Feb 2027, what each alert email means — is in
+`docs/operations.md`.**
 
 - Outside addresses are rate limited (120 requests a minute, 20 for the
   ones that compute live: `/live`, county forecasts, POSTs) so a loop

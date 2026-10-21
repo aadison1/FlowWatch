@@ -74,9 +74,16 @@ def record_once(api: str, directory: Path) -> str | None:
     return name
 
 
-def prune(directory: Path, days: float = 7.0) -> int:
-    """Delete snapshots older than `days` (scoring needs at most 6 h + the window)."""
+def prune(directory: Path, days: float = 7.0, archive_days: float = 180.0) -> int:
+    """
+    Snapshots older than `days` leave the scored set (scoring needs at most
+    6 h + the window) for directory/archive, kept `archive_days` (~12 MB a
+    week): a post-season review can then ask what was forecast six hours
+    before a flood — the audit log only holds gauges that paged (operations
+    review 2026-10-21). archive_days=0 deletes instead, as before.
+    """
     cutoff = _now() - timedelta(days=days)
+    arch = directory / "archive"
     gone = 0
     for p in directory.glob("snap_*.json.gz"):
         try:
@@ -84,8 +91,20 @@ def prune(directory: Path, days: float = 7.0) -> int:
         except ValueError:
             continue
         if t < cutoff:
-            p.unlink(missing_ok=True)
+            if archive_days > 0:
+                arch.mkdir(exist_ok=True)
+                p.replace(arch / p.name)
+            else:
+                p.unlink(missing_ok=True)
             gone += 1
+    if archive_days > 0 and arch.exists():
+        old = _now() - timedelta(days=archive_days)
+        for p in arch.glob("snap_*.json.gz"):
+            try:
+                if datetime.strptime(p.name[5:20], "%Y%m%dT%H%M%S") < old:
+                    p.unlink(missing_ok=True)
+            except ValueError:
+                continue
     return gone
 
 

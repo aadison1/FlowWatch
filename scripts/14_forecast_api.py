@@ -3466,6 +3466,14 @@ def _live_skill() -> Optional[dict]:
         return None
 
 
+def _ops_status() -> Optional[dict]:
+    state_dir = Path(os.environ.get("FLOODWATCH_STATE_DIR") or (DATA_DIR.parent / "var"))
+    try:
+        return json.loads((state_dir / "ops_status.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+
+
 def _stage_audit() -> Optional[dict]:
     """The weekly NWS flood-stage audit (scripts/71 via scripts/48), summarised."""
     state_dir = Path(os.environ.get("FLOODWATCH_STATE_DIR") or (DATA_DIR.parent / "var"))
@@ -3505,6 +3513,7 @@ def _statewide_health() -> dict:
         "forecast_count": (cache or {}).get("forecast_count"),
         "station_count": (cache or {}).get("station_count"),
         "not_forecast": len((cache or {}).get("not_forecast") or []),
+        "without_live_data": (cache or {}).get("without_live_data"),
         "last_error": _STATEWIDE_LAST_ERROR,
     }
 
@@ -3545,6 +3554,8 @@ async def health():
         "live_skill":           _live_skill(),
         # weekly: are our official flood stages still NWS's? (scripts/71)
         "nws_stage_audit":      _stage_audit(),
+        # hourly slow-degradation check by scripts/48 (ops_problems)
+        "ops":                  _ops_status(),
         # legacy WaterServices (retiring Q1 2027) vs the new Water Data API:
         # which one is answering, and whether one has been demoted
         "usgs_source":          {**usgs_source_status(), "series_map_gauges": len(USGS_SERIES_MAP),
@@ -4290,6 +4301,9 @@ def run_statewide_forecast_refresh() -> None:
         "county_roster": roster,
         "station_count": len(station_ids),
         "forecast_count": len(snapshot),
+        # gauges USGS returned nothing for: ~50 on a normal day; a jump is a
+        # feed problem (the Feb 2027 cutover is the one to watch)
+        "without_live_data": no_data,
         "not_forecast": not_forecast,
         "stations": snapshot,
     }

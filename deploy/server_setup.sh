@@ -1,7 +1,14 @@
 #!/bin/sh
 # Install or update FlowWatch on an Ubuntu 24.04 server as a systemd
-# service. Run as root from the directory deploy/push_to_server.sh filled
-# (default /opt/flowwatch). Idempotent: re-run after every push.
+# service. Run as root; deploy/push_to_server.sh stages each new version in
+# $APP/incoming and runs this from there (default /opt/flowwatch).
+# Idempotent: re-run any time.
+#
+# Staged (operations review 2026-10-21): packages install while the running
+# version keeps serving; only after they succeed is the live version saved
+# to $APP/previous and the new one swapped in; and if it is not healthy
+# within 5 min, the previous one is restored automatically. A failed push
+# leaves the server as it was. deploy/rollback.sh undoes a deploy by hand.
 #
 #   FLOWWATCH_DOMAIN=flowwatch.example.org   also serve HTTPS on that name
 #                                            (Caddy; DNS must point here).
@@ -16,12 +23,15 @@ DOMAIN="${FLOWWATCH_DOMAIN:-}"
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo)"; exit 1; }
 if [ -z "$DOMAIN" ] && [ -s /etc/flowwatch.domain ]; then DOMAIN="$(cat /etc/flowwatch.domain)"; fi
 [ -n "$DOMAIN" ] && printf '%s\n' "$DOMAIN" > /etc/flowwatch.domain
-[ -f "$APP/scripts/48_serve.py" ] && [ -d "$APP/bundle/models" ] || {
+INC="$APP/incoming"
+[ -f "$INC/scripts/48_serve.py" ] || INC=""
+if [ -n "$INC" ]; then SRC="$INC"; else SRC="$APP"; fi
+[ -f "$SRC/scripts/48_serve.py" ] && [ -d "$SRC/bundle/models" ] || {
   echo "$APP is missing scripts/ or bundle/ — run deploy/push_to_server.sh from the Mac first"; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq python3 python3-venv libgomp1 tzdata curl ufw >/dev/null
+apt-get install -yq python3 python3-venv libgomp1 tzdata curl ufw rsync >/dev/null
 python3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" || {
   echo "Python $(python3 -V) is too old: the pinned numpy/scikit-learn need 3.11+ (use Ubuntu 24.04)"; exit 1; }
 
@@ -39,8 +49,25 @@ fi
 
 id flowwatch >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /usr/sbin/nologin flowwatch
 [ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"
-"$APP/venv/bin/pip" install -q --upgrade pip
-"$APP/venv/bin/pip" install -q -r "$APP/requirements.txt"
+# every package pinned (constraints.txt): no drift between pushes; no pip
+# self-upgrade. Failing here aborts with the running version untouched.
+C=""; [ -f "$SRC/constraints.txt" ] && C="-c $SRC/constraints.txt"
+"$APP/venv/bin/pip" install -q -r "$SRC/requirements.txt" $C
+
+# swap the staged version in, keeping the running one as previous/
+sync_tree() {   # FROM TO — code, dashboard and bundle; never var/ or data/cache/
+  mkdir -p "$2/web" "$2/bundle"
+  for d in scripts deploy; do [ -d "$1/$d" ] && rsync -a --delete "$1/$d" "$2/"; done
+  for f in requirements.txt constraints.txt; do [ -f "$1/$f" ] && cp "$1/$f" "$2/"; done
+  [ -d "$1/web/build" ] && rsync -a --delete "$1/web/build" "$2/web/"
+  [ -d "$1/bundle/models" ] && rsync -a --delete --exclude var/ --exclude data/cache/ "$1/bundle/" "$2/bundle/"
+  return 0
+}
+if [ -n "$INC" ]; then
+  [ -f "$APP/scripts/48_serve.py" ] && sync_tree "$APP" "$APP/previous"
+  sync_tree "$INC" "$APP"
+  rm -rf "$INC"
+fi
 mkdir -p "$APP/logs" "$APP/bundle/var" "$APP/bundle/data/cache"
 # Code, venv and model are root's: the service (which faces the internet)
 # must not be able to change what root runs at the next push — a planted
@@ -117,13 +144,26 @@ systemctl daemon-reload
 systemctl enable flowwatch >/dev/null 2>&1
 systemctl restart flowwatch
 
-printf "waiting for the model to load"
-i=0
-until curl -sf "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"model_loaded": *true'; do
-  i=$((i + 1)); [ $i -gt 60 ] && { echo; echo "not up after 5 min — journalctl -u flowwatch -n 50"; exit 1; }
-  printf "."; sleep 5
-done
-echo " up"
+wait_up() {
+  printf "waiting for the model to load"
+  i=0
+  until curl -sf "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"model_loaded": *true'; do
+    i=$((i + 1)); [ $i -gt 60 ] && { echo; return 1; }
+    printf "."; sleep 5
+  done
+  echo " up"
+}
+if ! wait_up; then
+  if [ -n "$INC" ] && [ -f "$APP/previous/scripts/48_serve.py" ]; then
+    echo "new version not up after 5 min — restoring the previous one (journalctl -u flowwatch -n 50)"
+    sync_tree "$APP/previous" "$APP"
+    systemctl restart flowwatch
+    wait_up && echo "ROLLED BACK: the previous version is serving; this push failed" || echo "previous version not up either"
+  else
+    echo "not up after 5 min — journalctl -u flowwatch -n 50"
+  fi
+  exit 1
+fi
 
 if [ -n "$DOMAIN" ]; then
   apt-get install -yq caddy >/dev/null

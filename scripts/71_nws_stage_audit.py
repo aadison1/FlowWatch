@@ -100,6 +100,8 @@ def fetch_tx() -> pd.DataFrame:
 def main() -> int:
     nws = fetch_tx()
     errs = int(nws.get("error", pd.Series(dtype=bool)).fillna(False).sum()) if "error" in nws else 0
+    if "usgs_id" not in nws:
+        raise SystemExit("NWS stage audit: every NWPS lookup failed — nothing to compare")
     nws = nws[nws["usgs_id"].fillna("") != ""].copy()
     nws["key"] = nws["usgs_id"].str.lstrip("0")
     ours = pd.read_csv(STAGES_FILE, dtype={"station_id": str})

@@ -170,3 +170,33 @@ def test_live_path_harness_lets_a_held_call_mature(monkeypatch):
     eps = lp.episodes(raw, "S", t0, t0 + timedelta(hours=2), 0)
     # a T+5h call is held 60 min, then pages
     assert eps and eps[0]["start"] == t0 + timedelta(minutes=60)
+
+
+def test_ops_problems_name_slow_degradation():
+    """Operations review 2026-10-21: things that page nobody by themselves."""
+    import importlib, time
+    serve = importlib.import_module("48_serve")
+    fresh = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    quiet = {"nws_stage_audit": {"fetched_utc": fresh, "same": 350, "revised": 0, "dropped": 0, "nwps_errors": 0},
+             "disk_free_mb": 9000, "usgs_source": {"series_map_age_days": 5},
+             "statewide": {"without_live_data": 50}}
+    assert serve.ops_problems(quiet, 0, 0) == []
+    bad = {**quiet, "nws_stage_audit": {**quiet["nws_stage_audit"], "revised": 2, "revised_gauges": ["8155300"]},
+           "disk_free_mb": 900, "statewide": {"without_live_data": 300}}
+    pr = " | ".join(serve.ops_problems(bad, 5, 6))
+    for s in ("flood stages changed", "disk free 900", "restarted 5 times", "worse than persistence",
+              "300 gauges without live data"):
+        assert s in pr, s
+    old = {**quiet, "nws_stage_audit": {**quiet["nws_stage_audit"], "fetched_utc": "2026-01-01T00:00:00Z"}}
+    assert any("days old" in p for p in serve.ops_problems(old, 0, 0))
+
+
+def test_skill_is_bad_needs_enough_moving_rivers():
+    import importlib
+    serve = importlib.import_module("48_serve")
+    h = {"live_skill": {"results": {"T+1h": {"mae_moving_ft": 0.6, "persistence_mae_moving_ft": 0.5,
+                                             "moving_forecasts": 500}}}}
+    assert serve.skill_is_bad(h)
+    h["live_skill"]["results"]["T+1h"]["moving_forecasts"] = 50
+    assert not serve.skill_is_bad(h)
+    assert not serve.skill_is_bad({})
