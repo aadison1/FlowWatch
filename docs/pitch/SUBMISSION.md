@@ -55,11 +55,11 @@ every number in the materials audited against the data files.
 **Day 3 — send**
 - Export the deck PDF; check it opens and the charts show.
 - Send the email with both PDFs attached.
-- Run `python3 scripts/49_system_check.py` — expect 23 pass, 0 fail.
+- Run `python3 scripts/49_system_check.py` — expect 0 fail (about 25 checks).
 
 **Day of the meeting**
 - Laptop plugged in (the Mac stays awake only on power), Wi-Fi tested.
-- `python3 scripts/49_system_check.py` 30 minutes before: 23 pass.
+- `python3 scripts/49_system_check.py` 30 minutes before: 0 fail.
 - Tabs open per `demo_script.md` (dashboard, the raw `/live` payload, the
   Kerr pages file). If Wi-Fi fails, the map shows the last sweep and every
   gauge says its data is stale — say so, that *is* the feature.

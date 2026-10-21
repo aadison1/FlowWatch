@@ -25,7 +25,7 @@ server itself and cannot see a lapsed domain or a failed certificate renewal.
 |---|---|---|
 | On any heartbeat or ops email | Look | `ssh` in; `journalctl -u flowwatch -n 100`; `curl -s localhost:8001/health`; `python3 scripts/49_system_check.py --base https://<domain>` from the Mac |
 | Weekly | Back up the alert record | `deploy/backup_from_server.sh root@SERVER` (copies `alerts.jsonl` and the alert state to `~/flowwatch-backups/`). Nightly during a pilot |
-| Weekly | Read the system check | `python3 scripts/49_system_check.py --base https://<domain>` — expect 23+ pass; act on any WARN |
+| Weekly | Read the system check | `python3 scripts/49_system_check.py --base https://<domain>` — expect 0 fail; act on any WARN |
 | When the stage audit reports a revision | Update the stages | on the Mac with the drive: `python3 scripts/11_compute_flood_stages.py`, then `scripts/27_export_runtime_bundle.py ~/flowwatch-runtime`, then `deploy/push_to_server.sh` |
 | Monthly, until 22 Feb 2027 | Refresh the USGS series map | `python3 scripts/75_usgs_series_map.py`, re-export (`scripts/27`), push. It needs the legacy feed, so it stops working at the retirement |
 | Monthly | Reboot on a dry day | `[ -f /var/run/reboot-required ] && sudo reboot` — security updates install themselves but never reboot; the service comes back on its own |

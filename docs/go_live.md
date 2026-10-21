@@ -78,7 +78,7 @@ dispatcher run 14 minutes. Optional: a free USGS key
 
 ```bash
 python3 scripts/49_system_check.py --base https://flowwatch.example.org   # with a domain
-python3 scripts/49_system_check.py --base http://SERVER_IP:8001          # without; expect 23 pass
+python3 scripts/49_system_check.py --base http://SERVER_IP:8001          # without; expect 0 fail
 ```
 
 The first statewide sweep takes 1–5 minutes after a start; until then

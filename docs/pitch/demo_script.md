@@ -13,7 +13,7 @@ Gauges, URLs and payload fields below were checked against the live system on
 
 ```bash
 python3 scripts/48_serve.py                      # leave it running; it keeps the Mac awake
-python3 scripts/49_system_check.py               # expect 23 pass, 0 fail
+python3 scripts/49_system_check.py               # expect 0 fail (about 25 checks)
 python3 scripts/34_replay_alerts.py --rule prob20 --events all \
     --out data/alert_replay_demo.json > logs/demo_replay.log   # ~5 min, needs the drive
 ```
