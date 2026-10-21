@@ -49,7 +49,7 @@ def main():
     ap.add_argument("--holds", default="0,15,30")
     ap.add_argument("--taus", default="0.2",
                     help="paging thresholds (scripts/33 --min-probability) to score")
-    ap.add_argument("--clear-polls", default="2",
+    ap.add_argument("--clear-polls", default="8",
                     help="quiet polls before an episode closes (scripts/33 --clear-polls); "
                          "each combination with --holds is scored")
     ap.add_argument("--quiet-sample", type=int, default=200)
@@ -136,7 +136,7 @@ def main():
         by_count = false_bt[hold] + false_q[hold] * len(quiet) / len(sample)
         by_hour = false_bt[hold] + false_q[hold] / q_hours * q_total_h
         tp = true_pages[hold]
-        key = (str(hold[0]) + ("" if hold[1] == 2 else f"/clear{hold[1]}")
+        key = (str(hold[0]) + ("" if hold[1] == lpf.SHIPPED_CLEAR_POLLS else f"/clear{hold[1]}")
                + ("" if abs(hold[2] - 0.2) < 1e-9 else f"/tau{hold[2]:g}"))
         res[key] = {
             "floods": len(L), "warned_before_onset": round(float((L > 0).mean()), 3),

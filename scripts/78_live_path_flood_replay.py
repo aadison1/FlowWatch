@@ -62,6 +62,7 @@ STEP = timedelta(minutes=15)
 DELAYS_MIN = (0, 27, 42, 57)
 HIGH = 3
 SHIPPED_SHORT_HOLD_MIN = 15  # scripts/33 --short-hold-minutes (10 = the next 15-min poll; replay steps are 15)
+SHIPPED_CLEAR_POLLS = 8     # scripts/33 --clear-polls (2 h of quiet; was 2 until 2026-10-18)
 LOOKAHEAD_H = 6          # scripts/47: an alert this long before onset is a warning for it
 
 
@@ -223,7 +224,8 @@ class LivePath:
         out["values"] = [{"value": ts["values"][0]["value"][lo:hi]}]
         return out
 
-    def episodes(self, raw, sid, t_from, t_to, delay_min, clear_polls=2, short_hold_min=SHIPPED_SHORT_HOLD_MIN):
+    def episodes(self, raw, sid, t_from, t_to, delay_min, clear_polls=SHIPPED_CLEAR_POLLS,
+                 short_hold_min=SHIPPED_SHORT_HOLD_MIN):
         """
         Live paging episodes [{start, end, by}] for `sid` over [t_from, t_to],
         with scripts/33's episode logic: a NEW page needs confirming (60 min
