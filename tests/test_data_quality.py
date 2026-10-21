@@ -234,3 +234,27 @@ def test_a_reading_stamped_in_the_future_cannot_freeze_the_gauge(api_module):
     assert api_module._newest_reading(ts) < now + api_module.timedelta(minutes=1)
     merged = api_module._merge_timeseries(None, ts, now)
     assert len(merged["values"][0]["value"]) == 12
+
+
+def test_dst_fall_back_night_parses_in_order(api_module, monkeypatch):
+    """1 Nov 2026: 01:00-02:00 Central happens twice. USGS stamps local time with
+    the offset (-05:00 then -06:00); the series must stay in true time order,
+    with no reading lost or merged, and the latest reading must be the latest."""
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(api_module, "_utcnow", lambda: datetime(2026, 11, 1, 9, 0))
+    pts = []
+    t = datetime(2026, 11, 1, 3, 0, tzinfo=timezone.utc)          # 22:00 CDT on 31 Oct
+    k = 0
+    while t <= datetime(2026, 11, 1, 8, 45, tzinfo=timezone.utc):
+        off = timedelta(hours=-5) if t < datetime(2026, 11, 1, 7, 0, tzinfo=timezone.utc) else timedelta(hours=-6)
+        local = t.astimezone(timezone(off))
+        pts.append({"value": f"{5.0 + 0.01 * k:.2f}", "dateTime": local.isoformat(timespec="milliseconds")})
+        t += timedelta(minutes=15); k += 1
+    ts = {"values": [{"value": pts}], "sourceInfo": {"siteCode": [{"value": "00000001"}],
+          "geoLocation": {"geogLocation": {"latitude": 30.0, "longitude": -97.0}}}}
+    live = api_module._parse_usgs_timeseries(ts)
+    assert live["current_height_ft"] == float(pts[-1]["value"])      # the true latest reading
+    assert live["timestamp"].startswith("2026-11-01T08:45")
+    hours = live["heights_1h"]
+    assert hours == sorted(hours)                                    # rising series stays monotone
+    assert live.get("n_readings", len(pts)) == len(pts)
