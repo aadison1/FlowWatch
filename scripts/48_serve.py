@@ -133,6 +133,30 @@ def live_skill_worker(api: str, state_dir: Path, lock: threading.Lock) -> None:
         lock.release()
 
 
+def stage_audit_worker(state_dir: Path, env: dict, lock: threading.Lock) -> None:
+    """
+    Weekly: are this system's flood stages still NWS's (scripts/71)? NWS
+    revises stages and adds them to gauges; a revised stage means pages judged
+    against an old line. Read-only — it never edits flood_stages.csv; /health
+    reports it as nws_stage_audit and scripts/49 warns on a revision.
+    """
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        r = subprocess.run([sys.executable, str(SCRIPTS / "71_nws_stage_audit.py")],
+                           env={**env, "FLOODWATCH_STATE_DIR": str(state_dir)},
+                           capture_output=True, text=True, timeout=1800, cwd=REPO)
+        if r.returncode != 0:
+            log(f"NWS stage audit failed (exit {r.returncode}): {(r.stderr or r.stdout)[-300:]}")
+        else:
+            log("NWS stage audit: " + " ".join(l.strip() for l in r.stdout.splitlines()
+                                                if l.strip().startswith(("same", "revised", "new", "dropped"))))
+    except Exception as e:
+        log(f"NWS stage audit failed ({type(e).__name__}: {e})")
+    finally:
+        lock.release()
+
+
 def log(msg: str) -> None:
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}", flush=True)
 
@@ -315,6 +339,7 @@ def main() -> int:
     dispatch_cmd += ["--deadline-s", str(max(60, dispatch_timeout - 90))]
     sys.path.insert(0, str(SCRIPTS))
     skill_lock, next_skill = threading.Lock(), time.time() + 1800
+    audit_lock, next_audit = threading.Lock(), time.time() + 2 * 3600       # then weekly
     fails_in_row = 0
     next_rotate = time.time()
 
@@ -393,6 +418,10 @@ def main() -> int:
                              args=(f"http://127.0.0.1:{args.port}", state_dir, skill_lock),
                              daemon=True).start()
             next_skill = time.time() + 3600
+        if time.time() >= next_audit:
+            threading.Thread(target=stage_audit_worker, args=(state_dir, env, audit_lock),
+                             daemon=True).start()
+            next_audit = time.time() + 7 * 86400
         time.sleep(2)
 
     log("stopping...")

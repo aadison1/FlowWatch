@@ -24,6 +24,7 @@ Output:
 
 import concurrent.futures as cf
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -32,10 +33,16 @@ import pandas as pd
 import requests
 
 API = "https://api.water.noaa.gov/nwps/v1"
-STAGES_FILE = Path("data/raw/flood_stages.csv")
-OUT_CSV = Path("data/nws_stage_audit.csv")
-LID_MAP = Path("data/raw/nws_lid_usgs_map.csv")
-OUT_JSON = Path("data/nws_stage_audit.json")
+# Reads the drive (data/) by default, or a runtime bundle via
+# FLOODWATCH_DATA_DIR; writes beside the alert state when FLOODWATCH_STATE_DIR
+# is set, which is how scripts/48 runs it weekly on a server (/health then
+# reports it as nws_stage_audit).
+DATA = Path(os.environ.get("FLOODWATCH_DATA_DIR") or "data")
+OUT_DIR = Path(os.environ.get("FLOODWATCH_STATE_DIR") or "data")
+STAGES_FILE = DATA / "raw/flood_stages.csv"
+OUT_CSV = OUT_DIR / "nws_stage_audit.csv"
+LID_MAP = DATA / "raw/nws_lid_usgs_map.csv"
+OUT_JSON = OUT_DIR / "nws_stage_audit.json"
 CATS = ("action", "minor", "moderate", "major")
 OFFICIAL = ("nws", "nws_spatial")
 TOL_FT = 0.05
@@ -52,12 +59,18 @@ def _num(v):
 def fetch_tx() -> pd.DataFrame:
     s = requests.Session()
     try:
-        r = s.get(f"{API}/gauges", timeout=180)
+        # a Texas bounding box (as scripts/81): the nationwide list is the
+        # endpoint that times out
+        r = s.get(f"{API}/gauges", timeout=180,
+                  params={"bbox.xmin": -106.7, "bbox.ymin": 25.8, "bbox.xmax": -93.5,
+                          "bbox.ymax": 36.6, "srid": "EPSG_4326"})
         r.raise_for_status()
         tx = [g for g in r.json().get("gauges", []) if (g.get("state") or {}).get("abbreviation") == "TX"]
     except requests.RequestException as e:
         # the nationwide list endpoint times out under load; the Texas lids
         # scripts/44 recorded are the same set, queried one by one
+        if not LID_MAP.exists():
+            raise SystemExit(f"NWPS gauge list unavailable ({type(e).__name__}) and no {LID_MAP}")
         print(f"NWPS gauge list unavailable ({type(e).__name__}); using {LID_MAP}")
         tx = [{"lid": l} for l in pd.read_csv(LID_MAP)["lid"].dropna().unique()]
     print(f"{len(tx)} Texas NWPS gauges; fetching each one's flood categories...")
@@ -96,6 +109,10 @@ def main() -> int:
         has_nws = any(pd.notna(r[f"nws_{k}"]) for k in CATS)
         official = r["source"] in OFFICIAL
         if official and not has_nws:
+            # nws_spatial stages are borrowed from a neighbouring NWS gauge by
+            # design: no categories at this site's own lid is expected
+            if r["source"] == "nws_spatial":
+                return "spatial"
             return "dropped" if pd.notna(r.get("lid")) else "no_nwps_match"
         if not has_nws:
             return "estimated_no_nws"
@@ -109,11 +126,14 @@ def main() -> int:
     cols = ["station_id", "station_name", "source", "county_name", "lid", "status"] + \
            [f"{k}_stage" for k in CATS] + [f"nws_{k}" for k in CATS]
     m[cols].to_csv(OUT_CSV, index=False)
-    summary = {"fetched_utc": pd.Timestamp.utcnow().isoformat(), "nwps_errors": errs,
+    summary = {"fetched_utc": pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "nwps_errors": errs,
                "counts": m["kind"].value_counts().to_dict(),
+               "dropped": m[m.kind == "dropped"][cols].to_dict("records"),
                "revised": m[m.kind == "revised"][cols].to_dict("records"),
                "new_official": m[m.kind == "new"][cols].to_dict("records")}
-    OUT_JSON.write_text(json.dumps(summary, indent=1, default=str))
+    tmp = OUT_JSON.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(summary, indent=1, default=str))
+    tmp.replace(OUT_JSON)
     print(m["kind"].value_counts().to_string())
     for kind in ("revised", "new", "dropped"):
         sub = m[m.kind == kind]

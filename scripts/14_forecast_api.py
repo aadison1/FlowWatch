@@ -3466,6 +3466,20 @@ def _live_skill() -> Optional[dict]:
         return None
 
 
+def _stage_audit() -> Optional[dict]:
+    """The weekly NWS flood-stage audit (scripts/71 via scripts/48), summarised."""
+    state_dir = Path(os.environ.get("FLOODWATCH_STATE_DIR") or (DATA_DIR.parent / "var"))
+    try:
+        a = json.loads((state_dir / "nws_stage_audit.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+    c = a.get("counts") or {}
+    return {"fetched_utc": a.get("fetched_utc"), "same": c.get("same", 0),
+            "revised": c.get("revised", 0), "dropped": c.get("dropped", 0),
+            "new_official": c.get("new", 0), "nwps_errors": a.get("nwps_errors", 0),
+            "revised_gauges": [r.get("station_id") for r in a.get("revised") or []][:20]}
+
+
 def _statewide_health() -> dict:
     """
     The statewide sweep's own health. /health used to say "ok" whatever the
@@ -3529,6 +3543,8 @@ async def health():
         # rolling 7-day live verification (scripts/48 + scripts/72): each live
         # forecast scored against the reading h hours later, vs persistence
         "live_skill":           _live_skill(),
+        # weekly: are our official flood stages still NWS's? (scripts/71)
+        "nws_stage_audit":      _stage_audit(),
         # legacy WaterServices (retiring Q1 2027) vs the new Water Data API:
         # which one is answering, and whether one has been demoted
         "usgs_source":          {**usgs_source_status(), "series_map_gauges": len(USGS_SERIES_MAP),

@@ -211,6 +211,19 @@ def main() -> int:
                f"T+1h live MAE {sk['mae_ft']} vs persistence {sk['persistence_mae_ft']} ft "
                f"({sk['forecasts']:,} forecasts; moving rivers {sk['mae_moving_ft']} vs {sk['persistence_mae_moving_ft']})")
 
+    # NWS flood stages (scripts/71, weekly via scripts/48): a revised stage
+    # means severities and pages judged against an old line — re-run
+    # scripts/11 for those gauges and re-export the bundle.
+    au = h.get("nws_stage_audit")
+    if au is None:
+        record("PASS", "NWS stage audit", "not run yet on this server (weekly, first ~2 h after start)")
+    else:
+        msg = (f"{au.get('same', 0)} official stages match NWS, {au.get('revised', 0)} revised, "
+               f"{au.get('dropped', 0)} dropped, {au.get('new_official', 0)} new; as of {au.get('fetched_utc')}")
+        record("WARN" if (au.get("revised") or au.get("dropped")) else "PASS", "NWS stage audit",
+               msg + (f" — revised: {', '.join(map(str, au.get('revised_gauges') or []))}"
+                      if au.get("revised") else ""))
+
     # USGS source (scripts/14 §5v). The legacy feed is retired in Q1 2027;
     # until then a demoted source or an old series map is worth a look, not
     # a failure — the other source is answering.
