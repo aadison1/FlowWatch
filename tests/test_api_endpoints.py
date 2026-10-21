@@ -982,3 +982,56 @@ def test_a_full_window_is_refetched_every_few_hours(api_module, monkeypatch):
     """USGS withdraws bad readings after the fact; an incremental answer only covers its own span."""
     monkeypatch.setattr(api_module, "_LAST_FULL", {"A": 0.0})
     assert api_module.time.time() - api_module._LAST_FULL["A"] > api_module.USGS_FULL_REFRESH_H * 3600
+
+
+def _validate(inst, schema, path="$"):
+    """A small JSON-Schema subset (type/enum/const/required/properties/items/min/max) — no extra dependency."""
+    errs = []
+    t = schema.get("type")
+    if t is not None:
+        types = t if isinstance(t, list) else [t]
+        ok = any((tt == "null" and inst is None) or (tt == "object" and isinstance(inst, dict))
+                 or (tt == "array" and isinstance(inst, list)) or (tt == "string" and isinstance(inst, str))
+                 or (tt == "boolean" and isinstance(inst, bool))
+                 or (tt == "integer" and isinstance(inst, int) and not isinstance(inst, bool))
+                 or (tt == "number" and isinstance(inst, (int, float)) and not isinstance(inst, bool))
+                 for tt in types)
+        if not ok:
+            return [f"{path}: {inst!r} is not {t}"]
+    if "const" in schema and inst != schema["const"]:
+        errs.append(f"{path}: {inst!r} != {schema['const']!r}")
+    if "enum" in schema and inst not in schema["enum"]:
+        errs.append(f"{path}: {inst!r} not in {schema['enum']}")
+    if isinstance(inst, (int, float)) and not isinstance(inst, bool):
+        if "minimum" in schema and inst < schema["minimum"]:
+            errs.append(f"{path}: {inst} < {schema['minimum']}")
+        if "maximum" in schema and inst > schema["maximum"]:
+            errs.append(f"{path}: {inst} > {schema['maximum']}")
+    if isinstance(inst, dict):
+        for k in schema.get("required", []):
+            if k not in inst:
+                errs.append(f"{path}: missing {k}")
+        for k, sub in (schema.get("properties") or {}).items():
+            if k in inst:
+                errs += _validate(inst[k], sub, f"{path}.{k}")
+    if isinstance(inst, list):
+        if "minItems" in schema and len(inst) < schema["minItems"]:
+            errs.append(f"{path}: {len(inst)} items < {schema['minItems']}")
+        if "maxItems" in schema and len(inst) > schema["maxItems"]:
+            errs.append(f"{path}: {len(inst)} items > {schema['maxItems']}")
+        for i, it in enumerate(inst):
+            errs += _validate(it, schema.get("items") or {}, f"{path}[{i}]")
+    return errs
+
+
+def test_em_payload_conforms_to_the_published_schema(client):
+    """docs/tx_floodforecast_1.0.schema.json is what a CAD/EOC integrator builds against."""
+    import json as _json
+    from pathlib import Path
+    schema = _json.loads((Path(__file__).parent.parent / "docs/tx_floodforecast_1.0.schema.json").read_text())
+    ex = client.get("/example").json()["payload"]
+    em = client.post("/forecast", json=ex).json()["emergency_services_payload"]
+    assert _validate(em, schema) == []
+    assert "evacuation" not in em["alert"]["action_recommended"].lower()     # never an order
+    assert "NWS products take precedence" in em["alert"]["action_recommended"]
+    assert all("height_range_ft" in h for h in em["forecast_summary"])

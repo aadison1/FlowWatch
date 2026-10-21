@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/aadison1/FlowWatch/docs/tx_floodforecast_1.0.schema.json",
+  "title": "TX-FloodForecast-1.0 emergency-services payload",
+  "description": "One gauge's six-hour forecast as a CAD/EOC system ingests it (/live/{id} -> emergency_services_payload; also in every page). Additive changes keep schema_version 1.0; consumers must ignore fields they do not know. Field reference: docs/em_payload_schema.md.",
+  "type": "object",
+  "required": ["schema_version", "issued_utc", "expires_utc", "source_system", "gauge_id", "coordinates",
+               "current_status", "alert", "data_quality", "horizon_reliability", "forecast_summary"],
+  "properties": {
+    "schema_version": {"const": "TX-FloodForecast-1.0"},
+    "issued_utc": {"type": "string", "format": "date-time"},
+    "expires_utc": {"type": "string", "format": "date-time"},
+    "source_system": {"type": "string"},
+    "gauge_id": {"type": "string"},
+    "gauge_name": {"type": ["string", "null"]},
+    "county_fips": {"type": ["string", "null"]},
+    "county_name": {"type": ["string", "null"]},
+    "threshold_confidence": {"enum": ["official", "estimated", "unrated", null]},
+    "flood_stages_ft": {
+      "type": "object",
+      "properties": {
+        "action": {"type": ["number", "null"]}, "minor": {"type": ["number", "null"]},
+        "moderate": {"type": ["number", "null"]}, "major": {"type": ["number", "null"]}
+      }
+    },
+    "coordinates": {
+      "type": "object", "required": ["latitude", "longitude"],
+      "properties": {"latitude": {"type": "number"}, "longitude": {"type": "number"}}
+    },
+    "current_status": {
+      "type": "object", "required": ["gage_height_ft", "rate_ft_per_hr"],
+      "properties": {"gage_height_ft": {"type": "number"}, "rate_ft_per_hr": {"type": "number"}}
+    },
+    "alert": {
+      "type": "object", "required": ["level", "peak_severity", "peak_hour_ahead", "action_recommended"],
+      "properties": {
+        "level": {"enum": ["NORMAL", "WATCH", "WARNING", "EMERGENCY", "NOT_RATED"]},
+        "peak_severity": {"enum": ["NONE", "LOW", "MODERATE", "HIGH", "CRITICAL"]},
+        "peak_hour_ahead": {"type": "integer", "minimum": 0, "maximum": 6},
+        "action_recommended": {"type": "string"},
+        "flood_probability_by_hour": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["hours_ahead"],
+            "properties": {
+              "hours_ahead": {"type": "integer", "minimum": 1, "maximum": 6},
+              "moderate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+              "major": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+            }
+          }
+        }
+      }
+    },
+    "data_quality": {
+      "type": "object", "required": ["status", "gauge_dark_while_rising", "forecast_trustworthy"],
+      "properties": {
+        "status": {"enum": ["OK", "DEGRADED", "STALE", "OUTAGE", "NOT_ASSESSED"]},
+        "gauge_dark_while_rising": {"type": "boolean"},
+        "reading_age_minutes": {"type": ["number", "null"]},
+        "last_reading_utc": {"type": ["string", "null"]},
+        "summary": {"type": ["string", "null"]},
+        "forecast_trustworthy": {"type": "boolean"}
+      }
+    },
+    "horizon_reliability": {
+      "type": "object", "required": ["max_reliable_horizon_h", "limited_horizons", "summary"],
+      "properties": {
+        "max_reliable_horizon_h": {"type": ["integer", "null"]},
+        "limited_horizons": {"type": "array", "items": {"type": "integer"}},
+        "summary": {"type": "string"}
+      }
+    },
+    "forecast_summary": {
+      "type": "array", "minItems": 6, "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": ["hour_ahead", "severity", "height_ft", "confidence_pct"],
+        "properties": {
+          "hour_ahead": {"type": "integer", "minimum": 1, "maximum": 6},
+          "valid_time": {"type": ["string", "null"]},
+          "severity": {"enum": ["NONE", "LOW", "MODERATE", "HIGH", "CRITICAL"]},
+          "height_ft": {"type": "number"},
+          "height_range_ft": {
+            "type": "object",
+            "properties": {"low": {"type": ["number", "null"]}, "high": {"type": ["number", "null"]}}
+          },
+          "depth_above_action_ft": {"type": ["number", "null"]},
+          "risk_pct": {"type": ["number", "null"]},
+          "risk_basis": {"type": ["string", "null"]},
+          "confidence_pct": {"type": "number", "minimum": 0, "maximum": 100}
+        }
+      }
+    },
+    "nws_river_forecast": {
+      "type": ["object", "null"],
+      "properties": {
+        "lid": {"type": "string"}, "name": {"type": "string"}, "issued_utc": {"type": "string"},
+        "crest_ft": {"type": "number"}, "crest_utc": {"type": "string"},
+        "crest_category": {"type": ["string", "null"]}, "series": {"type": "array"}, "url": {"type": "string"}
+      }
+    },
+    "reading_check": {
+      "type": ["object", "null"],
+      "properties": {
+        "status": {"enum": ["AGREES", "DISAGREES_WITH_NWS"]},
+        "nws_ft": {"type": "number"}, "reading_ft": {"type": "number"},
+        "gap_ft": {"type": "number"}, "nws_valid_utc": {"type": "string"}, "summary": {"type": "string"}
+      }
+    }
+  }
+}

@@ -2050,6 +2050,8 @@ def _build_em_payload(
     actually looking at the alert.
     """
     dq = data_quality or {"status": "NOT_ASSESSED"}
+    _st = STAGES.get(reading.station_id) or {}
+    _has_action = _st.get("action_stage") is not None and _st.get("action_stage") == _st.get("action_stage")
     max_reliable_h = _max_reliable_horizon(reading.station_id)
     limited_horizons = [f.horizon_hours for f in hourly
                         if (f.horizon_reliability or {}).get("status") == "LIMITED"]
@@ -2062,6 +2064,16 @@ def _build_em_payload(
         "expires_utc":      (issued_at + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source_system":    "TX-FloodForecast/USGS-IV",
         "gauge_id":         reading.station_id,
+        # Additive (schema stays 1.0): who the gauge is, and whether its flood
+        # stages are NWS's or estimated — a CAD that ingests only this object
+        # must not treat an estimated-stage call as an NWS-grade one.
+        "gauge_name":       _st.get("station_name") or None,
+        "county_fips":      _st.get("county_code") or None,
+        "county_name":      _st.get("county_name") or None,
+        "threshold_confidence": threshold_confidence_for(reading.station_id, _st) if _st else None,
+        "flood_stages_ft": {k: (None if _st.get(f"{k}_stage") is None or _st.get(f"{k}_stage") != _st.get(f"{k}_stage")
+                                else float(_st.get(f"{k}_stage")))
+                            for k in ("action", "minor", "moderate", "major")},
         "coordinates": {
             "latitude":  reading.latitude,
             "longitude": reading.longitude,
@@ -2114,7 +2126,12 @@ def _build_em_payload(
                 "valid_time":    f.valid_time,
                 "severity":      f.severity,
                 "height_ft":     f.predicted_height_ft,
-                "depth_above_action_ft": f.depth_above_action_ft,
+                # the 80% range (additive): a height without one overstates certainty
+                "height_range_ft": {"low": (f.confidence_interval_ft or {}).get("low"),
+                                    "high": (f.confidence_interval_ft or {}).get("high")},
+                # null where the gauge has no action stage: the hourly figure is
+                # then the height itself, not a depth
+                "depth_above_action_ft": f.depth_above_action_ft if _has_action else None,
                 "risk_pct":      f.risk_pct,
                 "risk_basis":    f.risk_basis,
                 "confidence_pct": f.confidence_pct,
@@ -2125,14 +2142,22 @@ def _build_em_payload(
 
 
 def _action_recommendation(sev: str) -> str:
+    """
+    What the forecast means, for the person reading it — never an order.
+    Until 2026-10-21 this said "Issue emergency declaration. Mandatory
+    evacuation. Activate EOC." for a CRITICAL forecast: an unofficial,
+    gauge-level forecast must not issue directives into a CAD/EOC system, and
+    the decision is the emergency manager's under their own procedures, with
+    NWS products taking precedence (launch review).
+    """
     recs = {
-        "NONE":     "No action required. Continue routine monitoring.",
-        "LOW":      "Issue public awareness notification. Monitor upstream gauges.",
-        "MODERATE": "Activate flood watch. Pre-position resources. Alert low-lying areas.",
-        "HIGH":     "Issue flood warning. Initiate voluntary evacuation in flood zones.",
-        "CRITICAL": "Issue emergency declaration. Mandatory evacuation. Activate EOC.",
+        "NONE":     "No flooding forecast at this gauge. Routine monitoring.",
+        "LOW":      "Forecast at or above action stage (NWS: near flood stage). Monitor this gauge and those upstream.",
+        "MODERATE": "Forecast: minor flooding at this gauge (NWS minor stage). Review with NWS products and local procedures.",
+        "HIGH":     "Forecast: moderate flooding at this gauge (NWS moderate stage). Review with NWS products and act under local procedures.",
+        "CRITICAL": "Forecast: major flooding at this gauge (NWS major stage). Check NWS warnings now and act under local procedures.",
     }
-    return recs.get(sev, "Monitor conditions.")
+    return recs.get(sev, "Monitor conditions.") + " FlowWatch forecast; NWS products take precedence."
 
 
 # ─── Gauge Data Quality ───────────────────────────────────────────────────────
