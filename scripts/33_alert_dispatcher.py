@@ -553,7 +553,9 @@ def send_test_page(args) -> int:
         "station_name": "FlowWatch test page", "severity": "NONE", "horizon_hours": 0,
         "confidence_pct": None, "flood_probability_pct": None, "trigger": "test",
         "upstream_wave": None, "horizon_reliability": {}, "low_confidence": False,
-        "message": "TEST — FlowWatch alert delivery check. This is not a flood alert.",
+        "message": ("TEST — FlowWatch alert delivery check. This is not a flood alert; no action "
+                    "needed. FlowWatch sends one of these regularly to prove pages still get through — "
+                    "if they stop arriving, tell whoever runs FlowWatch."),
         "payload": {"schema_version": "TX-FloodForecast-1.0", "test": True},
     }
     print(f"test page -> {', '.join(sinks) or 'no sink configured (audit log only)'}")
