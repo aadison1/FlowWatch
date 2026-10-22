@@ -96,7 +96,8 @@
       "properties": {
         "lid": {"type": "string"}, "name": {"type": "string"}, "issued_utc": {"type": "string"},
         "crest_ft": {"type": "number"}, "crest_utc": {"type": "string"},
-        "crest_category": {"type": ["string", "null"]}, "series": {"type": "array"}, "url": {"type": "string"}
+        "crest_category": {"type": ["string", "null"]}, "series": {"type": "array"}, "url": {"type": "string"},
+        "shape": {"enum": ["rising", "falling", "steady"]}, "until_utc": {"type": "string"}
       }
     },
     "reading_check": {

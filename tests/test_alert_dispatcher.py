@@ -665,6 +665,11 @@ def test_a_page_carries_nws_river_forecast_when_there_is_one():
     t = d.human_text(ev)
     assert "NWS river forecast: crest 17.0 ft" in t and "(moderate)" in t and "VERT2" in t
     assert "NWS river forecast" not in d.human_text({**ev, "nws_river_forecast": None})
+    steady = {**ev["nws_river_forecast"], "crest_ft": 3.3, "crest_category": "below action", "shape": "steady"}
+    t = d.human_text({**ev, "nws_river_forecast": steady})
+    assert "steady near 3.3 ft" in t and " at " not in t.split("NWS river forecast:")[1].split("—")[0]
+    t = d.human_text({**ev, "nws_river_forecast": {**ev["nws_river_forecast"], "shape": "falling"}})
+    assert "crested 17.0 ft" in t and "falling" in t
 
 
 def test_email_tls_modes_match_office_relays(monkeypatch):

@@ -419,7 +419,11 @@ def human_text(event: dict) -> str:
     nws = event.get("nws_river_forecast")
     if nws and not test:
         when = local_time(nws.get("crest_utc", "")) or nws.get("crest_utc", "")
-        lines.append(f"NWS river forecast: crest {nws['crest_ft']:.1f} ft at {when}"
+        shape = nws.get("shape")
+        what = (f"steady near {nws['crest_ft']:.1f} ft" if shape == "steady"
+                else f"crested {nws['crest_ft']:.1f} ft at {when}, falling" if shape == "falling"
+                else f"crest {nws['crest_ft']:.1f} ft at {when}")
+        lines.append(f"NWS river forecast: {what}"
                      f"{' (' + nws['crest_category'] + ')' if nws.get('crest_category') else ''}"
                      f" — NWS forecasts take precedence. {nws.get('url', '')}".rstrip())
     base = os.environ.get("FLOODWATCH_PUBLIC_URL", "").rstrip("/")
@@ -759,7 +763,7 @@ def build_event(kind, sid, detail, horizon, severity, conf, reliability, extra="
         loc = local_time(vt)
         lead = (f"by {loc} ({vt[11:16]} UTC, {horizon} h after the latest reading)" if loc
                 else f"by {vt[11:16]} UTC ({horizon} h after the latest reading)")
-    conf_txt = f"{conf:.0f}% confidence" if conf is not None else "confidence unknown"
+    conf_txt = (("over 99%" if conf >= 99.5 else f"{conf:.0f}%") + " confidence") if conf is not None else "confidence unknown"
     if probability is not None and horizon > 0:
         stage = "major" if severity == "CRITICAL" else "moderate"
         conf_txt = f"{probability:.0f}% chance of reaching {stage} flood stage"

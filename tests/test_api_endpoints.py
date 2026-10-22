@@ -828,6 +828,15 @@ def test_nws_river_forecast_is_shown_only_when_current(api_module, monkeypatch):
     monkeypatch.setattr(requests, "get", lambda *a, **k: R(payload))
     f = api_module.nws_river_forecast(sid)
     assert f["crest_ft"] == 17.0 and f["crest_utc"] == "2026-10-16T18:00:00Z" and f["lid"] == "TEST2"
+    assert f["shape"] == "rising" and f["until_utc"] == "2026-10-17T00:00:00Z"
+    # Comfort, 22 Oct 2026: NWS forecast a flat 3.3 ft and the panel read
+    # "Crest 3.3 ft at 9:00 AM" five hours after 9 AM — flat is "steady"
+    for series, shape in (([3.3] * 4, "steady"), ([17.0, 16.0, 15.0, 14.0], "falling")):
+        monkeypatch.setattr(api_module, "_NWS_CACHE", {})
+        flat = {"issuedTime": "2026-10-16T08:00:00Z", "data": [
+            {"validTime": f"2026-10-16T{9 + 2 * i:02d}:00:00Z", "primary": v} for i, v in enumerate(series)]}
+        monkeypatch.setattr(requests, "get", lambda *a, _p=flat, **k: R(_p))
+        assert api_module.nws_river_forecast(sid)["shape"] == shape
     # an old forecast (issued Oct 3, the Trinity's on 16 Oct) is not shown
     monkeypatch.setattr(api_module, "_NWS_CACHE", {})
     monkeypatch.setattr(requests, "get", lambda *a, **k: R({"issuedTime": "2026-10-03T09:39:00Z", "data": []}))

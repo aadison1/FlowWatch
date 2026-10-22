@@ -338,7 +338,7 @@ def main() -> int:
     bundle = Path(args.bundle).expanduser().resolve()
     state_dir = Path(args.state_dir).expanduser() if args.state_dir else bundle / "var"
     state_dir.mkdir(parents=True, exist_ok=True)
-    logs = REPO / "logs"
+    logs = Path(os.environ.get("FLOODWATCH_LOGS_DIR") or (REPO / "logs"))
     logs.mkdir(exist_ok=True)
 
     log(f"FlowWatch — bundle {bundle}, port {args.port}")
@@ -399,10 +399,14 @@ def main() -> int:
     # flood (operations review 2026-10-21). Failing, it fails the heartbeat
     # until a test gets through (retried hourly). 0 days disables.
     test_days = float(os.environ.get("FLOODWATCH_TEST_PAGE_DAYS", "7") or 0)
-    next_test = time.time() + 86400 if test_days > 0 else float("inf")
+    # the first one a day after start (sooner when tests are that frequent)
+    next_test = time.time() + min(86400, test_days * 86400) if test_days > 0 else float("inf")
     sink_broken = False
     ops_url = os.environ.get("FLOODWATCH_OPS_HEARTBEAT_URL", "").strip()
-    next_ops, skill_bad_hours, restart_times = time.time() + 3600, 0, []
+    # hourly; shorter only for scripts/85 (skill_bad_hours counts checks, so
+    # "6 h running" holds only at the default)
+    ops_every = float(os.environ.get("FLOODWATCH_OPS_EVERY_S", "3600") or 3600)
+    next_ops, skill_bad_hours, restart_times = time.time() + ops_every, 0, []
     fails_in_row = 0
     next_rotate = time.time()
 
@@ -500,7 +504,7 @@ def main() -> int:
                 log(f"TEST PAGE FAILED (exit {t.returncode}) — pages are not reaching anyone; "
                     f"heartbeat reports failure until it works\n{(t.stderr or t.stdout)[-600:]}")
         if time.time() >= next_ops:
-            next_ops = time.time() + 3600
+            next_ops = time.time() + ops_every
             h = health(args.port, timeout=15) or {}
             skill_bad_hours = skill_bad_hours + 1 if skill_is_bad(h) else 0
             restart_times[:] = [t for t in restart_times if time.time() - t < 86400]

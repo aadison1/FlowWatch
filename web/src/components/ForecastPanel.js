@@ -185,8 +185,11 @@ export function NwsRiverForecast({ forecast }) {
         borderLeft: `3px solid ${higher ? 'var(--warn)' : 'var(--rule)'}`, borderRadius: 'var(--r2)',
       }}>
         <div style={{ fontSize: 13 }}>
-          Crest <span className="num">{n.crest_ft.toFixed(1)}</span> ft
-          {' '}at {centralDayTime(n.crest_utc) || n.crest_utc}
+          {n.shape === 'steady'
+            ? <>Steady near <span className="num">{n.crest_ft.toFixed(1)}</span> ft
+                {n.until_utc ? <> through {centralDayTime(n.until_utc) || n.until_utc}</> : null}</>
+            : <>{n.shape === 'falling' ? 'Crested' : 'Crest'} <span className="num">{n.crest_ft.toFixed(1)}</span> ft
+                {' '}at {centralDayTime(n.crest_utc) || n.crest_utc}{n.shape === 'falling' ? ', falling' : null}</>}
           {n.crest_category ? <> · {n.crest_category}</> : null}
         </div>
         <p style={{ fontSize: 12, color: 'var(--silt)', marginTop: 5, lineHeight: 1.5 }}>
@@ -308,6 +311,11 @@ function DataQualityNotice({ dq }) {
       </div>
     </Section>
   );
+}
+
+/** Rounded, but never "100%": the API caps at 99.9 and a forecast is never certain. */
+export function confidenceLabel(pct) {
+  return pct >= 99.5 ? '>99%' : `${Math.round(pct)}%`;
 }
 
 function formatAge(min) {
@@ -441,7 +449,7 @@ function HourRow({ hour, thresholdConfidence, hasAction = true, withDay = false 
           }}
         >
           {limited && <span style={{ marginRight: 3 }}>◔</span>}
-          {Math.round(hour.confidence_pct)}% conf
+          {confidenceLabel(hour.confidence_pct)} conf
         </div>
       </div>
     </div>

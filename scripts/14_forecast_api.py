@@ -3792,6 +3792,7 @@ NWPS_URL = "https://api.water.noaa.gov/nwps/v1"
 NWS_TIMEOUT_S = 6
 NWS_CACHE_S = 600
 NWS_FORECAST_MAX_AGE_H = 36
+NWS_STEADY_FT = 0.25     # NWS forecast range under this = a steady river, no crest
 _NWS_CACHE: Dict[str, tuple] = {}
 # every point of the latest NWS forecast per lid, for reading_check()
 _NWS_SERIES: Dict[str, list] = {}
@@ -3850,9 +3851,16 @@ def nws_river_forecast(station_id: str) -> Optional[Dict[str, Any]]:
         if issued and pts and -1 <= age_h <= NWS_FORECAST_MAX_AGE_H and pts[-1][0] >= clock:
             ahead = [(t, v) for t, v in pts if t >= clock - timedelta(hours=6)]
             t_c, v_c = max(ahead, key=lambda p: p[1])
+            # A flat series has no crest worth a time (max() would name its
+            # first point, hours ago); a crest already behind the clock is a
+            # falling river, and the dashboard says so.
+            vals = [v for _, v in ahead]
+            shape = ("steady" if max(vals) - min(vals) < NWS_STEADY_FT
+                     else "falling" if t_c < clock else "rising")
             result = {"lid": pt["lid"], "name": pt["name"],
                       "issued_utc": issued.strftime("%Y-%m-%dT%H:%M:%SZ"),
                       "crest_ft": round(v_c, 2), "crest_utc": t_c.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "shape": shape, "until_utc": ahead[-1][0].strftime("%Y-%m-%dT%H:%M:%SZ"),
                       "crest_category": _nws_category(station_id, v_c),
                       "series": [[t.strftime("%Y-%m-%dT%H:%M:%SZ"), round(v, 2)] for t, v in ahead[:12]],
                       "url": f"https://water.noaa.gov/gauges/{pt['lid']}"}
