@@ -232,6 +232,21 @@ def keep_awake(allowed_to_sleep: bool) -> None:
         subprocess.Popen(["caffeinate", "-ims", "-w", str(os.getpid())],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log("holding the Mac awake while running (caffeinate; --allow-sleep to disable)")
+    if on_battery():
+        # caffeinate -s holds only on AC power: on 22 Oct 2026 the laptop,
+        # unplugged, slept 2 h with the service "running"
+        log("WARNING: on battery — the Mac can still sleep (lid closed, low battery) "
+            "and forecasts stop while it does. Plug it in.")
+
+
+def on_battery() -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        return "Battery Power" in subprocess.run(["pmset", "-g", "batt"], capture_output=True,
+                                                 text=True, timeout=5).stdout
+    except Exception:
+        return False
 
 
 def health(port: int, timeout: float = 5.0):
@@ -410,7 +425,15 @@ def main() -> int:
     fails_in_row = 0
     next_rotate = time.time()
 
+    last_tick = time.time()
     while not stopping["flag"]:
+        gap = time.time() - last_tick
+        last_tick = time.time()
+        if gap > 120:
+            # the loop ticks every 2 s, so a gap means the machine was asleep
+            # (a laptop) or frozen: say so — nothing was forecast meanwhile
+            log(f"the machine was asleep or frozen for {gap / 60:.0f} min — no forecasts or pages "
+                f"in that time{'; on battery' if on_battery() else ''}")
         if time.time() >= next_rotate:
             for name in rotate_logs(logs):
                 log(f"log rotated: {name} (> {LOG_MAX_BYTES // (1024 * 1024)} MB)")

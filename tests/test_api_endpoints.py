@@ -934,6 +934,13 @@ def test_unknown_station_never_reaches_usgs(client, api_module, monkeypatch):
     monkeypatch.setattr(api_module, "fetch_live_usgs", lambda sid, *a, **k: calls.append(sid))
     r = client.get("/live/99999999")
     assert r.status_code == 404 and calls == []
+    # a real gauge whose data did not come (USGS down, gauge silent) is 503
+    # with Retry-After — not 404, which reads as "no such gauge"
+    sid = next(iter(api_module.STAGES))
+    monkeypatch.setattr(api_module, "fetch_live_usgs", lambda sid, *a, **k: None)
+    monkeypatch.setattr(api_module, "_LIVE_CACHE", {}, raising=False)
+    r = client.get(f"/live/{sid}")
+    assert r.status_code == 503 and r.headers.get("retry-after") == "300", r.text
 
 
 def test_remote_clients_are_rate_limited_and_local_ones_are_not(client, api_module, monkeypatch):
@@ -955,6 +962,14 @@ def test_dashboard_files_do_not_count_against_the_rate_limit(client, api_module,
     assert all(client.get("/app/", headers=remote).status_code != 429 for _ in range(5))
     assert [client.get("/health", headers=remote).status_code for _ in range(3)] == [200, 200, 429]
     api_module._RATE.clear()
+
+
+def test_the_dashboard_page_is_never_served_stale(client):
+    # 22 Oct 2026: Chrome kept a cached index.html, so an updated server
+    # still showed the old dashboard. The page revalidates; a missing
+    # bundle is never cached for a year.
+    assert client.get("/app/").headers.get("cache-control") == "no-cache"
+    assert client.get("/app/static/js/nope.js").headers.get("cache-control") == "no-cache"
 
 
 def test_ipv6_clients_are_limited_per_64_and_idle_buckets_are_dropped(client, api_module, monkeypatch):
@@ -1044,3 +1059,18 @@ def test_em_payload_conforms_to_the_published_schema(client):
     assert "evacuation" not in em["alert"]["action_recommended"].lower()     # never an order
     assert "NWS products take precedence" in em["alert"]["action_recommended"]
     assert all("height_range_ft" in h for h in em["forecast_summary"])
+
+
+def test_statewide_wait_follows_the_wall_clock(api_module, monkeypatch):
+    # A Mac asleep for 2 h: time.time() jumps while time.sleep() stood still.
+    # The refresh loop must notice within one step, not finish a long sleep.
+    clock = {"t": 1000.0}
+    slept = []
+
+    def fake_sleep(s):
+        slept.append(s)
+        clock["t"] += s if len(slept) > 1 else 7200     # the first step spans the sleep
+    monkeypatch.setattr(api_module.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(api_module.time, "sleep", fake_sleep)
+    api_module._sleep_until(1000.0 + 780)
+    assert slept == [30.0]

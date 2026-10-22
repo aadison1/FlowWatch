@@ -88,6 +88,11 @@ def main() -> int:
         raw.update(lp.fetch(sid, start - timedelta(hours=50), end + timedelta(hours=1)))
     prepared = lp._prepare(raw)
     print(f"archive: {len(raw)} gauges ({', '.join(sorted(raw))})", flush=True)
+    missing = [g for g in targets if g not in raw]
+    if missing:
+        # 22 Oct 2026: the Mac slept mid-run, every fetch failed, and 2,305
+        # polls of "empty sweep, refusing" were written as if a result
+        sys.exit(f"archive missing {', '.join(missing)} (network?) — not rehearsing on a partial archive")
 
     received = []
 

@@ -7,7 +7,9 @@ API's output is validated against it in CI).
 ## Where it comes from
 
 - `GET /live/{gauge_id}` → `emergency_services_payload` (fresh USGS readings,
-  computed on request, cached 60 s).
+  computed on request, cached 60 s). `404` = no such gauge; `503` (with
+  `Retry-After: 300`) = a real gauge whose readings did not arrive (USGS
+  down, or the gauge silent) — ask again later; `429` = rate-limited.
 - Every page the dispatcher sends carries the same object as `payload`
   (webhook in JSON mode; email appends it).
 

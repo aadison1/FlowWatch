@@ -1,4 +1,4 @@
-# FlowWatch — launch readiness, 21 October 2026
+# FlowWatch — launch readiness, 22 October 2026
 
 Six-hour flood forecasts for every USGS river gauge in Texas, refreshed every
 15 minutes, with one page per flood at gauges that have official NWS flood
@@ -9,9 +9,16 @@ stages. It complements NWS warnings and is not faster than them.
 - **Live and running end to end:** forecasts, dashboard and paging. It runs on
   a laptop today. On 21 Oct it forecast 748 of 800 gauges, with the latest
   sweep 61 s old.
-- **System check, 21 Oct 2026, 22:20 CDT:** 25 of 25 checks passed
-  (`logs/49_prelaunch_20261021.log`).
-- **Tests:** 374 automated tests on the forecast and paging code and 46 on the
+- **System check, 22 Oct 2026:** 25 of 25 checks passed
+  (`logs/49_20261022.log`).
+- **Every feature exercised, 22 Oct** (`scripts/85_feature_check.py`, 37 of 37):
+  test pages through email, JSON webhook, chat and Teams, each received; a
+  broken delivery path fails loudly; every API endpoint; the heartbeat,
+  weekly test page and hourly ops check on a second, isolated copy.
+- **Dress rehearsals, 22 Oct:** four real floods (Kerr 2025, Dallas 2024,
+  Harvey 2017, lower Trinity 2024) through the real paging code, every 15
+  minutes of simulated time: the same pages as on 19 Oct, page for page.
+- **Tests:** 376 automated tests on the forecast and paging code and 48 on the
   dashboard. CI passes on every change, including a full deploy to a fresh
   Ubuntu server, an update, and a rollback.
 - **Re-validated 21 Oct:** every published number was regenerated from
@@ -63,6 +70,9 @@ table is at the end of `docs/pitch/dallas_em_pitch.md`.
 - A frozen sensor reads as healthy, except where NWS has a current forecast to compare against.
 - Six-hour heights do worse than "stays put" on about one moving gauge in four.
 - It has never paged through a real moderate flood live — that's what the shadow pilot is for.
+- Until it is hosted, it stops whenever the laptop sleeps. On 22 Oct, unplugged,
+  the Mac slept for 2¼ hours: no forecasts and no pages. It reported itself
+  degraded and refused to page on stale data, but nobody was told.
 
 ## What is left before production
 

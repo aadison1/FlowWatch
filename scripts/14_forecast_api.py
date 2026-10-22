@@ -852,7 +852,16 @@ async def _rate_limit(request, call_next):
         return JSONResponse({"detail": "rate limit: too many requests from this address, "
                                        "retry in a minute"}, status_code=429,
                             headers={"Retry-After": "60"})
-    return await call_next(request)
+    response = await call_next(request)
+    if path.startswith("/app"):
+        # Without this a browser caches index.html by heuristic and, after an
+        # update, keeps loading the old dashboard (22 Oct 2026: Chrome served
+        # a bundle from before that morning's fix). The page is revalidated
+        # every time; the hashed bundles it names never change.
+        response.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
+                                             if path.startswith("/app/static/") and response.status_code == 200
+                                             else "no-cache")
+    return response
 
 # The dashboard, served from this same process when its production build is
 # present (scripts/48 builds it). One origin, one port, one thing to host:
@@ -3917,10 +3926,13 @@ def reading_check(station_id: str, reading_ft, reading_utc) -> Optional[Dict[str
 def _live_forecast_uncached(station_id: str, model: str):
     live = fetch_live_usgs(station_id)
     if live is None:
+        # 503, not 404: the station exists (unknown ids 404 before any fetch)
+        # and the data may be back in minutes — a CAD system reading 404 as
+        # "no such gauge" would stop asking (22 Oct 2026, network down)
         raise HTTPException(
-            status_code=404,
-            detail=f"Could not fetch live data for station {station_id}. "
-                   f"Check station ID and internet connectivity."
+            status_code=503, headers={"Retry-After": "300"},
+            detail=f"No recent USGS readings for station {station_id}: USGS did not answer "
+                   f"or the gauge is not reporting. Try again in a few minutes."
         )
 
     # Build features from the full 48hr series (mirrors script 12 exactly)
@@ -4388,7 +4400,16 @@ def _statewide_refresh_loop() -> None:
         # 15 minutes the constant advertises — old enough to trip the endpoint's
         # own `stale` flag on a perfectly healthy server.
         print(f"[statewide] refresh took {elapsed:.0f}s")
-        time.sleep(max(0.0, STATEWIDE_REFRESH_INTERVAL_S - elapsed))
+        _sleep_until(started + STATEWIDE_REFRESH_INTERVAL_S)
+
+
+def _sleep_until(deadline: float, step: float = 30.0) -> None:
+    """Wait for a wall-clock time in short steps. One long time.sleep() does
+    not count time a Mac spends asleep: on 22 Oct 2026 the laptop slept for
+    2 h, woke, and the map stayed stale 8 more minutes finishing a 13-minute
+    sleep that had started before the lid closed."""
+    while (left := deadline - time.time()) > 0:
+        time.sleep(min(step, left))
 
 
 def _run_startup_tasks() -> None:
