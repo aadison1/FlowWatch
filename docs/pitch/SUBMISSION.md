@@ -8,7 +8,8 @@ every number in the materials audited against the data files.
 
 | Piece | Where | State |
 |---|---|---|
-| Deck (12 slides + speaker notes) | https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH (v41) | audited 19–20 Oct; **private** until you share it |
+| **Launch readiness, one page** | `docs/pitch/launch_readiness.md` | status, re-validated numbers, limits, what's left |
+| Deck (12 slides + speaker notes) | https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH (v44) | audited 19–20 Oct; **private** until you share it |
 | Deck master text (on-slide, notes, sources) | `docs/pitch/dallas_em_pitch.md` | matches the deck; change both together |
 | One-pager | `docs/pitch/one_pager.pdf` (from `one_pager.md`) | one Letter page, verified |
 | Cover email | `docs/pitch/cover_email_draft.md` | draft — fill in name and phone, then you send it |
