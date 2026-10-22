@@ -79,8 +79,8 @@ every number in the materials audited against the data files.
 |---|---|---|
 | Statewide, floods paged before onset | 87% (79% ≥ 1 h) | 67% |
 | Median lead | 3 h | 11.8 h |
-| False alarms | 47.5% | 26.7% |
-| Dallas | 2 of 9 before onset, both ≥ 1 h; 5 more within 15 min; 57% false (13 of 23) | — |
+| False alarms | 46.9% | 26.7% |
+| Dallas | 2 of 9 before onset, both ≥ 1 h; 5 more within 15 min; 59% false (13 of 22) | — |
 | Kerr County, with the routing rule | Kerrville ~1¼ h, Comfort ~2¾ h before; Hunt ½–1 h after | FF.W 0.4 h / 2.4 h before (Kerrville / Comfort) |
 
 ## If something breaks before the meeting

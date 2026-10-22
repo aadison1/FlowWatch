@@ -34,7 +34,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   gauge as calm. An amber ring means it would page right now."
 - Point at the header badge: "That's the system's measured record on floods
   the model never saw — 79% paged at least an hour ahead in live operation,
-  92% if the data arrived instantly, 47.5% of pages false. Gauge readings are
+  92% if the data arrived instantly, 46.9% of pages false. Gauge readings are
   already about 40 minutes old when they reach us; the badge counts that.
   It's read from the server, not typed in."
 - Point at "Map updated N min ago": "It always tells you how old the data is."
@@ -142,7 +142,7 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   hour or more ahead, and 5 more within 15 minutes of it (7 of 9 an hour
   ahead with instant data).
   Its creeks rise about as fast as the data arrives — say so.
-- **False alarms:** give Dallas's 61% (instant data; live, measured: 13 of 23, 57%) and the decomposition in the same
+- **False alarms:** give Dallas's 61% (instant data; live, measured: 13 of 22, 59%) and the decomposition in the same
   breath — 0 on a quiet river, 79% with the river in minor flooding, a median
   0.8 ft short. And: it never pages from further ahead than a gauge can be
   trusted (Trinity at Dallas: no page from +5 or +6 h).

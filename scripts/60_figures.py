@@ -103,7 +103,7 @@ def fig_warning_vs_false_alarms():
         ax.plot([lx], [ly], marker="o", markersize=8, color=S1, markerfacecolor=SURFACE,
                 markeredgewidth=2, linestyle="none", zorder=3,
                 label="This system live, default (real readings, today's data delay)")
-        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:.1f} h)",
+        ax.annotate(f"live, page at 20%\n(median lead {live['central']['median_lead_h']:g} h)",
                     (lx, ly), textcoords="offset points", xytext=(10, -24), fontsize=8, color=INK)
         # The live dial (scripts/80 --taus): same hold, thresholds 30% and 50%
         try:
@@ -114,7 +114,7 @@ def fig_warning_vs_false_alarms():
                 e = r["estimated_live_far"]
                 px, py = 50 * (e["by_stretch_count"] + e["by_hour"]), 100 * r["warned_1h_before"]
                 pts.append((px, py))
-                ax.annotate(f"live, {lab}\n(median lead {r['median_lead_h']:.1f} h)", (px, py),
+                ax.annotate(f"live, {lab}\n(median lead {r['median_lead_h']:g} h)", (px, py),
                             textcoords="offset points", xytext=off, ha=ha, fontsize=8, color=INK)
             ax.plot([p[0] for p in pts], [p[1] for p in pts], color=S1, linestyle="--", linewidth=1.5,
                     marker="o", markerfacecolor=SURFACE, markeredgewidth=2, markersize=6, zorder=2,
@@ -133,12 +133,24 @@ def fig_warning_vs_false_alarms():
           "Floods warned ahead (%)")
     ax.set_xlim(0, 70)
     ax.set_ylim(55, 100)
-    fig.text(0.01, 0.01, "Unseen time (2023-11-17 → 2026-07), 336 official gauges, "
-             "the same 304 floods for both. scripts/47 --combined; live: scripts/78-80, false alarms measured by scripts/82; NWS: scripts/44.",
+    fig.text(0.01, 0.01, "Unseen time 2023-11-17 → 2026-07; 336 official gauges; 304 floods. "
+             "Backtest scripts/47; live scripts/78-82; NWS scripts/44.",
              fontsize=7, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(OUT / "warning_vs_false_alarms.png")
     plt.close(fig)
+    # the live 30%/50% points as plotted (estimated: the midpoint of scripts/80's two scalings)
+    live_dial_rows = []
+    try:
+        lh_ = json.loads(Path("data/live_paging_hold.json").read_text())["results"]
+        for k, lab in (("15/tau0.3", "30%"), ("15/tau0.5", "50%")):
+            r = lh_[k]; e = r["estimated_live_far"]
+            live_dial_rows.append([f"page at {lab} chance, live (estimated false alarm rate)",
+                                   round((e["by_stretch_count"] + e["by_hour"]) / 2, 4),
+                                   round(r["warned_1h_before"], 4), ">= 1 h before onset, live",
+                                   r["median_lead_h"]])
+    except (FileNotFoundError, KeyError, json.JSONDecodeError):
+        pass
     write_csv("warning_vs_false_alarms",
               ["system", "false_alarm_rate", "floods_warned_ahead", "warned_definition",
                "median_lead_h"],
@@ -149,6 +161,7 @@ def fig_warning_vs_false_alarms():
               + ([["page at 20% chance, live (after USGS data delay)", round(lx / 100, 4),
                    round(live["central"]["warned_1h_before"], 4), ">= 1 h before onset, live",
                    live["central"]["median_lead_h"]]] if live else [])
+              + live_dial_rows
               + [["old rule (severity)", round(old["far"], 4), round(old["warned_1h_before"], 4),
                   ">= 1 h before onset", old["median_lead_h"]],
                  ["NWS FL.W moderate+", round(nws_far, 4), round(nws_before, 4),

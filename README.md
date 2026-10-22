@@ -25,7 +25,7 @@ readings):
 |---|---|---|---|
 | floods warned ahead of onset | **87% before onset; 79% ≥ 1 h ahead** | 92% ≥ 1 h | 67% before onset |
 | median lead | 3 h | 4 h | **11.8 h** |
-| false alarm rate | 47.5% | 47.3% | **26.7%** |
+| false alarm rate | 46.9% | 47.3% | **26.7%** |
 
 "Live" counts what a backtest cannot: the newest USGS reading is a median
 42 min old when the system decides. Every one of those floods' real
@@ -35,9 +35,9 @@ urban creeks rise in about two hours, that leaves 2 of 9 floods warned
 before onset live, both at least an hour ahead, and five more within 15 minutes
 of onset (7 of 9 at least an hour ahead with instant data).
 
-The 20% threshold is a dial: at 50%, live, 21–22% of pages are false (estimated)
+The 20% threshold is a dial: at 50%, live, 23–24% of pages are false (estimated)
 and 63% of floods are still warned an hour ahead (76% before onset), at a
-median lead of 1.7 h (with instant data: 22.4% and 86%). NWS warns much earlier when it
+median lead of 1.75 h (with instant data: 22.4% and 86%). NWS warns much earlier when it
 warns; this system's case is a per-gauge forecast with a stated probability,
 not speed. Height forecasts beat "the river stays put" on average at every horizon
 (mean error 0.017 ft at one hour, 0.096 ft at six; live, not at every river —

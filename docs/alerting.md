@@ -64,7 +64,7 @@ a median 42 min old when the dispatcher decides (§5u, `scripts/73`).
 Replaying every unseen flood's archived readings through the live code with
 that delay and the one-poll hold below (§5x–§5y, `scripts/78`/`80`): 87% of
 floods paged before onset, 79% at least an hour ahead, median 3 h, an
-47.5% of pages false (measured, §5z). Pages
+46.9% of pages false (measured, §5z; re-validated 21 Oct). Pages
 therefore name the time a forecast hour refers to ("by 6:15 PM CDT (23:15 UTC, 3 h after the latest reading)"), counted
 from the reading, not from when the page is sent.
 

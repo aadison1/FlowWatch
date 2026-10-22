@@ -24,7 +24,7 @@ I've tried to be straight about where it falls short. On a flood the model
 never saw — Kerr County in July 2025 — it gave no warning until I added a
 rule that routes floods downstream. In Dallas County, whose creeks rise in
 about two hours, it would have warned 2 of 9 recent floods ahead of time, and
-57% of its pages there would have been false alarms, almost all near-misses
+59% of its pages there would have been false alarms, almost all near-misses
 with the river already in minor flooding. The attached one-page summary has
 the full numbers, all measured on data the model never saw.
 

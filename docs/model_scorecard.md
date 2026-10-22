@@ -67,7 +67,7 @@ later, and says how likely each one is.** *(Live-operation figures, §5x:
 every unseen flood's archived readings replayed through the live code, with
 the newest reading a median 42 min old as it is today, §5x–§5y — 87% of
 floods warned before onset against NWS's 67%, 79% at least an hour ahead,
-median 3 h, 47.5% of pages false (measured, §5z). Dallas County: 2 of 9
+median 3 h, 46.9% of pages false (measured, §5z; re-validated 21 Oct). Dallas County: 2 of 9
 before onset, both an hour ahead. The
 backtest figures that follow assume instant data.)* It pages when the forecast gives a 20% chance of
 reaching moderate flood stage at an hour within the gauge's reliable horizon
@@ -81,7 +81,7 @@ least an hour before onset**, 88% of CRITICAL floods, 98% of slow-rising and
 against NWS's 67% before onset — at a **47.3% false alarm rate** (NWS:
 26.7%). The threshold is a dial: at 50% it is 86% warned at 22.4% false
 alarms with instant data; live, 63% an hour ahead (76% before onset) at an
-estimated 21–22% (§5y). NWS's warnings come far earlier when they do come (median 11.8 h).
+estimated 23–24% (§5y; re-validated 21 Oct). NWS's warnings come far earlier when they do come (median 11.8 h).
 
 **Severity, confidence and flood probability all come from one calibrated
 forecast.** The flood class of the forecast height beats the classifier
@@ -152,7 +152,7 @@ and a retrain (`scripts/16` → `12` → `56`), not possible before a pilot.
 **Warning time is short, and shorter live.** With instant data the median
 page precedes a moderate flood by four hours, and 65% of floods get three or
 more (`scripts/47 --combined`, prob20); live, the data's age and hourly
-alignment take time off every lead (§5x, measured on the live code): median 3 h, 79% at least an hour ahead; and live, polling every 15 min, false pages run 47.5% with the one-poll hold, measured (§5z; an estimated 57–69% without it, §5y). NWS's river warnings, when they come, come at a median 11.8 h.
+alignment take time off every lead (§5x, measured on the live code): median 3 h, 79% at least an hour ahead; and live, polling every 15 min, false pages run 46.9% with the one-poll hold, measured (§5z; an estimated 57–69% without it, §5y). NWS's river warnings, when they come, come at a median 11.8 h.
 That is what a gauge's own record can support: fast-rising creeks get a
 median one hour with instant data (64% warned at least an hour ahead), and Wimberley none
 (§5e). Forecast rainfall is not the way out either: measured 2026-10-12
@@ -221,8 +221,10 @@ answers (unseen time, 355 estimated gauges, `scripts/57`):
 47.3% of the dispatcher's pages at its default settings are not followed by
 moderate flooding in the hourly backtest (NWS's river warnings: 26.7%), at a
 median lead of 4 h; live, polling every 15 min with the one-poll hold,
-47.5% — measured on the live code over every hour a live page could come
-(§5z).
+46.9% — measured on the live code over every hour a live page could come
+(§5z; 278 false of 593 pages, re-validated 21 Oct 2026 with the
+dispatcher's 2-hour clearing rule — 47.5% before, when the replay closed
+an episode after 30 min).
 That is 0.68 pages per official gauge per year, 0.32 of them false. Of those
 273 false pages, **4% came on a quiet river and 86% with the river in minor
 flooding — one class short — cresting a median 0.81 ft below the moderate
