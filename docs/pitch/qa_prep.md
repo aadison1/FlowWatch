@@ -30,13 +30,14 @@ you respond.
 
 ## About the numbers
 
-**"Forty-seven percent false alarms — that's a lot."**
+**"Forty-seven percent false alarms — that's a lot."** (46.9% live, measured)
 It is, and here's what "false" means: the page said moderate flooding was
-possible and the river stopped short. In Dallas, none of the 14 false pages
+possible and the river stopped short. In Dallas (59% live, 13 of 22 pages;
+61% with instant data), none of the 14 false pages
 came on a quiet river; 79% came with the river already in minor flooding, a
 median 0.8 ft short of moderate. NWS's river warnings run 26.7% false — with
 an 11.8-hour median lead against our 3. And the threshold is a dial: at 50%,
-false alarms drop to about a fifth, and it still warns more floods before
+false alarms drop to under a quarter (23–24%), and it still warns more floods before
 onset than NWS's river warnings (76% vs 67%), with less lead. Where to set it
 is your call. *(Slides 6 and 9; §5z, §5y.)*
 
