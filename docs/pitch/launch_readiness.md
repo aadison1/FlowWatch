@@ -71,7 +71,8 @@ table is at the end of `docs/pitch/dallas_em_pitch.md`.
 - Six-hour heights do worse than "stays put" on about one moving gauge in four.
 - It has never paged through a real moderate flood live — that's what the shadow pilot is for.
 - Until it is hosted, it stops whenever the laptop sleeps. On 22 Oct, unplugged,
-  the Mac slept for 2¼ hours: no forecasts and no pages. It reported itself
+  the Mac slept about seven hours in all (08:47–13:20 and 13:59–16:31):
+  no forecasts and no pages. It reported itself
   degraded and refused to page on stale data, but nobody was told.
 
 ## What is left before production

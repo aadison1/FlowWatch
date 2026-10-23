@@ -147,7 +147,7 @@ that stops arriving, so would real pages. *(docs/operations.md.)*
 
 **"Is it running on your laptop right now? What if the laptop sleeps?"**
 Yes, today it runs on my laptop, and that's exactly why a pilot needs a
-server. On 22 October the laptop slept unplugged for two hours: no forecasts,
+server. On 22 October the laptop, unplugged, slept about seven hours in all: no forecasts,
 no pages. It reported itself degraded and refused to page on stale data, but
 nobody was told, because the heartbeat that would tell someone only works
 once it's hosted. *(launch_readiness.md, known limits.)*
