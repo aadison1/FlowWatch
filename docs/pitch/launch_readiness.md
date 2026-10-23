@@ -79,7 +79,8 @@ table is at the end of `docs/pitch/dallas_em_pitch.md`.
 1. **Hosting (Aadi's decision).** A ~$6/month server, deployed with one
    command (`docs/go_live.md`), plus two free healthchecks.io checks.
    Until then it runs on a laptop.
-2. **Sending the email (Aadi's decision).** Cover email, one-pager and deck
-   (`docs/pitch/SUBMISSION.md`).
+2. **Sending the email (Aadi's decision).** The cover email is addressed to
+   Dallas County's Chief of Emergency Services; the one-pager and the deck
+   PDF are ready to attach (`docs/pitch/SUBMISSION.md`, "Tomorrow").
 3. **A shadow pilot through the first real event.** Pages go to a test inbox
    or channel alongside the office's normal workflow, followed by a debrief.

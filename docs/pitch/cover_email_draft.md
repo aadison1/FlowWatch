@@ -1,15 +1,25 @@
 # Cover email — draft for Aadi to edit and send
 
-Fill in the bracketed parts. Attach `docs/pitch/one_pager.pdf` and the deck
-exported as PDF (open the deck → download as PDF). The deck link is private
-until you share it, so either attach the PDF or set the link to "anyone with
-the link can view" first.
+Fill in your phone number, then send. Attach **`docs/pitch/one_pager.pdf`**
+and **`docs/pitch/FlowWatch_deck.pdf`** (the deck, exported 22 Oct, 12 pages,
+no speaker notes). The deck link is private, so attach the PDF rather than
+linking it.
+
+**To:** Scott T. Forster, Department Manager / Chief of Emergency Services,
+Dallas County Office of Homeland Security & Emergency Management —
+scott.forster@dallascounty.org, (214) 653-6933. Optional cc: James Pogue,
+Emergency Management Officer – Operations, james.pogue@dallascounty.org.
+Source: the county's HSEM contact page,
+https://www.dallascounty.org/departments/hsem/contact-us.php (read 22 Oct
+2026). The page is undated, so a 1-minute call to the main line
+(214) 653-7980 to confirm he is still the right person is worth it. (The
+county judge is HSEM's director by title; the Chief runs it day to day.)
 
 ---
 
 **Subject:** Gauge-level flood forecasts for Dallas County — request for 20 minutes of feedback
 
-Dear [Name],
+Dear Mr. Forster,
 
 My name is Aadi Soni; I'm a high school student in Dallas. Over the past
 several months I've built FlowWatch, a system that forecasts every USGS river

@@ -7,16 +7,17 @@ almost every gauge will read NONE. Say so — "this is what a normal day looks
 like" — and use the Kerr County pages (Tab 3) for what a flood looks like.
 
 Gauges, URLs and payload fields below were checked against the live system on
-2026-10-13.
+2026-10-22.
 
 ## The night before
 
 ```bash
-python3 scripts/48_serve.py                      # leave it running; it keeps the Mac awake
+python3 scripts/48_serve.py                      # leave it running; it keeps the Mac awake on power
 python3 scripts/49_system_check.py               # expect 0 fail (about 25 checks)
-python3 scripts/34_replay_alerts.py --rule prob20 --events all \
-    --out data/alert_replay_demo.json > logs/demo_replay.log   # ~5 min, needs the drive
 ```
+
+Optional, only with the NO NAME drive plugged in (the demo doesn't need it):
+`python3 scripts/34_replay_alerts.py --rule prob20 --events all --out data/alert_replay_demo.json`.
 
 - Plug the laptop in; the Mac stays awake only on power.
 - Tab 1: `http://localhost:8001/app/`, full screen.
@@ -108,8 +109,9 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
 ## Know before you demo
 
 - **NWS river forecast block.** At gauges that are NWS forecast points, the
-  panel shows NWS's own forecast crest when NWS has a current one (on a quiet
-  day, usually none — the block is simply absent). If one shows: "That's
+  panel shows NWS's own current forecast when NWS has one. On a quiet day it
+  usually reads "Steady near 3.5 ft … below action" (Wimberley, 22 Oct) or is
+  absent; a rising river shows a crest and its time. If asked: "That's
   NWS's forecast, beside ours. They can disagree — on 16 October NWS forecast
   the Pease River near Vernon to reach moderate flooding and we didn't; the
   river reached minor. Where we have no upstream gauge, NWS will usually know
@@ -147,3 +149,6 @@ python3 scripts/34_replay_alerts.py --rule prob20 --events all \
   0.8 ft short. And: it never pages from further ahead than a gauge can be
   trusted (Trinity at Dallas: no page from +5 or +6 h).
 - **Kerr County:** don't wait to be asked; it's slide 2.
+- **">99%" confidence** on a quiet river means the model is near-certain of
+  the class (NONE, 17 ft below action). It never prints 100%: a forecast is
+  never certain.

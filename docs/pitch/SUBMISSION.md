@@ -1,15 +1,17 @@
 # Submission kit — Dallas County OEM
 
 Everything for the submission, where it is, and what is left that only you
-can do. State as of 20 Oct 2026: system live on the laptop, all checks green,
-every number in the materials audited against the data files.
+can do. State as of 22 Oct 2026: system live on the laptop, all checks green,
+every number in the materials audited against the data files; deck PDF
+exported; email addressed.
 
 ## What's in the kit
 
 | Piece | Where | State |
 |---|---|---|
 | **Launch readiness, one page** | `docs/pitch/launch_readiness.md` | status, re-validated numbers, limits, what's left |
-| Deck (12 slides + speaker notes) | https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH (v44) | audited 19–20 Oct; **private** until you share it |
+| Deck (12 slides + speaker notes) | https://claude.ai/artifact/8c6Wm2TxxtmDNe37rCMYBH (v48) | audited 19–20 Oct, every slide rechecked 22 Oct; **private** until you share it |
+| **Deck PDF, ready to attach** | `docs/pitch/FlowWatch_deck.pdf` | exported 22 Oct from v48, 12 pages, no speaker notes |
 | Deck master text (on-slide, notes, sources) | `docs/pitch/dallas_em_pitch.md` | matches the deck; change both together |
 | One-pager | `docs/pitch/one_pager.pdf` (from `one_pager.md`) | one Letter page, verified |
 | Cover email | `docs/pitch/cover_email_draft.md` | draft — fill in name and phone, then you send it |
@@ -22,48 +24,35 @@ every number in the materials audited against the data files.
 | For the county's IT / CAD people | `docs/em_payload_schema.md` (+ JSON Schema) | the `TX-FloodForecast-1.0` payload, field by field |
 | For the office receiving pages | `docs/pilot_setup.md` | what a page says; email, Teams, Slack or CAD |
 
-## Only you can do these
+## Tomorrow — the checklist (everything else is done)
 
-1. **Share the deck, or export it.** It is private. Either open it → share →
-   "anyone with the link can view", or download it as PDF and attach that.
-   The PDF is the safer attachment: it can't change after you send it.
-2. **Fill in and send the cover email** (`cover_email_draft.md`): the
-   recipient's name and your phone number. Attach `one_pager.pdf` and the
-   deck PDF.
-3. **Decide on hosting before or after the meeting.** Not needed to submit
-   or to demo — the demo runs from the laptop. But "it runs on my laptop" is
-   on slide 10 as a limit, and a pilot needs a server (`docs/go_live.md`,
-   ~$6/month, about 45 minutes). If you host first, update slide 10.
-4. **For a pilot: a test inbox or channel** for pages, and a free
-   healthchecks.io check for the heartbeat (`docs/go_live.md` step 5).
+**To send (about 30 min)**
+1. Read `cover_email_draft.md`. Put in your phone number. Change any sentence
+   that doesn't sound like you; keep the numbers.
+2. Optional, 1 minute: call (214) 653-7980 and ask whether Scott Forster is
+   still the Chief of Emergency Services (the county page is undated).
+3. Send it to scott.forster@dallascounty.org with two attachments:
+   `docs/pitch/one_pager.pdf` and `docs/pitch/FlowWatch_deck.pdf`.
 
-## Plan for the next 3–4 days
+**To keep the system reliable (2 min, recommended)**
+4. Make FlowWatch start by itself after a restart or crash (I wasn't allowed
+   to install this for you):
+   ```bash
+   pkill -f scripts/48_serve.py; sleep 5; sh deploy/install_launchd.sh
+   ```
+   Check: `python3 scripts/49_system_check.py` → 0 fail. Undo:
+   `sh deploy/install_launchd.sh --uninstall`. Keep the Mac plugged in
+   either way; unplugged, it sleeps and stops forecasting.
 
-**Day 1 — read and decide (2–3 h)**
-- Read the master (`dallas_em_pitch.md`) top to bottom, then flip through
-  the deck. Change anything that doesn't sound like you; keep the numbers.
-- Read `qa_prep.md` twice. The answers you'll most need: false alarms, Kerr
-  County, the Big Bend false page, and who maintains it.
-- Decide: host now or after? Share link or PDF?
+**Before any meeting (2 h)**
+5. Read `dallas_em_pitch.md` (the master) and `qa_prep.md`. Rehearse out
+   loud twice: 12 min of slides + the 5-min demo (`demo_script.md`, checked
+   live 22 Oct).
+6. Day of: plugged in, `python3 scripts/49_system_check.py` 30 min before.
 
-**Day 2 — rehearse (2 h)**
-- Out loud, timed, twice: 12 min of slides, then the 5-min demo
-  (`demo_script.md`). Cut words, not numbers, if you run long.
-- Run the demo on the live system exactly as written. Re-read the Trinity
-  "ft above now" figure that day (step 4 says so).
-- Have someone ask you the `qa_prep.md` questions in random order.
-
-**Day 3 — send**
-- Export the deck PDF; check it opens and the charts show.
-- Send the email with both PDFs attached.
-- Run `python3 scripts/49_system_check.py` — expect 0 fail (about 25 checks).
-
-**Day of the meeting**
-- Laptop plugged in (the Mac stays awake only on power), Wi-Fi tested.
-- `python3 scripts/49_system_check.py` 30 minutes before: 0 fail.
-- Tabs open per `demo_script.md` (dashboard, the raw `/live` payload, the
-  Kerr pages file). If Wi-Fi fails, the map shows the last sweep and every
-  gauge says its data is stale — say so, that *is* the feature.
+**Still your decisions, no rush:** hosting (`docs/go_live.md`, ~$6/month,
+needed for a pilot, not for sending); the paging threshold dial (20/30/50%)
+is the county's call in the meeting.
 
 ## The six rules (from the master)
 
