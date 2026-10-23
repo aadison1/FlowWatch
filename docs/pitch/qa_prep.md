@@ -145,6 +145,13 @@ slow problems (forecast skill slipping, NWS changing a flood stage, disk,
 restarts). And a labelled TEST page reaches your channel once a week — if
 that stops arriving, so would real pages. *(docs/operations.md.)*
 
+**"Is it running on your laptop right now? What if the laptop sleeps?"**
+Yes, today it runs on my laptop, and that's exactly why a pilot needs a
+server. On 22 October the laptop slept unplugged for two hours: no forecasts,
+no pages. It reported itself degraded and refused to page on stale data, but
+nobody was told, because the heartbeat that would tell someone only works
+once it's hosted. *(launch_readiness.md, known limits.)*
+
 **"How much does it cost?"**
 About $6 a month for a server. The data (USGS, NWS) is public and free.
 
